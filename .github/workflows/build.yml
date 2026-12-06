@@ -17,10 +17,10 @@ on:
         type: boolean
         default: false
       make_latest:
-        description: 'Mark release as GitHub Latest (keep false while 1.8.x owns Latest)'
+        description: 'Mark manual release as GitHub Latest (for stable releases)'
         required: false
         type: boolean
-        default: false
+        default: true
       publish:
         description: 'Create or update GitHub Release on workflow_dispatch'
         required: false
@@ -83,8 +83,12 @@ jobs:
           fi
 
           make_latest="false"
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]] && [[ "${{ inputs.make_latest }}" == "true" ]] && [[ "$is_pre" != "true" ]]; then
-            make_latest="true"
+          if [[ "$is_pre" != "true" ]]; then
+            if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+              [[ "${{ inputs.make_latest }}" == "true" ]] && make_latest="true"
+            else
+              make_latest="true"
+            fi
           fi
 
           echo "version=${ver}" >> "$GITHUB_OUTPUT"
@@ -112,6 +116,7 @@ jobs:
         run: |
           npm ci
           npm run ci
+          npm run build:light
 
       - name: Upload frontend assets
         uses: actions/upload-artifact@v4
@@ -119,6 +124,7 @@ jobs:
           name: fe-assets
           path: |
             luci-app-tachyon/htdocs/luci-static/resources/view/tachyon/
+            luci-app-tachyon-light/htdocs/luci-static/resources/view/tachyon/
           if-no-files-found: error
 
   build:
@@ -163,7 +169,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: fe-assets
-          path: luci-app-tachyon/htdocs/luci-static/resources/view/tachyon
+          path: .
 
       - name: Prepare MIPS musl cache directory
         if: startsWith(matrix.target, 'mips')
@@ -254,7 +260,15 @@ jobs:
           TACHYON_BUILD_VERSION: '${{ needs.prepare.outputs.version }}'
           TACHYON_BUILD_COMMIT: '${{ github.sha }}'
           TACHYON_TARGETS: '${{ matrix.target }}:${{ matrix.arch }}'
-        run: bash build.sh "${{ needs.prepare.outputs.version }}" dist/release-final
+        run: |
+          set -euo pipefail
+          # Use the same source timestamp for every architecture and edition.
+          # The packagers already honor SOURCE_DATE_EPOCH.
+          test "$(git rev-parse HEAD)" = "$TACHYON_BUILD_COMMIT"
+          SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)"
+          [[ "$SOURCE_DATE_EPOCH" =~ ^[0-9]+$ ]]
+          export SOURCE_DATE_EPOCH
+          bash build.sh "${{ needs.prepare.outputs.version }}" dist/release-final
 
       - name: Upload architecture packages
         uses: actions/upload-artifact@v4
@@ -359,5 +373,7 @@ jobs:
         if: always()
         continue-on-error: true
         run: |
+          curl -fsS --max-time 15 "https://purge.jsdelivr.net/gh/Dushnilin/tachyon@main/install.sh" || true
+          curl -fsS --max-time 15 "https://purge.jsdelivr.net/gh/Dushnilin/tachyon@main/uninstall.sh" || true
           curl -fsS --max-time 15 "https://purge.jsdelivr.net/gh/Dushnilin/tachyon@2.0/install.sh" || true
           curl -fsS --max-time 15 "https://purge.jsdelivr.net/gh/Dushnilin/tachyon@2.0/uninstall.sh" || true

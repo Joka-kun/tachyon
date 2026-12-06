@@ -121,9 +121,14 @@ struct SmartDetectRuntimeState {
 }
 
 static RUNTIME_STATE: OnceLock<RwLock<SmartDetectRuntimeState>> = OnceLock::new();
+static COOLDOWN_LOAD_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
 
 fn runtime_state() -> &'static RwLock<SmartDetectRuntimeState> {
     RUNTIME_STATE.get_or_init(|| RwLock::new(SmartDetectRuntimeState::default()))
+}
+
+fn cooldown_load_lock() -> &'static tokio::sync::Mutex<()> {
+    COOLDOWN_LOAD_LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
 }
 
 /// Returns `true` strictly for active tunnel/proxy sections eligible as Smart Detect targets.
@@ -284,13 +289,22 @@ pub fn normalize_candidate_host(raw: &str) -> Option<String> {
     }
     if matches!(
         host.as_str(),
-        "localhost" | "localhost.localdomain" | "router.local" | "openwrt.lan"
+        "localhost"
+            | "localhost.localdomain"
+            | "router.local"
+            | "openwrt.lan"
+            | "invalid"
+            | "test"
+            | "example"
     ) || host.ends_with(".local")
         || host.ends_with(".lan")
         || host.ends_with(".home")
         || host.ends_with(".arpa")
         || host.ends_with(".internal")
         || host.ends_with(".localhost")
+        || host.ends_with(".invalid")
+        || host.ends_with(".test")
+        || host.ends_with(".example")
     {
         return None;
     }
@@ -450,18 +464,18 @@ fn find_trs_list_paths(data: &RouterStoreData, token: &str) -> Vec<std::path::Pa
     paths
 }
 
-async fn domain_matches_exclusion_trs_lists(
+async fn explain_exclusion_trs_match(
     core: &CoreManager,
     host: &str,
     data: &RouterStoreData,
-) -> bool {
+) -> Option<String> {
     let tokens = collect_exclusion_trs_tokens(data);
     if tokens.is_empty() {
-        return false;
+        return None;
     }
     let bin_path = core.resolve_bin_path().await;
     if bin_path.trim().is_empty() || !Path::new(&bin_path).exists() {
-        return false;
+        return None;
     }
     for token in tokens {
         for path in find_trs_list_paths(data, &token) {
@@ -476,24 +490,32 @@ async fn domain_matches_exclusion_trs_lists(
             {
                 let text = String::from_utf8_lossy(&out.stdout);
                 if text.lines().any(|l| l.trim().starts_with("[0] match")) {
-                    return true;
+                    return Some(format!("excluded_trs:{token}"));
                 }
             }
         }
     }
-    false
+    None
 }
 
-/// Check if a domain is excluded by `smart_detect_exclude` or already matched by any active section
-/// (including `block`, `direct`, `bypass`, or already-learned `user_domains`).
-pub fn is_domain_excluded_or_routed(host: &str, data: &RouterStoreData) -> bool {
-    if data
+async fn domain_matches_exclusion_trs_lists(
+    core: &CoreManager,
+    host: &str,
+    data: &RouterStoreData,
+) -> bool {
+    explain_exclusion_trs_match(core, host, data)
+        .await
+        .is_some()
+}
+
+pub fn explain_domain_exclusion(host: &str, data: &RouterStoreData) -> Option<String> {
+    if let Some(rule) = data
         .settings
         .smart_detect_exclude
         .iter()
-        .any(|ex| host_matches_domain_rule(host, ex))
+        .find(|ex| host_matches_domain_rule(host, ex))
     {
-        return true;
+        return Some(format!("smart_detect_exclude:{}", rule.trim()));
     }
 
     for sec in data.sections.iter().filter(|s| s.enabled) {
@@ -504,7 +526,7 @@ pub fn is_domain_excluded_or_routed(host: &str, data: &RouterStoreData) -> bool 
             .chain(sec.exclude_domains.iter())
             .any(|d| host_matches_domain_rule(host, d))
         {
-            return true;
+            return Some(format!("section:{}", sec.id));
         }
         for cref in &sec.condition_refs {
             if let Some(cond) = data.conditions.iter().find(|c| c.id == *cref)
@@ -515,12 +537,18 @@ pub fn is_domain_excluded_or_routed(host: &str, data: &RouterStoreData) -> bool 
                     .chain(cond.exclude_domains.iter())
                     .any(|d| host_matches_domain_rule(host, d))
             {
-                return true;
+                return Some(format!("condition:{}", cond.id));
             }
         }
     }
 
-    false
+    None
+}
+
+/// Check if a domain is excluded by `smart_detect_exclude` or already matched by any active section
+/// (including `block`, `direct`, `bypass`, or already-learned `user_domains`).
+pub fn is_domain_excluded_or_routed(host: &str, data: &RouterStoreData) -> bool {
+    explain_domain_exclusion(host, data).is_some()
 }
 
 fn is_direct_outbound_tag(tag: &str) -> bool {
@@ -619,7 +647,59 @@ pub struct SmartDetectProbeOutcome {
     pub proxy_ms: Option<u64>,
     pub tested_sections: Vec<Value>,
     pub verdict: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exclude_reason: Option<String>,
     pub applied: bool,
+}
+
+fn resolve_leaf_outbound_from_proxies_json(proxies_json: &Value, tag: &str) -> Option<String> {
+    let proxies = proxies_json.get("proxies").and_then(Value::as_object)?;
+    let mut cur = tag.trim();
+    if cur.is_empty() {
+        return None;
+    }
+    let mut visited = HashSet::new();
+    for _ in 0..8 {
+        if !visited.insert(cur.to_string()) {
+            return None;
+        }
+        let entry = proxies.get(cur)?;
+        let kind = entry
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        let is_group = matches!(
+            kind.as_str(),
+            "selector" | "urltest" | "fallback" | "loadbalance" | "load-balance"
+        );
+        if !is_group {
+            return Some(cur.to_string());
+        }
+        let next = entry.get("now").and_then(Value::as_str)?.trim();
+        if next.is_empty() {
+            return None;
+        }
+        cur = next;
+    }
+    None
+}
+
+async fn resolve_live_leaf_outbounds(
+    core: &Arc<CoreManager>,
+    tags: &[String],
+) -> HashMap<String, String> {
+    let mut resolved = HashMap::new();
+    let Ok(proxies_json) = core.clash_request("GET", "/proxies", None).await else {
+        return resolved;
+    };
+    for tag in tags {
+        if let Some(leaf) = resolve_leaf_outbound_from_proxies_json(&proxies_json, tag) {
+            resolved.insert(tag.clone(), leaf);
+        }
+    }
+    resolved
 }
 
 async fn run_delay_batch_probe(
@@ -647,13 +727,11 @@ fn delay_from_batch(resp: &Value, tag: &str) -> Option<u64> {
         .filter(|&ms| ms > 0)
 }
 
-type DomainInsertOutcome = (Vec<String>, Option<String>, Option<Vec<String>>);
-
 fn insert_domain_into_section_and_linked_condition(
     candidate: &mut RouterStoreData,
     section_id: &str,
     domain_rule: &str,
-) -> anyhow::Result<Option<DomainInsertOutcome>> {
+) -> anyhow::Result<bool> {
     let Some(sec) = candidate.sections.iter_mut().find(|s| s.id == section_id) else {
         anyhow::bail!("Целевая секция '{section_id}' не найдена");
     };
@@ -671,66 +749,37 @@ fn insert_domain_into_section_and_linked_condition(
         sec.user_domains.push(domain_rule.to_string());
         changed = true;
     }
-    let updated_sec_domains = sec.user_domains.clone();
     let linked_cond_id = sec.condition_refs.first().cloned();
-    let mut updated_cond_domains: Option<Vec<String>> = None;
-    let mut sync_cond_id: Option<String> = None;
 
     if let Some(ref cid) = linked_cond_id
         && let Some(cond) = candidate.conditions.iter_mut().find(|c| c.id == *cid)
         && !cond.is_composite()
-    {
-        if !cond
+        && !cond
             .domains
             .iter()
             .chain(cond.user_domains.iter())
             .any(|d| d.eq_ignore_ascii_case(domain_rule))
-        {
-            cond.user_domains.push(domain_rule.to_string());
-            changed = true;
-        }
-        sync_cond_id = Some(cid.clone());
-        updated_cond_domains = Some(cond.user_domains.clone());
+    {
+        cond.user_domains.push(domain_rule.to_string());
+        changed = true;
     }
 
-    if !changed {
-        return Ok(None);
-    }
-
-    Ok(Some((
-        updated_sec_domains,
-        sync_cond_id,
-        updated_cond_domains,
-    )))
+    Ok(changed)
 }
 
 fn stage_detected_domains_batch(
     candidate: &mut RouterStoreData,
     items: &[(String, String)],
-) -> anyhow::Result<Vec<(String, DomainInsertOutcome)>> {
-    let mut touched_order: Vec<String> = Vec::new();
-    let mut outcomes: HashMap<String, DomainInsertOutcome> = HashMap::new();
-    let mut added_count = 0usize;
+) -> anyhow::Result<usize> {
+    let mut changed_sections = HashSet::new();
 
     for (section_id, domain_rule) in items {
-        if let Some(res) =
-            insert_domain_into_section_and_linked_condition(candidate, section_id, domain_rule)?
-        {
-            added_count += 1;
-            if !outcomes.contains_key(section_id) {
-                touched_order.push(section_id.clone());
-            }
-            outcomes.insert(section_id.clone(), res);
+        if insert_domain_into_section_and_linked_condition(candidate, section_id, domain_rule)? {
+            changed_sections.insert(section_id.as_str());
         }
     }
 
-    if added_count == 0 {
-        return Ok(Vec::new());
-    }
-    Ok(touched_order
-        .into_iter()
-        .filter_map(|id| outcomes.remove(&id).map(|o| (id, o)))
-        .collect())
+    Ok(changed_sections.len())
 }
 
 pub(crate) async fn apply_detected_domains_batch(
@@ -742,22 +791,22 @@ pub(crate) async fn apply_detected_domains_batch(
         return Ok(0);
     }
     let mut candidate = state.data.read().await.clone();
-    let sync_list = stage_detected_domains_batch(&mut candidate, items)?;
-    if sync_list.is_empty() {
+    let changed_sections = stage_detected_domains_batch(&mut candidate, items)?;
+    if changed_sections == 0 {
         return Ok(0);
     }
 
     transaction::commit_transaction_with_source(state, candidate, "smart_detect").await?;
-    for (sec_id, (updated_sec_domains, sync_cond_id, updated_cond_domains)) in &sync_list {
-        ubus_bridge::sync_section_user_domains_to_json(
-            sec_id,
-            updated_sec_domains,
-            sync_cond_id.as_deref(),
-            updated_cond_domains.as_deref(),
+    ubus_bridge::sync_app_state_to_json_and_cache(state).await;
+    if let Err(err) = core.apply_or_reload().await {
+        eprintln!("[tachyon] smart_detect apply_or_reload failed: {err:#}");
+        state.live.write().await.push_event(
+            "warn",
+            "smart_detect",
+            &format!("Перезагрузка ядра после smart_detect не выполнена: {err:#}"),
         );
     }
-    let _ = core.apply_or_reload().await;
-    Ok(sync_list.len())
+    Ok(changed_sections)
 }
 
 async fn apply_detected_domain_to_section(
@@ -775,20 +824,42 @@ async fn apply_detected_domain_to_section(
     .map(|n| n > 0)
 }
 
-async fn load_cooldowns_once(st: &mut SmartDetectRuntimeState) {
-    if st.cooldowns_loaded {
-        return;
-    }
-    st.cooldowns_loaded = true;
-    if let Ok(raw) = tokio::fs::read_to_string(TMPFS_COOLDOWN_PATH).await
-        && let Ok(map) = serde_json::from_str::<HashMap<String, i64>>(&raw)
-    {
-        let now = unix_now_secs();
-        st.cooldowns = map
-            .into_iter()
+async fn read_cooldowns_from_path(path: &Path, now: i64) -> Option<HashMap<String, i64>> {
+    let raw = tokio::fs::read_to_string(path).await.ok()?;
+    let map = serde_json::from_str::<HashMap<String, i64>>(&raw).ok()?;
+    Some(
+        map.into_iter()
             .filter(|(_, ts)| now.saturating_sub(*ts) < COOLDOWN_SECS)
             .take(MAX_COOLDOWNS)
-            .collect();
+            .collect(),
+    )
+}
+
+async fn load_cooldowns_once() {
+    let already_loaded = {
+        let runtime = runtime_state().read().await;
+        runtime.cooldowns_loaded
+    };
+    if already_loaded {
+        return;
+    }
+
+    let _load_guard = cooldown_load_lock().lock().await;
+    let already_loaded = {
+        let runtime = runtime_state().read().await;
+        runtime.cooldowns_loaded
+    };
+    if already_loaded {
+        return;
+    }
+
+    let cooldowns = read_cooldowns_from_path(Path::new(TMPFS_COOLDOWN_PATH), unix_now_secs()).await;
+    let mut runtime = runtime_state().write().await;
+    if !runtime.cooldowns_loaded {
+        runtime.cooldowns_loaded = true;
+        if let Some(cooldowns) = cooldowns {
+            runtime.cooldowns = cooldowns;
+        }
     }
 }
 
@@ -802,6 +873,22 @@ fn persist_cooldowns_tmpfs(cooldowns: &HashMap<String, i64>) {
     }
     if let Ok(raw) = serde_json::to_string(cooldowns) {
         let _ = crypto_gen::write_file_if_changed(path, raw.as_bytes());
+    }
+}
+
+fn record_cooldown_bounded(st: &mut SmartDetectRuntimeState, host: &str, now_ts: i64) {
+    st.streaks.remove(host);
+    st.cooldowns.insert(host.to_string(), now_ts);
+    while st.cooldowns.len() > MAX_COOLDOWNS {
+        let Some(oldest) = st
+            .cooldowns
+            .iter()
+            .min_by_key(|(_, ts)| *ts)
+            .map(|(k, _)| k.clone())
+        else {
+            break;
+        };
+        st.cooldowns.remove(&oldest);
     }
 }
 
@@ -832,18 +919,38 @@ pub async fn probe_single_domain(
     }
 
     let tag_map = config_gen::resolve_section_outbound_tags(&data);
-    let mut probe_pairs: Vec<(String, String)> = Vec::new();
-    let mut names = vec!["direct".to_string()];
+    let mut raw_pairs: Vec<(String, String)> = Vec::new();
+    let mut raw_tags: Vec<String> = Vec::new();
     for sec_id in &targets {
         if let Some(tag) = tag_map.get(sec_id)
             && !tag.is_empty()
-            && tag != "direct"
-            && tag != "block"
+            && !is_direct_outbound_tag(tag)
+            && !tag.eq_ignore_ascii_case("block")
         {
-            probe_pairs.push((sec_id.clone(), tag.clone()));
-            if !names.contains(tag) {
-                names.push(tag.clone());
+            raw_pairs.push((sec_id.clone(), tag.clone()));
+            if !raw_tags.contains(tag) {
+                raw_tags.push(tag.clone());
             }
+        }
+    }
+    if raw_pairs.is_empty() {
+        anyhow::bail!("Выбранные целевые секции не имеют активного outbound в tachyon-core");
+    }
+
+    let leaf_map = resolve_live_leaf_outbounds(core, &raw_tags).await;
+    let mut probe_pairs: Vec<(String, String, String)> = Vec::new();
+    let mut names = vec!["direct".to_string()];
+    for (sec_id, sec_tag) in raw_pairs {
+        let probe_tag = leaf_map
+            .get(&sec_tag)
+            .cloned()
+            .unwrap_or_else(|| sec_tag.clone());
+        if is_direct_outbound_tag(&probe_tag) || probe_tag.eq_ignore_ascii_case("block") {
+            continue;
+        }
+        probe_pairs.push((sec_id, sec_tag, probe_tag.clone()));
+        if !names.contains(&probe_tag) {
+            names.push(probe_tag);
         }
     }
     if probe_pairs.is_empty() {
@@ -868,11 +975,12 @@ pub async fn probe_single_domain(
     let mut matched_section: Option<String> = None;
     let mut matched_outbound: Option<String> = None;
     let mut proxy_ms: Option<u64> = None;
-    for (sec_id, tag) in &probe_pairs {
-        let ms = delay_from_batch(&batch, tag);
+    for (sec_id, sec_tag, probe_tag) in &probe_pairs {
+        let ms = delay_from_batch(&batch, probe_tag);
         tested_sections.push(json!({
             "section_id": sec_id,
-            "outbound_tag": tag,
+            "outbound_tag": sec_tag,
+            "resolved_outbound": probe_tag,
             "ok": ms.is_some(),
             "delay_ms": ms,
         }));
@@ -880,7 +988,7 @@ pub async fn probe_single_domain(
             && let Some(d_ms) = ms
         {
             matched_section = Some(sec_id.clone());
-            matched_outbound = Some(tag.clone());
+            matched_outbound = Some(probe_tag.clone());
             proxy_ms = Some(d_ms);
         }
     }
@@ -906,15 +1014,21 @@ pub async fn probe_single_domain(
         }
     }
 
-    let rule_excluded = is_domain_excluded_or_routed(&domain, &data)
-        || is_domain_excluded_or_routed(&saved_rule, &data)
-        || domain_matches_exclusion_trs_lists(core, &domain, &data).await
-        || (saved_rule != domain
-            && domain_matches_exclusion_trs_lists(core, &saved_rule, &data).await);
+    let exclude_reason = if let Some(reason) = explain_domain_exclusion(&domain, &data) {
+        Some(reason)
+    } else if let Some(reason) = explain_domain_exclusion(&saved_rule, &data) {
+        Some(reason)
+    } else if let Some(reason) = explain_exclusion_trs_match(core, &domain, &data).await {
+        Some(reason)
+    } else if saved_rule != domain {
+        explain_exclusion_trs_match(core, &saved_rule, &data).await
+    } else {
+        None
+    };
 
     let (verdict, applied) = if direct_ms.is_some() {
         ("direct_reachable".to_string(), false)
-    } else if rule_excluded {
+    } else if exclude_reason.is_some() {
         ("excluded_by_rule".to_string(), false)
     } else if let Some(ref sec_id) = matched_section {
         if apply {
@@ -963,6 +1077,7 @@ pub async fn probe_single_domain(
         proxy_ms,
         tested_sections,
         verdict,
+        exclude_reason,
         applied,
     })
 }
@@ -982,19 +1097,17 @@ pub async fn remove_detected_domain(
 
     let mut candidate = state.data.read().await.clone();
     let mut removed = false;
-    let mut updated_sec_domains: Option<Vec<String>> = None;
-    let mut linked_cond_id: Option<String> = None;
-    let mut updated_cond_domains: Option<Vec<String>> = None;
+    let linked_cond_id = candidate
+        .sections
+        .iter()
+        .find(|s| s.id == section_id)
+        .and_then(|s| s.condition_refs.first().cloned());
 
     if let Some(sec) = candidate.sections.iter_mut().find(|s| s.id == section_id) {
         let before = sec.user_domains.len();
         sec.user_domains
             .retain(|d| !d.trim().eq_ignore_ascii_case(&target_dom));
-        if sec.user_domains.len() != before {
-            removed = true;
-        }
-        updated_sec_domains = Some(sec.user_domains.clone());
-        linked_cond_id = sec.condition_refs.first().cloned();
+        removed |= sec.user_domains.len() != before;
     }
 
     if let Some(ref cid) = linked_cond_id
@@ -1003,14 +1116,10 @@ pub async fn remove_detected_domain(
         let before = cond.user_domains.len();
         cond.user_domains
             .retain(|d| !d.trim().eq_ignore_ascii_case(&target_dom));
-        if cond.user_domains.len() != before {
-            removed = true;
-        }
-        updated_cond_domains = Some(cond.user_domains.clone());
+        removed |= cond.user_domains.len() != before;
     }
 
     let mut excluded_added = false;
-    let mut updated_excludes: Option<Vec<String>> = None;
     if add_to_exclude {
         let rule = expand_to_registrable_domain(
             &target_dom,
@@ -1026,23 +1135,19 @@ pub async fn remove_detected_domain(
             candidate.settings.smart_detect_exclude.push(rule);
             excluded_added = true;
         }
-        updated_excludes = Some(candidate.settings.smart_detect_exclude.clone());
     }
 
     if removed || excluded_added {
         transaction::commit_transaction_with_source(state, candidate, "smart_detect").await?;
-        if let Some(ref sdoms) = updated_sec_domains {
-            ubus_bridge::sync_section_user_domains_to_json(
-                section_id,
-                sdoms,
-                linked_cond_id.as_deref(),
-                updated_cond_domains.as_deref(),
+        ubus_bridge::sync_app_state_to_json_and_cache(state).await;
+        if let Err(err) = core.apply_or_reload().await {
+            eprintln!("[tachyon] smart_detect apply_or_reload failed: {err:#}");
+            state.live.write().await.push_event(
+                "warn",
+                "smart_detect",
+                &format!("Перезагрузка ядра после smart_detect не выполнена: {err:#}"),
             );
         }
-        if let Some(ref excl) = updated_excludes {
-            ubus_bridge::sync_smart_detect_exclude_to_json(excl);
-        }
-        let _ = core.apply_or_reload().await;
     }
 
     Ok(json!({
@@ -1055,16 +1160,19 @@ pub async fn remove_detected_domain(
 }
 
 /// Snapshot of Smart Detect 2.0 configuration, resolved target sections, learned domains, and runtime status.
-pub async fn get_status(state: &Arc<AppState>) -> Value {
-    let data = state.data.read().await.clone();
-    let rt = runtime_state().read().await;
-    let resolved_targets = resolve_target_sections(&data);
-    let eligible_sections = list_eligible_sections(&data);
+/// Build the Smart Detect status payload from borrowed store state.
+///
+/// Only the settings and routing fields exposed by this endpoint are materialized;
+/// the full RouterStoreData (including cached proxy nodes and unrelated history) is
+/// never cloned just to answer a status request.
+fn build_smart_detect_status_config(data: &RouterStoreData) -> Value {
+    let resolved_targets = resolve_target_sections(data);
+    let eligible_sections = list_eligible_sections(data);
 
     let mut detected_domains = Vec::new();
     for sec in &data.sections {
-        for d in &sec.user_domains {
-            let trimmed = d.trim();
+        for domain in &sec.user_domains {
+            let trimmed = domain.trim();
             if !trimmed.is_empty() {
                 detected_domains.push(json!({
                     "domain": trimmed,
@@ -1087,42 +1195,135 @@ pub async fn get_status(state: &Arc<AppState>) -> Value {
         "exclude": data.settings.smart_detect_exclude,
         "exclude_lists": data.settings.smart_detect_exclude_lists,
         "persistent": data.settings.ai_persistent_smart_detect,
-        "last_tick_unix": rt.last_tick_unix,
-        "paused_reason": rt.paused_reason,
-        "tracked_candidates": rt.streaks.len(),
-        "cooldown_entries": rt.cooldowns.len(),
-        "recent_events": rt.recent_events,
         "detected_domains": detected_domains,
     })
+}
+
+pub async fn get_status(state: &Arc<AppState>) -> Value {
+    let mut response = {
+        let data = state.data.read().await;
+        build_smart_detect_status_config(&data)
+    };
+    let rt = runtime_state().read().await;
+    let object = response
+        .as_object_mut()
+        .expect("Smart Detect status config must be a JSON object");
+    object.insert("last_tick_unix".into(), json!(rt.last_tick_unix));
+    object.insert("paused_reason".into(), json!(rt.paused_reason));
+    object.insert("tracked_candidates".into(), json!(rt.streaks.len()));
+    object.insert("cooldown_entries".into(), json!(rt.cooldowns.len()));
+    object.insert("recent_events".into(), json!(rt.recent_events));
+    response
+}
+
+/// Build the read-only store subset used by the 30-second Smart Detect worker.
+/// Omit cached nodes and all unrelated config collections.
+fn snapshot_smart_detect_tick_store(data: &RouterStoreData) -> RouterStoreData {
+    let settings = crate::store::GlobalSettings {
+        rulesets_dir: data.settings.rulesets_dir.clone(),
+        smart_detect_section: data.settings.smart_detect_section.clone(),
+        smart_detect_sections: data.settings.smart_detect_sections.clone(),
+        smart_detect_exclude: data.settings.smart_detect_exclude.clone(),
+        smart_detect_exclude_lists: data.settings.smart_detect_exclude_lists.clone(),
+        ..crate::store::GlobalSettings::projection_base()
+    };
+    let sections = data
+        .sections
+        .iter()
+        .map(|sec| RoutingSection {
+            id: sec.id.clone(),
+            enabled: sec.enabled,
+            action: sec.action.clone(),
+            connection_type: sec.connection_type.clone(),
+            condition_refs: sec.condition_refs.clone(),
+            outbound_source_refs: sec.outbound_source_refs.clone(),
+            section_refs: sec.section_refs.clone(),
+            balancer_refs: sec.balancer_refs.clone(),
+            outbound_group_ref: sec.outbound_group_ref.clone(),
+            outbound_group_refs: sec.outbound_group_refs.clone(),
+            interfaces: sec.interfaces.clone(),
+            output_interface: sec.output_interface.clone(),
+            community_lists: sec.community_lists.clone(),
+            domains: sec.domains.clone(),
+            user_domains: sec.user_domains.clone(),
+            exclude_domains: sec.exclude_domains.clone(),
+            ..Default::default()
+        })
+        .collect();
+    let conditions = data
+        .conditions
+        .iter()
+        .map(|cond| crate::store::TrafficCondition {
+            id: cond.id.clone(),
+            community_lists: cond.community_lists.clone(),
+            domains: cond.domains.clone(),
+            user_domains: cond.user_domains.clone(),
+            exclude_domains: cond.exclude_domains.clone(),
+            ..Default::default()
+        })
+        .collect();
+    let outbound_sources = data
+        .outbound_sources
+        .iter()
+        .map(|src| OutboundSource {
+            id: src.id.clone(),
+            enabled: src.enabled,
+            source_type: src.source_type.clone(),
+            ..Default::default()
+        })
+        .collect();
+
+    // GlobalSettings::default() generates credentials and probes the LAN; this worker
+    // projection must contain only the selected Smart Detect inputs.
+    RouterStoreData {
+        settings,
+        sections,
+        conditions,
+        outbound_sources,
+        ..RouterStoreData::empty_base()
+    }
 }
 
 /// Execute one bounded Smart Detect poll cycle (called by the background loop).
 pub async fn run_smart_detect_tick(state: &Arc<AppState>, core: &Arc<CoreManager>) {
     let now = unix_now_secs();
-    let (settings, live_snap, data_snap) = {
-        let d = state.data.read().await.clone();
-        let l = state.live.read().await.clone();
-        (d.settings.clone(), l, d)
+    let (smart_detect_enabled, smart_detect_mode, ai_persistent_smart_detect, data_snap) = {
+        let data = state.data.read().await;
+        (
+            data.settings.smart_detect,
+            data.settings.smart_detect_mode.clone(),
+            data.settings.ai_persistent_smart_detect,
+            snapshot_smart_detect_tick_store(&data),
+        )
+    };
+    let (core_running, wan_healthy, dns_healthy, config_drift) = {
+        let live = state.live.read().await;
+        (
+            live.core_running,
+            live.wan_healthy,
+            live.dns_healthy,
+            live.config_drift,
+        )
     };
 
-    if !settings.smart_detect {
+    if !smart_detect_enabled {
         let mut rt = runtime_state().write().await;
         rt.paused_reason = "disabled".to_string();
         return;
     }
-    if !live_snap.core_running {
+    if !core_running {
         let mut rt = runtime_state().write().await;
         rt.last_tick_unix = now;
         rt.paused_reason = "core_stopped".to_string();
         return;
     }
-    if !live_snap.wan_healthy || !live_snap.dns_healthy {
+    if !wan_healthy || !dns_healthy {
         let mut rt = runtime_state().write().await;
         rt.last_tick_unix = now;
         rt.paused_reason = "wan_or_dns_unhealthy".to_string();
         return;
     }
-    if live_snap.config_drift {
+    if config_drift {
         let mut rt = runtime_state().write().await;
         rt.last_tick_unix = now;
         rt.paused_reason = "config_drift".to_string();
@@ -1144,14 +1345,14 @@ pub async fn run_smart_detect_tick(state: &Arc<AppState>, core: &Arc<CoreManager
     let candidates = extract_direct_failure_candidates(
         anomalies_res.ok().as_ref(),
         flight_res.ok().as_ref(),
-        &settings.smart_detect_mode,
+        &smart_detect_mode,
     );
 
-    let is_plus = settings.smart_detect_mode.eq_ignore_ascii_case("plus");
+    let is_plus = smart_detect_mode.eq_ignore_ascii_case("plus");
     let mut ready_to_probe: Vec<String> = Vec::new();
+    load_cooldowns_once().await;
     {
         let mut rt = runtime_state().write().await;
-        load_cooldowns_once(&mut rt).await;
         rt.last_tick_unix = now;
         rt.paused_reason.clear();
         rt.cooldowns
@@ -1189,7 +1390,7 @@ pub async fn run_smart_detect_tick(state: &Arc<AppState>, core: &Arc<CoreManager
         }
     }
 
-    let should_apply = settings.ai_persistent_smart_detect;
+    let should_apply = ai_persistent_smart_detect;
     struct PendingDetect {
         domain: String,
         saved_rule: String,
@@ -1234,23 +1435,20 @@ pub async fn run_smart_detect_tick(state: &Arc<AppState>, core: &Arc<CoreManager
                         );
                     }
                 }
-                let mut rt = runtime_state().write().await;
-                rt.streaks.remove(&host);
-                rt.cooldowns.insert(host.clone(), unix_now_secs());
-                if rt.cooldowns.len() > MAX_COOLDOWNS
-                    && let Some(oldest) = rt
-                        .cooldowns
-                        .iter()
-                        .min_by_key(|(_, ts)| *ts)
-                        .map(|(k, _)| k.clone())
-                {
-                    rt.cooldowns.remove(&oldest);
-                }
-                persist_cooldowns_tmpfs(&rt.cooldowns);
+                let snap = {
+                    let mut rt = runtime_state().write().await;
+                    record_cooldown_bounded(&mut rt, &host, unix_now_secs());
+                    rt.cooldowns.clone()
+                };
+                persist_cooldowns_tmpfs(&snap);
             }
             Err(_) => {
-                let mut rt = runtime_state().write().await;
-                rt.cooldowns.insert(host, unix_now_secs());
+                let snap = {
+                    let mut rt = runtime_state().write().await;
+                    record_cooldown_bounded(&mut rt, &host, unix_now_secs());
+                    rt.cooldowns.clone()
+                };
+                persist_cooldowns_tmpfs(&snap);
             }
         }
     }
@@ -1333,6 +1531,187 @@ mod tests {
             outbound_source_refs: source_refs.iter().map(|s| s.to_string()).collect(),
             ..Default::default()
         }
+    }
+
+    #[tokio::test]
+    async fn cooldown_file_loader_discards_expired_entries() {
+        let now = unix_now_secs();
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or_default();
+        let path = std::env::temp_dir().join(format!(
+            "tachyon-smart-detect-cooldowns-{}-{unique}.json",
+            std::process::id()
+        ));
+        let raw = json!({
+            "fresh.example": now,
+            "expired.example": now.saturating_sub(COOLDOWN_SECS + 1),
+        });
+        tokio::fs::write(&path, raw.to_string())
+            .await
+            .expect("write cooldown fixture");
+
+        let loaded = read_cooldowns_from_path(&path, now)
+            .await
+            .expect("read cooldown fixture");
+        let _ = tokio::fs::remove_file(&path).await;
+
+        assert_eq!(loaded.get("fresh.example"), Some(&now));
+        assert!(!loaded.contains_key("expired.example"));
+    }
+
+    #[test]
+    fn smart_detect_tick_snapshot_preserves_target_and_exclusion_inputs() {
+        let data = RouterStoreData {
+            settings: crate::store::GlobalSettings {
+                smart_detect_section: "main".to_string(),
+                smart_detect_sections: vec!["main".to_string()],
+                smart_detect_exclude: vec!["skip.example".to_string()],
+                smart_detect_exclude_lists: vec!["hagezi_pro".to_string()],
+                rulesets_dir: "/tmp/tachyon-rulesets".to_string(),
+                ..Default::default()
+            },
+            sections: vec![
+                RoutingSection {
+                    id: "main".to_string(),
+                    enabled: true,
+                    action: "connection".to_string(),
+                    connection_type: "proxy".to_string(),
+                    outbound_source_refs: vec!["source-a".to_string()],
+                    condition_refs: vec!["condition-a".to_string()],
+                    domains: vec!["section.example".to_string()],
+                    user_domains: vec!["learned.example".to_string()],
+                    exclude_domains: vec!["section-excluded.example".to_string()],
+                    ..Default::default()
+                },
+                RoutingSection {
+                    id: "direct".to_string(),
+                    enabled: true,
+                    action: "direct".to_string(),
+                    connection_type: "direct".to_string(),
+                    community_lists: vec!["direct-list".to_string()],
+                    condition_refs: vec!["condition-a".to_string()],
+                    ..Default::default()
+                },
+            ],
+            conditions: vec![crate::store::TrafficCondition {
+                id: "condition-a".to_string(),
+                community_lists: vec!["condition-list".to_string()],
+                domains: vec!["condition.example".to_string()],
+                user_domains: vec!["condition-user.example".to_string()],
+                exclude_domains: vec!["condition-excluded.example".to_string()],
+                ..Default::default()
+            }],
+            outbound_sources: vec![OutboundSource {
+                id: "source-a".to_string(),
+                enabled: true,
+                source_type: "vless".to_string(),
+                cached_nodes: vec![crate::store::ParsedProxyNode::default()],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+
+        let snapshot = snapshot_smart_detect_tick_store(&data);
+        assert!(snapshot.settings.admin_pass_hash.is_empty());
+        assert!(snapshot.settings.admin_pass_salt.is_empty());
+        assert!(snapshot.settings.session_secret.is_empty());
+        assert!(snapshot.settings.clash_api_secret.is_empty());
+        assert!(snapshot.settings.agent_api_token.is_empty());
+        assert!(snapshot.settings.server_subscription_token.is_empty());
+        assert!(snapshot.settings.source_network_interfaces.is_empty());
+        assert_eq!(
+            resolve_target_sections(&snapshot),
+            resolve_target_sections(&data)
+        );
+        for host in [
+            "skip.example",
+            "section.example",
+            "learned.example",
+            "section-excluded.example",
+            "condition.example",
+            "condition-user.example",
+            "condition-excluded.example",
+        ] {
+            assert_eq!(
+                explain_domain_exclusion(host, &snapshot),
+                explain_domain_exclusion(host, &data),
+                "domain exclusion mismatch for {host}"
+            );
+        }
+        assert_eq!(
+            collect_exclusion_trs_tokens(&snapshot),
+            collect_exclusion_trs_tokens(&data)
+        );
+        assert_eq!(snapshot.settings.rulesets_dir, data.settings.rulesets_dir);
+        assert!(snapshot.settings.admin_pass_hash.is_empty());
+        assert!(snapshot.settings.admin_pass_salt.is_empty());
+        assert!(snapshot.settings.session_secret.is_empty());
+        assert!(snapshot.settings.clash_api_secret.is_empty());
+        assert!(snapshot.settings.agent_api_token.is_empty());
+        assert!(snapshot.settings.source_network_interfaces.is_empty());
+        assert_eq!(snapshot.outbound_sources.len(), 1);
+        assert!(snapshot.outbound_sources[0].cached_nodes.is_empty());
+    }
+
+    #[test]
+    fn smart_detect_status_config_preserves_public_fields() {
+        let data = RouterStoreData {
+            settings: crate::store::GlobalSettings {
+                smart_detect: true,
+                smart_detect_mode: "plus".to_string(),
+                smart_detect_section: "main".to_string(),
+                smart_detect_sections: vec!["main".to_string()],
+                smart_detect_expand_to_root: true,
+                smart_detect_exclude: vec!["skip.example".to_string()],
+                smart_detect_exclude_lists: vec!["hagezi_pro".to_string()],
+                ai_persistent_smart_detect: true,
+                ..Default::default()
+            },
+            sections: vec![{
+                let mut section = mk_section("main", "connection", "connection", &["source-a"]);
+                section.label = "Main VPN".to_string();
+                section.user_domains = vec!["learned.example".to_string(), " ".to_string()];
+                section
+            }],
+            outbound_sources: vec![OutboundSource {
+                id: "source-a".to_string(),
+                enabled: true,
+                source_type: "vless".to_string(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+
+        let status = build_smart_detect_status_config(&data);
+        assert_eq!(status["ok"], true);
+        assert_eq!(status["enabled"], true);
+        assert_eq!(status["mode"], "plus");
+        assert_eq!(status["target_section"], "main");
+        assert_eq!(status["configured_sections"], json!(["main"]));
+        assert_eq!(status["resolved_targets"], json!(["main"]));
+        assert_eq!(
+            status["eligible_sections"],
+            json!([{
+                "id": "main",
+                "label": "Main VPN",
+                "action": "connection",
+                "connection_type": "connection"
+            }])
+        );
+        assert_eq!(status["expand_to_root"], true);
+        assert_eq!(status["exclude"], json!(["skip.example"]));
+        assert_eq!(status["exclude_lists"], json!(["hagezi_pro"]));
+        assert_eq!(status["persistent"], true);
+        assert_eq!(
+            status["detected_domains"],
+            json!([{
+                "domain": "learned.example",
+                "section_id": "main",
+                "section_label": "Main VPN"
+            }])
+        );
     }
 
     #[test]
@@ -1555,15 +1934,14 @@ mod tests {
         });
 
         // Composite condition must NOT receive the detected domain
-        let outcome = insert_domain_into_section_and_linked_condition(
-            &mut candidate,
-            "vpn",
-            "detected.example",
-        )
-        .expect("insert into composite-linked section")
-        .expect("changed");
-        assert!(outcome.1.is_none());
-        assert!(outcome.2.is_none());
+        assert!(
+            insert_domain_into_section_and_linked_condition(
+                &mut candidate,
+                "vpn",
+                "detected.example",
+            )
+            .expect("insert into composite-linked section")
+        );
         assert_eq!(
             candidate
                 .sections
@@ -1585,14 +1963,14 @@ mod tests {
         );
 
         // Plain atomic condition still mirrors the domain
-        let atomic_outcome = insert_domain_into_section_and_linked_condition(
-            &mut candidate,
-            "sec_atomic",
-            "atomic.example",
-        )
-        .expect("insert into atomic-linked section")
-        .expect("changed");
-        assert_eq!(atomic_outcome.1.as_deref(), Some("cond_atomic"));
+        assert!(
+            insert_domain_into_section_and_linked_condition(
+                &mut candidate,
+                "sec_atomic",
+                "atomic.example",
+            )
+            .expect("insert into atomic-linked section")
+        );
         assert_eq!(
             candidate
                 .conditions
@@ -1609,10 +1987,11 @@ mod tests {
                 ("vpn".to_string(), "one.example".to_string()),
                 ("sec_atomic".to_string(), "two.example".to_string()),
                 ("vpn".to_string(), "one.example".to_string()),
+                ("vpn".to_string(), "three.example".to_string()),
             ],
         )
         .expect("batch staging succeeds");
-        assert_eq!(batch.len(), 2);
+        assert_eq!(batch, 2);
         assert!(
             candidate
                 .sections
@@ -1624,6 +2003,15 @@ mod tests {
         );
         assert!(
             candidate
+                .sections
+                .iter()
+                .find(|s| s.id == "vpn")
+                .unwrap()
+                .user_domains
+                .contains(&"three.example".to_string())
+        );
+        assert!(
+            candidate
                 .conditions
                 .iter()
                 .find(|c| c.id == "cond_atomic")
@@ -1631,5 +2019,74 @@ mod tests {
                 .user_domains
                 .contains(&"two.example".to_string())
         );
+    }
+
+    #[test]
+    fn normalize_candidate_host_rejects_reserved_test_and_invalid_domains() {
+        assert_eq!(normalize_candidate_host("nonexistent.invalid"), None);
+        assert_eq!(normalize_candidate_host("probe.test"), None);
+        assert_eq!(normalize_candidate_host("demo.example"), None);
+        assert_eq!(normalize_candidate_host("router.home.arpa"), None);
+        assert_eq!(
+            normalize_candidate_host("cdn.discordapp.com"),
+            Some("cdn.discordapp.com".to_string())
+        );
+    }
+
+    #[test]
+    fn resolve_leaf_outbound_follows_nested_groups_and_guards_cycles() {
+        let proxies = json!({
+            "proxies": {
+                "sel-vpn": { "type": "Selector", "now": "bal-vpn" },
+                "bal-vpn": { "type": "URLTest", "now": "node-de-1" },
+                "node-de-1": { "type": "VLESS" },
+                "loop-a": { "type": "Selector", "now": "loop-b" },
+                "loop-b": { "type": "Fallback", "now": "loop-a" }
+            }
+        });
+        assert_eq!(
+            resolve_leaf_outbound_from_proxies_json(&proxies, "sel-vpn"),
+            Some("node-de-1".to_string())
+        );
+        assert_eq!(
+            resolve_leaf_outbound_from_proxies_json(&proxies, "node-de-1"),
+            Some("node-de-1".to_string())
+        );
+        assert_eq!(
+            resolve_leaf_outbound_from_proxies_json(&proxies, "loop-a"),
+            None
+        );
+    }
+
+    #[test]
+    fn explain_domain_exclusion_reports_matching_source() {
+        let mut data = RouterStoreData::default();
+        data.settings.smart_detect_exclude = vec!["internal.corp".to_string()];
+        data.conditions.push(crate::store::TrafficCondition {
+            id: "cond_direct".to_string(),
+            enabled: true,
+            domains: vec!["bank.ru".to_string()],
+            ..Default::default()
+        });
+        data.sections.push(crate::store::RoutingSection {
+            id: "sec_direct".to_string(),
+            enabled: true,
+            condition_refs: vec!["cond_direct".to_string()],
+            user_domains: vec!["custom.sec".to_string()],
+            ..Default::default()
+        });
+        assert_eq!(
+            explain_domain_exclusion("api.internal.corp", &data).as_deref(),
+            Some("smart_detect_exclude:internal.corp")
+        );
+        assert_eq!(
+            explain_domain_exclusion("online.bank.ru", &data).as_deref(),
+            Some("condition:cond_direct")
+        );
+        assert_eq!(
+            explain_domain_exclusion("custom.sec", &data).as_deref(),
+            Some("section:sec_direct")
+        );
+        assert_eq!(explain_domain_exclusion("unmatched.org", &data), None);
     }
 }

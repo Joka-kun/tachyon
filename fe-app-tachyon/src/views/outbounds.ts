@@ -399,15 +399,22 @@ function loadGlobalPoolChoices() {
           }
         }
 
-        let mapKey =
+        const baseMapKey =
           prefix &&
           !cleanName.startsWith(`${prefix}: `) &&
           !cleanName.startsWith(`[${prefix}]`)
             ? `[${prefix}] ${cleanName}`
             : cleanName;
+        let mapKey = baseMapKey;
         const canonKeyName = canonPoolServerName(mapKey);
+        const dProto = String(details.proto || '')
+          .trim()
+          .toLowerCase();
+        const dPort = String(details.port || '').trim();
+        const dLink = String(details.link || '').trim();
+        const dRawTag = String(details.rawTag || '').trim();
         const canonIndexKey = canonKeyName
-          ? `${prefix.toLowerCase()}|${String(details.proto || '').toLowerCase()}|${String(details.port || '')}|${canonKeyName}`
+          ? `${prefix.toLowerCase()}|${dProto}|${dPort}|${canonKeyName}`
           : '';
         if (details.fromSubCache && canonIndexKey) {
           if (!canonToMapKey.has(canonIndexKey)) {
@@ -420,6 +427,44 @@ function loadGlobalPoolChoices() {
           canonToMapKey.has(canonIndexKey)
         ) {
           mapKey = canonToMapKey.get(canonIndexKey);
+        }
+        const isSameServerEntry = (candidate) => {
+          if (!candidate) return true;
+          if (dLink && candidate.link) {
+            return dLink === candidate.link;
+          }
+          if (dProto && candidate.proto && dProto !== candidate.proto) {
+            return false;
+          }
+          if (dPort && candidate.port && dPort !== candidate.port) {
+            return false;
+          }
+          if (
+            !details.fromSectionCache &&
+            dRawTag &&
+            candidate.rawTag &&
+            dRawTag !== candidate.rawTag
+          ) {
+            return false;
+          }
+          return true;
+        };
+        if (
+          serverMap.has(mapKey) &&
+          !isSameServerEntry(serverMap.get(mapKey))
+        ) {
+          let dupIdx = 2;
+          while (dupIdx < 500) {
+            const altKey = `${baseMapKey} (#${dupIdx})`;
+            if (
+              !serverMap.has(altKey) ||
+              isSameServerEntry(serverMap.get(altKey))
+            ) {
+              mapKey = altKey;
+              break;
+            }
+            dupIdx += 1;
+          }
         }
         const existing = serverMap.get(mapKey);
         const proto = String(
@@ -462,9 +507,22 @@ function loadGlobalPoolChoices() {
         const label = badge ? `${mapKey} [${badge}]` : mapKey;
         const sourceIds = existing ? existing.sourceIds : new Set();
         if (details.sourceId) sourceIds.add(details.sourceId);
+        const resolvedRawTag = String(
+          details.rawTag || (existing && existing.rawTag) || '',
+        ).trim();
+        const entryValue =
+          details.fromSectionCache && existing && existing.value
+            ? existing.value
+            : mapKey !== baseMapKey &&
+                resolvedRawTag &&
+                resolvedRawTag !== baseMapKey &&
+                resolvedRawTag !== cleanName
+              ? resolvedRawTag
+              : baseMapKey;
 
         serverMap.set(mapKey, {
-          value: mapKey,
+          mapKey,
+          value: entryValue,
           rawName:
             details.fromSectionCache && existing && existing.rawName
               ? existing.rawName
@@ -479,6 +537,7 @@ function loadGlobalPoolChoices() {
           port,
           prefix: effPrefix,
           link,
+          rawTag: resolvedRawTag,
           country,
           sourceIds,
         });
@@ -572,6 +631,25 @@ function loadGlobalPoolChoices() {
               sourceId: sid,
             });
           }
+        } else if (stype === 'masque') {
+          const mqNames = main.extractMasqueNodeNames(src.masque_configs, {
+            fallbackId: sid,
+          });
+          if (mqNames.length > 0) {
+            mqNames.forEach((cname) => {
+              upsertServer(cname, {
+                proto: 'masque',
+                prefix: pfx,
+                sourceId: sid,
+              });
+            });
+          } else if (sname) {
+            upsertServer(sname, {
+              proto: 'masque',
+              prefix: pfx,
+              sourceId: sid,
+            });
+          }
         } else if (
           stype !== 'subscription' &&
           stype !== 'proxy_links' &&
@@ -603,15 +681,27 @@ function loadGlobalPoolChoices() {
         (sc.links || []).forEach((lnk) => {
           const hashIdx = lnk.indexOf('#');
           if (hashIdx >= 0) {
+            const pushTag = (key) => {
+              if (!key) return;
+              const arr = linkByTag.get(key) || [];
+              arr.push(lnk);
+              linkByTag.set(key, arr);
+            };
             try {
-              const dec = decodeURIComponent(lnk.slice(hashIdx + 1)).trim();
-              if (dec) linkByTag.set(dec, lnk);
+              pushTag(decodeURIComponent(lnk.slice(hashIdx + 1)).trim());
             } catch (_e) {
-              const rawFrag = lnk.slice(hashIdx + 1).trim();
-              if (rawFrag) linkByTag.set(rawFrag, lnk);
+              pushTag(lnk.slice(hashIdx + 1).trim());
             }
           }
         });
+        const linkCursorByTag = new Map();
+        const consumeLinkByTag = (key) => {
+          const list = linkByTag.get(key);
+          if (!list || !list.length) return '';
+          const pos = linkCursorByTag.get(key) || 0;
+          linkCursorByTag.set(key, pos + 1);
+          return list[pos] || list[0] || '';
+        };
         const leafOutbounds = (sc.outbounds || []).filter((ob) => {
           if (!ob || typeof ob !== 'object') return false;
           const rawTag = String(ob.remark || ob.tag || ob.name || '').trim();
@@ -623,6 +713,8 @@ function loadGlobalPoolChoices() {
             proto !== 'direct'
           );
         });
+        const positionalLinksAvailable =
+          Array.isArray(sc.links) && sc.links.length === leafOutbounds.length;
         leafOutbounds.forEach((ob, idx) => {
           const rawTag = String(ob.remark || ob.tag || ob.name || '').trim();
           const proto = String(ob.type || '').toLowerCase();
@@ -643,8 +735,11 @@ function loadGlobalPoolChoices() {
               ob.share_link ||
                 ob.__tachyon_link ||
                 ob.link ||
-                linkByTag.get(cleanName) ||
-                linkByTag.get(rawTag) ||
+                (positionalLinksAvailable && sc.links[idx]
+                  ? sc.links[idx]
+                  : '') ||
+                consumeLinkByTag(cleanName) ||
+                (rawTag !== cleanName ? consumeLinkByTag(rawTag) : '') ||
                 (Array.isArray(sc.links) &&
                 sc.links.length >= leafOutbounds.length &&
                 sc.links[idx]
@@ -660,6 +755,7 @@ function loadGlobalPoolChoices() {
               prefix: ms.prefix,
               link: resolvedLink,
               sourceId: ms.sid,
+              rawTag: String(ob.tag || rawTag || '').trim(),
               fromSubCache: true,
             });
           });
@@ -1067,6 +1163,7 @@ function createServerChecklistPicker(inputEl) {
     const cb = E('input', {
       type: 'checkbox',
       class: 'tachyon-ms__checkbox',
+      'data-srv-value': srv.mapKey || srv.value,
       style: 'margin: 0; cursor: pointer; flex-shrink: 0;',
     });
     cb.checked = active;
@@ -1131,7 +1228,7 @@ function createServerChecklistPicker(inputEl) {
                 style:
                   'font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;',
               },
-              srv.value,
+              srv.mapKey || srv.value,
             ),
           ],
         ),
@@ -1304,6 +1401,17 @@ function createServerChecklistPicker(inputEl) {
       selectedChipsBox.style.display = 'none';
     }
 
+    const prevScrollTop = listBox.scrollTop || 0;
+    const activeEl =
+      typeof document !== 'undefined' ? document.activeElement : null;
+    const focusedSrvValue =
+      activeEl &&
+      typeof listBox.contains === 'function' &&
+      listBox.contains(activeEl) &&
+      typeof activeEl.getAttribute === 'function'
+        ? activeEl.getAttribute('data-srv-value')
+        : null;
+
     listBox.innerHTML = '';
     if (!merged.length) {
       statsLabel.textContent = '0 / 0';
@@ -1356,6 +1464,25 @@ function createServerChecklistPicker(inputEl) {
     }
     listBox.appendChild(frag);
     appendMoreFooter(filtered, sliceEnd, selected);
+    listBox.scrollTop = prevScrollTop;
+    if (focusedSrvValue && typeof listBox.querySelectorAll === 'function') {
+      const candidates = listBox.querySelectorAll('[data-srv-value]');
+      for (let i = 0; i < candidates.length; i += 1) {
+        if (
+          candidates[i].getAttribute &&
+          candidates[i].getAttribute('data-srv-value') === focusedSrvValue
+        ) {
+          try {
+            candidates[i].focus({ preventScroll: true });
+          } catch (_e) {
+            if (typeof candidates[i].focus === 'function') {
+              candidates[i].focus();
+            }
+          }
+          break;
+        }
+      }
+    }
   };
 
   searchClearBtn.addEventListener('click', () => {
@@ -1514,7 +1641,10 @@ function summarizeOutboundSource(sectionId) {
   }
   if (stype === 'tor') {
     const port = uci.get(UCI_PACKAGE, sectionId, 'tor_socks_port') || '9050';
-    return `Tor SOCKS5 (127.0.0.1:${port})${prefixTag}`;
+    const host =
+      String(uci.get(UCI_PACKAGE, sectionId, 'server') || '').trim() ||
+      '127.0.0.1';
+    return `Tor SOCKS5 (${host}:${port})${prefixTag}`;
   }
   if (stype === 'tailscale') {
     const hostname = String(
@@ -1573,6 +1703,19 @@ function summarizeOutboundSource(sectionId) {
     return `WDTT${detail}${prefixTag}`;
   }
   if (stype === 'masque') {
+    const mqRawList = asRawList(
+      uci.get(UCI_PACKAGE, sectionId, 'masque_configs'),
+    );
+    if (mqRawList.length > 0) {
+      const firstParsed = main.parseStoredMasqueEntry(mqRawList[0], 0);
+      const firstEp = firstParsed
+        ? `${firstParsed.server}:${firstParsed.server_port}`
+        : '';
+      const detail = firstEp
+        ? ` (${firstEp}${mqRawList.length > 1 ? ', …' : ''})`
+        : '';
+      return `MASQUE: ${mqRawList.length}${detail}${prefixTag}`;
+    }
     const srv =
       uci.get(UCI_PACKAGE, sectionId, 'server') ||
       uci.get(UCI_PACKAGE, sectionId, 'masque_server') ||
@@ -3835,6 +3978,9 @@ function createOutboundsContent(section) {
       uci.unset(UCI_PACKAGE, sectionId, 'outbound_jsons');
       uci.unset(UCI_PACKAGE, sectionId, 'outbound_json');
     }
+    if (st !== 'masque') {
+      uci.unset(UCI_PACKAGE, sectionId, 'masque_configs');
+    }
     if (st !== 'fptn') {
       uci.unset(UCI_PACKAGE, sectionId, 'access_token');
     }
@@ -4122,6 +4268,33 @@ function createOutboundsContent(section) {
     uci.unset('tachyon', section_id, 'url');
     uci.unset('tachyon', section_id, 'subscription_urls');
   };
+
+  o = section.taboption(
+    'general',
+    form.DynamicList,
+    'merged_subscription_ids',
+    _('Merged Subscriptions'),
+    _(
+      'Optional: combine nodes from additional subscription sources into this subscription.',
+    ),
+  );
+  o.modalonly = true;
+  o.depends('source_type', 'subscription');
+  o.load = function (sectionId: string) {
+    this.keylist = [];
+    this.vallist = [];
+    (uci.sections(UCI_PACKAGE, 'outbound_source') || []).forEach((s) => {
+      const sid = s['.name'];
+      if (!sid || sid === sectionId) return;
+      const stype = String(s.source_type || 'subscription').toLowerCase();
+      if (stype !== 'subscription') return;
+      this.value(sid, s.name || s.label || sid);
+    });
+    return asArray(uci.get(UCI_PACKAGE, sectionId, 'merged_subscription_ids'));
+  };
+  if (typeof main.attachSearchableMultiSelectToOption === 'function') {
+    main.attachSearchableMultiSelectToOption(o);
+  }
 
   o = section.taboption(
     'general',
@@ -6065,6 +6238,8 @@ function createOutboundsContent(section) {
   o.modalonly = true;
   o.placeholder = 'example.com';
   directProtoTypes.forEach((t) => o.depends('source_type', t));
+  // Tor SOCKS5 may live on another host (issue #577); empty keeps 127.0.0.1.
+  o.depends('source_type', 'tor');
   o.load = function (sectionId) {
     if (getOutboundOptionSourceType(this, sectionId) === 'csqtt') {
       return String(
@@ -6475,183 +6650,947 @@ function createOutboundsContent(section) {
   o.depends({ source_type: 'sudoku', sudoku_http_mask: '1' });
 
   // MASQUE extras
+  const masqueDraftBySection = new Map<string, string[]>();
+  const masqueRendererBySection = new Map<string, () => void>();
+  const masqueEditingIndexBySection = new Map<string, number | null>();
+  const masqueFlushEditBySection = new Map<string, () => boolean>();
+  const masqueHadNodesBySection = new Map<string, boolean>();
+  const masqueInitialSnapshotBySection = new Map<
+    string,
+    { entries: string[]; prefix: string }
+  >();
+  const masquePendingRenamesBySection = new Map<
+    string,
+    Array<[string, string]>
+  >();
+
+  function getMasqueCurrentDraft(sectionId: string): string[] {
+    if (masqueDraftBySection.has(sectionId)) {
+      return masqueDraftBySection.get(sectionId) || [];
+    }
+    return asRawList(uci.get(UCI_PACKAGE, sectionId, 'masque_configs'));
+  }
+
+  function readMasqueModalScalar(sectionId: string, optName: string): string {
+    try {
+      if (typeof section.formvalue === 'function') {
+        const fv = section.formvalue(sectionId, optName);
+        if (fv !== undefined && fv !== null && String(fv).trim() !== '') {
+          return String(fv).trim();
+        }
+      }
+    } catch {
+      // Fallback to UCI value when formvalue is unavailable
+    }
+    return String(uci.get(UCI_PACKAGE, sectionId, optName) || '').trim();
+  }
+
+  function readMasqueEffectivePrefix(
+    sectionId: string,
+    useForm: boolean,
+  ): string {
+    const enabled = useForm
+      ? readMasqueModalScalar(sectionId, 'prefix_nodes')
+      : String(uci.get(UCI_PACKAGE, sectionId, 'prefix_nodes') || '').trim();
+    if (enabled !== '1') return '';
+    return useForm
+      ? readMasqueModalScalar(sectionId, 'node_prefix')
+      : String(uci.get(UCI_PACKAGE, sectionId, 'node_prefix') || '').trim();
+  }
+
+  function clearMasqueScalarFields(sectionRef: any, sectionId: string) {
+    const clearTextFields = [
+      'server',
+      'server_port',
+      'masque_private_key',
+      'masque_public_key',
+      'masque_local_address',
+      'masque_ipv6',
+      'masque_uri',
+      'masque_sni',
+      'sni',
+      'masque_mtu',
+      'password',
+    ];
+    clearTextFields.forEach((opt) => {
+      setModalFieldValue(sectionRef, sectionId, opt, '');
+      uci.unset(UCI_PACKAGE, sectionId, opt);
+    });
+    setModalFieldValue(sectionRef, sectionId, 'insecure', '0');
+    uci.unset(UCI_PACKAGE, sectionId, 'insecure');
+    setModalFieldValue(sectionRef, sectionId, 'masque_profile', 'cloudflare');
+    uci.unset(UCI_PACKAGE, sectionId, 'masque_profile');
+    setModalFieldValue(sectionRef, sectionId, 'masque_vhttp_mode', 'auto');
+    uci.unset(UCI_PACKAGE, sectionId, 'masque_vhttp_mode');
+    uci.unset(UCI_PACKAGE, sectionId, 'masque_vhttp');
+  }
+
+  function rewriteUciListOrStringRef(
+    sid: string,
+    key: string,
+    renameMap: Map<string, string>,
+  ) {
+    const raw = uci.get(UCI_PACKAGE, sid, key);
+    if (Array.isArray(raw)) {
+      let changed = false;
+      const next = raw.map((item) => {
+        const s = String(item ?? '');
+        const mapped = main.rewriteMasqueNodeRef(s, renameMap);
+        if (mapped !== s) changed = true;
+        return mapped;
+      });
+      if (changed) uci.set(UCI_PACKAGE, sid, key, next);
+      return;
+    }
+    if (typeof raw === 'string' && raw.trim()) {
+      const mapped = main.rewriteMasqueNodeRef(raw, renameMap);
+      if (mapped !== raw) uci.set(UCI_PACKAGE, sid, key, mapped);
+    }
+  }
+
+  function propagateMasqueNodeRenames(renameMap: Map<string, string>) {
+    if (!renameMap || renameMap.size === 0) return;
+
+    (uci.sections(UCI_PACKAGE, 'balancer') || []).forEach((bal) => {
+      const bid = bal['.name'];
+      if (!bid) return;
+      [
+        'outbound_group_levels',
+        'include_outbounds',
+        'exclude_outbounds',
+        'include_servers',
+        'exclude_servers',
+        'balancer_pool',
+      ].forEach((k) => rewriteUciListOrStringRef(bid, k, renameMap));
+    });
+
+    (uci.sections(UCI_PACKAGE, 'outbound_group') || []).forEach((grp) => {
+      const gid = grp['.name'];
+      if (!gid) return;
+      [
+        'include_outbounds',
+        'exclude_outbounds',
+        'include_servers',
+        'exclude_servers',
+        'server_name',
+      ].forEach((k) => rewriteUciListOrStringRef(gid, k, renameMap));
+    });
+
+    (uci.sections(UCI_PACKAGE, 'section') || []).forEach((sec) => {
+      const sid = sec['.name'];
+      if (!sid) return;
+      [
+        'outbound_group_levels',
+        'active_selected_tag',
+        'selected_node_tag',
+        'dashboard_include_outbounds',
+        'dashboard_exclude_outbounds',
+        'include_outbounds',
+        'exclude_outbounds',
+        'include_servers',
+        'exclude_servers',
+        'server_name',
+      ].forEach((k) => rewriteUciListOrStringRef(sid, k, renameMap));
+
+      const rawBalSettings = uci.get(UCI_PACKAGE, sid, 'balancer_settings');
+      if (typeof rawBalSettings === 'string' && rawBalSettings.trim()) {
+        const bsRes = main.rewriteMasqueBalancerSettingsJson(
+          rawBalSettings,
+          renameMap,
+        );
+        if (bsRes.changed) {
+          uci.set(UCI_PACKAGE, sid, 'balancer_settings', bsRes.value);
+        }
+      }
+
+      const rules = asRawList(uci.get(UCI_PACKAGE, sid, 'server_domain_rules'));
+      if (rules.length > 0) {
+        const rulesRes = main.rewriteMasqueDomainRules(rules, renameMap);
+        if (rulesRes.changed) {
+          uci.set(UCI_PACKAGE, sid, 'server_domain_rules', rulesRes.value);
+        }
+      }
+    });
+
+    (uci.sections(UCI_PACKAGE, 'priority_level') || []).forEach((lvl) => {
+      const lid = lvl['.name'];
+      if (!lid) return;
+      [
+        'server_name',
+        'include_outbounds',
+        'exclude_outbounds',
+        'include_servers',
+        'exclude_servers',
+        'outbound_tag',
+        'outbounds',
+      ].forEach((k) => rewriteUciListOrStringRef(lid, k, renameMap));
+    });
+  }
+
   o = section.taboption(
     'general',
     form.Button,
     '_import_usque_json',
-    _('Import usque config.json'),
+    _('Import usque JSON'),
     _(
-      'Load a Cloudflare WARP / usque config.json file to auto-fill endpoint, client private key, server public key, tunnel IPs, and MTU.',
+      'Load one or multiple Cloudflare WARP / usque / WarpScout JSON files. A single file auto-fills the form; multiple files create independent MASQUE nodes in this source.',
     ),
   );
   o.modalonly = true;
-  o.inputtitle = _('Load config.json');
+  o.inputtitle = _('Load JSON file(s)');
   o.inputstyle = 'action';
   o.depends('source_type', 'masque');
   o.onclick = function (_ev, sectionId) {
     const fileInput = document.createElement('input');
     fileInput.type = 'file';
     fileInput.accept = '.json,application/json';
+    fileInput.multiple = true;
     fileInput.style.display = 'none';
     document.body.appendChild(fileInput);
     fileInput.addEventListener('change', () => {
-      const file = fileInput.files && fileInput.files[0];
-      if (!file) {
+      const files = Array.from(fileInput.files || []);
+      if (!files.length) {
         document.body.removeChild(fileInput);
         return;
       }
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        try {
-          const raw = String((e.target && e.target.result) || '');
-          const cfg = JSON.parse(raw);
-          if (!cfg || typeof cfg !== 'object') {
-            throw new Error(_('Invalid JSON config'));
+      Promise.all(
+        files.map(
+          (file) =>
+            new Promise<{ fileName: string; content: string }>((resolve) => {
+              const reader = new FileReader();
+              reader.onload = (e) =>
+                resolve({
+                  fileName: file.name,
+                  content: String((e.target && e.target.result) || ''),
+                });
+              reader.onerror = () =>
+                resolve({
+                  fileName: file.name,
+                  content: '',
+                });
+              reader.readAsText(file);
+            }),
+        ),
+      ).then((loaded) => {
+        const flusher = masqueFlushEditBySection.get(sectionId);
+        if (flusher && !flusher()) {
+          ui.addNotification(
+            null,
+            E(
+              'p',
+              { style: 'margin:0;' },
+              _('Please fix invalid MASQUE node fields before importing.'),
+            ),
+            'warning',
+          );
+          document.body.removeChild(fileInput);
+          return;
+        }
+
+        const curDraft = getMasqueCurrentDraft(sectionId);
+        if (loaded.length === 1 && curDraft.length === 0) {
+          const single = main.parseUsqueJsonToMasqueEntry(
+            loaded[0].content,
+            loaded[0].fileName,
+          );
+          if (!single.ok) {
+            ui.addNotification(
+              null,
+              E(
+                'p',
+                {},
+                `${_('Failed to parse usque config.json')}: ${main.translateMasqueErrorReason(single.errorCode, _tr)}`,
+              ),
+              'error',
+            );
+            document.body.removeChild(fileInput);
+            return;
           }
-          const ep = String(
-            cfg.endpoint_v4 || cfg.endpoint_v6 || cfg.server || '',
-          ).trim();
-          if (ep) {
-            const bracketMatch = ep.match(/^\[([^\]]+)\]:(\d+)$/);
-            const hostPortMatch =
-              !ep.includes('[') && ep.split(':').length === 2
-                ? ep.match(/^([^:]+):(\d+)$/)
-                : null;
-            if (bracketMatch) {
-              setModalFieldValue(section, sectionId, 'server', bracketMatch[1]);
-              setModalFieldValue(
-                section,
-                sectionId,
-                'server_port',
-                bracketMatch[2],
-              );
-            } else if (hostPortMatch) {
-              setModalFieldValue(
-                section,
-                sectionId,
-                'server',
-                hostPortMatch[1],
-              );
-              setModalFieldValue(
-                section,
-                sectionId,
-                'server_port',
-                hostPortMatch[2],
-              );
-            } else {
-              setModalFieldValue(section, sectionId, 'server', ep);
-              if (cfg.server_port) {
-                setModalFieldValue(
-                  section,
-                  sectionId,
-                  'server_port',
-                  String(cfg.server_port),
-                );
-              } else {
-                setModalFieldValue(section, sectionId, 'server_port', '443');
-              }
-            }
-          }
+          const ent = single.entry;
+          setModalFieldValue(section, sectionId, 'server', ent.server);
           setModalFieldValue(
             section,
             sectionId,
-            'masque_profile',
-            String(cfg.profile || 'cloudflare').trim() || 'cloudflare',
+            'server_port',
+            String(ent.server_port),
           );
-          if (cfg.private_key) {
+          setModalFieldValue(section, sectionId, 'masque_profile', ent.profile);
+          if (ent.private_key) {
             setModalFieldValue(
               section,
               sectionId,
               'masque_private_key',
-              String(cfg.private_key).trim(),
+              ent.private_key,
             );
           }
-          const rawPub = String(
-            cfg.endpoint_pub_key || cfg.public_key || '',
-          ).trim();
-          if (rawPub) {
-            const cleanPub = rawPub.includes('-----BEGIN')
-              ? rawPub
-                  .split(/\r?\n/)
-                  .map((l) => l.trim())
-                  .filter((l) => l && !l.startsWith('-----'))
-                  .join('')
-              : rawPub;
+          if (ent.public_key) {
             setModalFieldValue(
               section,
               sectionId,
               'masque_public_key',
-              cleanPub,
+              ent.public_key,
             );
           }
-          if (cfg.ipv4 || cfg.ip) {
-            const v4 = String(cfg.ipv4 || cfg.ip).trim();
+          if (ent.ip) {
             setModalFieldValue(
               section,
               sectionId,
               'masque_local_address',
-              v4.includes('/') ? v4 : `${v4}/32`,
+              ent.ip,
             );
           }
-          if (cfg.ipv6) {
-            const v6 = String(cfg.ipv6).trim();
-            setModalFieldValue(
-              section,
-              sectionId,
-              'masque_ipv6',
-              v6.includes('/') ? v6 : `${v6}/128`,
-            );
+          if (ent.ipv6) {
+            setModalFieldValue(section, sectionId, 'masque_ipv6', ent.ipv6);
           }
-          if (cfg.mtu) {
+          if (ent.mtu) {
             setModalFieldValue(
               section,
               sectionId,
               'masque_mtu',
-              String(cfg.mtu),
+              String(ent.mtu),
             );
           }
-          if (cfg.uri) {
-            setModalFieldValue(
-              section,
-              sectionId,
-              'masque_uri',
-              String(cfg.uri).trim(),
-            );
+          if (ent.uri) {
+            setModalFieldValue(section, sectionId, 'masque_uri', ent.uri);
           }
-          const sniVal = String(
-            cfg.sni || (cfg.tls && cfg.tls.server_name) || '',
-          ).trim();
-          if (sniVal) {
-            setModalFieldValue(section, sectionId, 'masque_sni', sniVal);
-            setModalFieldValue(section, sectionId, 'sni', sniVal);
+          if (ent.sni) {
+            setModalFieldValue(section, sectionId, 'masque_sni', ent.sni);
+            setModalFieldValue(section, sectionId, 'sni', ent.sni);
           }
           setModalFieldValue(
             section,
             sectionId,
             'masque_vhttp_mode',
-            String(cfg.vhttp || 'auto').trim() || 'auto',
+            ent.vhttp || 'auto',
           );
+          if (ent.tls_insecure) {
+            setModalFieldValue(section, sectionId, 'insecure', '1');
+          }
           ui.addNotification(
             null,
             E('p', {}, _('Imported usque config.json')),
             'info',
           );
-        } catch (err) {
-          ui.addNotification(
-            null,
-            E(
-              'p',
-              {},
-              `${_('Failed to parse usque config.json')}: ${(err && err.message) || err}`,
-            ),
-            'error',
-          );
+          document.body.removeChild(fileInput);
+          return;
         }
+
+        const scalarExisting =
+          curDraft.length === 0
+            ? main.buildMasqueEntryFromScalarFields({
+                name: readMasqueModalScalar(sectionId, 'name'),
+                server: readMasqueModalScalar(sectionId, 'server'),
+                server_port: readMasqueModalScalar(sectionId, 'server_port'),
+                masque_profile: readMasqueModalScalar(
+                  sectionId,
+                  'masque_profile',
+                ),
+                masque_private_key: readMasqueModalScalar(
+                  sectionId,
+                  'masque_private_key',
+                ),
+                masque_public_key: readMasqueModalScalar(
+                  sectionId,
+                  'masque_public_key',
+                ),
+                masque_local_address: readMasqueModalScalar(
+                  sectionId,
+                  'masque_local_address',
+                ),
+                masque_ipv6: readMasqueModalScalar(sectionId, 'masque_ipv6'),
+                masque_mtu: readMasqueModalScalar(sectionId, 'masque_mtu'),
+                masque_uri: readMasqueModalScalar(sectionId, 'masque_uri'),
+                masque_sni: readMasqueModalScalar(sectionId, 'masque_sni'),
+                sni: readMasqueModalScalar(sectionId, 'sni'),
+                masque_vhttp_mode: readMasqueModalScalar(
+                  sectionId,
+                  'masque_vhttp_mode',
+                ),
+                password: readMasqueModalScalar(sectionId, 'password'),
+                insecure: readMasqueModalScalar(sectionId, 'insecure'),
+              })
+            : null;
+
+        const outcome = main.applyMasqueBatchImportToSource({
+          currentEntries: curDraft,
+          scalarExisting,
+          files: loaded,
+        });
+        masqueEditingIndexBySection.set(sectionId, null);
+
+        if (outcome.changed) {
+          masqueDraftBySection.set(sectionId, outcome.nextEntries);
+          if (outcome.nextEntries.length > 0) {
+            masqueHadNodesBySection.set(sectionId, true);
+            clearMasqueScalarFields(section, sectionId);
+          }
+          const rerender = masqueRendererBySection.get(sectionId);
+          if (rerender) rerender();
+        }
+
+        const summary = main.formatMasqueImportSummary(outcome.result, _tr);
+        const toastText =
+          summary.details.length > 0
+            ? `${summary.headline} — ${summary.details.join('; ')}`
+            : summary.headline;
+        ui.addNotification(
+          null,
+          E('p', { style: 'margin:0;' }, toastText),
+          summary.level,
+        );
         document.body.removeChild(fileInput);
-      };
-      reader.readAsText(file);
+      });
     });
     fileInput.click();
+  };
+
+  o = section.taboption(
+    'general',
+    form.DynamicList,
+    'masque_configs',
+    _('MASQUE Nodes'),
+    _(
+      'Independent MASQUE nodes imported from multiple usque / WarpScout JSON files. When present, these nodes override the single-node fields below.',
+    ),
+  );
+  o.modalonly = true;
+  o.rmempty = true;
+  o.depends('source_type', 'masque');
+  o.cfgvalue = function (sectionId) {
+    return asRawList(uci.get(UCI_PACKAGE, sectionId, 'masque_configs'));
+  };
+  o.renderWidget = function (sectionId, _optionIndex, cfgvalue) {
+    const initial = main.dedupeMasqueEntries(asRawList(cfgvalue));
+    masqueDraftBySection.set(sectionId, initial);
+    masqueEditingIndexBySection.set(sectionId, null);
+    masqueHadNodesBySection.set(sectionId, initial.length > 0);
+    masqueInitialSnapshotBySection.set(sectionId, {
+      entries: [...initial],
+      prefix: readMasqueEffectivePrefix(sectionId, false),
+    });
+    masquePendingRenamesBySection.delete(sectionId);
+
+    const root = E('div', {
+      class: 'tachyon-masque-config-manager',
+      style: 'display:flex;flex-direction:column;gap:8px;width:100%;',
+    });
+    const listWrap = E('div', {
+      style:
+        'display:flex;flex-direction:column;gap:6px;max-height:360px;overflow-y:auto;',
+    });
+
+    const setMasqueDraft = (nextList: string[]) => {
+      masqueDraftBySection.set(sectionId, nextList);
+      return nextList;
+    };
+
+    const renderList = () => {
+      const items = masqueDraftBySection.get(sectionId) || [];
+      const editingIdx = masqueEditingIndexBySection.get(sectionId) ?? null;
+      masqueFlushEditBySection.delete(sectionId);
+      listWrap.innerHTML = '';
+
+      if (!items.length) {
+        listWrap.appendChild(
+          E(
+            'div',
+            {
+              style:
+                'padding:6px 10px;border:1px dashed var(--border, rgba(255,255,255,0.14));border-radius:6px;font-size:12px;color:var(--text3, #9ca3af);',
+            },
+            _tr(
+              'Список пуст — для одного узла используйте поля ниже или выберите несколько JSON-файлов выше.',
+              'Empty — use single-node fields below or select multiple JSON files above.',
+            ),
+          ),
+        );
+        return;
+      }
+
+      listWrap.appendChild(
+        E(
+          'div',
+          {
+            style:
+              'font-size:11px;color:var(--text3, #9ca3af);display:flex;justify-content:space-between;align-items:center;',
+          },
+          [
+            E(
+              'span',
+              {},
+              _tr(
+                `Узлов в источнике: ${items.length}`,
+                `Nodes in source: ${items.length}`,
+              ),
+            ),
+            E(
+              'span',
+              {},
+              _tr(
+                'Переопределяет одиночные поля ниже',
+                'Overrides single-node fields below',
+              ),
+            ),
+          ],
+        ),
+      );
+
+      items.forEach((rawItem, idx) => {
+        const entry = main.parseStoredMasqueEntry(rawItem, idx);
+        if (!entry) return;
+        const isEditing = editingIdx === idx;
+        const card = E('div', {
+          class: 'tachyon-awg-config-card',
+          style: `display:flex;flex-direction:column;gap:8px;padding:8px 10px;border-radius:6px;background:var(--surface, rgba(255,255,255,0.03));border:1px solid ${
+            isEditing
+              ? 'var(--accent, #0a84ff)'
+              : 'var(--border, rgba(255,255,255,0.12))'
+          };`,
+        });
+
+        const topRow = E('div', {
+          style:
+            'display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;',
+        });
+
+        const infoCol = E('div', {
+          style:
+            'display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0;flex:1 1 220px;',
+        });
+        infoCol.appendChild(
+          E(
+            'span',
+            {
+              style:
+                'font-variant-numeric:tabular-nums;font-size:11px;font-weight:600;padding:2px 6px;border-radius:4px;background:rgba(255,255,255,0.06);color:var(--text3, #9ca3af);',
+            },
+            `#${idx + 1}`,
+          ),
+        );
+        infoCol.appendChild(
+          E(
+            'span',
+            {
+              style:
+                'font-size:12px;font-weight:600;color:var(--text, #f4f4f5);word-break:break-word;',
+            },
+            entry.name,
+          ),
+        );
+        infoCol.appendChild(
+          E(
+            'code',
+            {
+              style:
+                'font-size:11px;font-variant-numeric:tabular-nums;padding:1px 6px;border-radius:4px;background:rgba(0,0,0,0.22);color:var(--text2, #d4d4d8);',
+            },
+            `${entry.server}:${entry.server_port}`,
+          ),
+        );
+        const metaParts = [entry.profile, entry.vhttp || 'auto'];
+        if (entry.sni) metaParts.push(entry.sni);
+        infoCol.appendChild(
+          E(
+            'span',
+            {
+              style:
+                'font-size:11px;padding:1px 6px;border-radius:4px;border:1px solid var(--border, rgba(255,255,255,0.12));color:var(--text3, #9ca3af);',
+            },
+            `MASQUE · ${metaParts.join(' · ')}`,
+          ),
+        );
+
+        const actionsCol = E('div', {
+          style: 'display:flex;align-items:center;gap:6px;flex-shrink:0;',
+        });
+        actionsCol.appendChild(
+          E(
+            'button',
+            {
+              type: 'button',
+              class: 'btn cbi-button',
+              style: 'padding:3px 8px;min-height:26px;font-size:11px;',
+              click: (ev) => {
+                ev.preventDefault();
+                masqueEditingIndexBySection.set(
+                  sectionId,
+                  isEditing ? null : idx,
+                );
+                renderList();
+              },
+            },
+            isEditing ? _tr('Свернуть', 'Close') : _tr('Изменить', 'Edit'),
+          ),
+        );
+        actionsCol.appendChild(
+          E(
+            'button',
+            {
+              type: 'button',
+              class: 'btn cbi-button cbi-button-remove',
+              style: 'padding:3px 8px;min-height:26px;font-size:11px;',
+              click: (ev) => {
+                ev.preventDefault();
+                const prevItems = masqueDraftBySection.get(sectionId) || [];
+                const updated = main.removeMasqueEntryAt(prevItems, idx);
+                masqueEditingIndexBySection.set(sectionId, null);
+                setMasqueDraft(updated);
+                if (
+                  updated.length === 0 &&
+                  (prevItems.length > 0 ||
+                    masqueHadNodesBySection.get(sectionId))
+                ) {
+                  clearMasqueScalarFields(section, sectionId);
+                }
+                renderList();
+              },
+            },
+            _tr('Удалить', 'Remove'),
+          ),
+        );
+
+        topRow.appendChild(infoCol);
+        topRow.appendChild(actionsCol);
+        card.appendChild(topRow);
+
+        if (isEditing) {
+          const mkField = (
+            labelText: string,
+            inputEl: HTMLElement,
+          ): HTMLElement =>
+            E(
+              'label',
+              {
+                style:
+                  'display:flex;flex-direction:column;gap:3px;font-size:11px;color:var(--text2, #d4d4d8);',
+              },
+              [E('span', {}, labelText), inputEl],
+            );
+
+          const nameInp = E('input', {
+            type: 'text',
+            class: 'cbi-input-text',
+            value: entry.name,
+            style: 'width:100%;',
+          }) as HTMLInputElement;
+          const serverInp = E('input', {
+            type: 'text',
+            class: 'cbi-input-text',
+            value: entry.server,
+            style: 'width:100%;',
+          }) as HTMLInputElement;
+          const portInp = E('input', {
+            type: 'number',
+            class: 'cbi-input-text',
+            min: '1',
+            max: '65535',
+            value: String(entry.server_port),
+            style: 'width:100%;',
+          }) as HTMLInputElement;
+          const profileSel = E(
+            'select',
+            { class: 'cbi-input-select', style: 'width:100%;' },
+            [
+              E(
+                'option',
+                {
+                  value: 'cloudflare',
+                  selected: entry.profile !== 'standard' ? '' : null,
+                },
+                'cloudflare',
+              ),
+              E(
+                'option',
+                {
+                  value: 'standard',
+                  selected: entry.profile === 'standard' ? '' : null,
+                },
+                'standard',
+              ),
+            ],
+          ) as HTMLSelectElement;
+          const vhttpSel = E(
+            'select',
+            { class: 'cbi-input-select', style: 'width:100%;' },
+            ['auto', 'h3', 'h2'].map((mode) =>
+              E(
+                'option',
+                {
+                  value: mode,
+                  selected: (entry.vhttp || 'auto') === mode ? '' : null,
+                },
+                mode,
+              ),
+            ),
+          ) as HTMLSelectElement;
+          const sniInp = E('input', {
+            type: 'text',
+            class: 'cbi-input-text',
+            value: entry.sni,
+            placeholder: 'www.apple.com',
+            style: 'width:100%;',
+          }) as HTMLInputElement;
+          const ipInp = E('input', {
+            type: 'text',
+            class: 'cbi-input-text',
+            value: entry.ip,
+            placeholder: '172.16.0.2/32',
+            style: 'width:100%;',
+          }) as HTMLInputElement;
+          const ipv6Inp = E('input', {
+            type: 'text',
+            class: 'cbi-input-text',
+            value: entry.ipv6,
+            style: 'width:100%;',
+          }) as HTMLInputElement;
+          const mtuInp = E('input', {
+            type: 'number',
+            class: 'cbi-input-text',
+            min: '576',
+            max: '65535',
+            value: String(entry.mtu || 1280),
+            style: 'width:100%;',
+          }) as HTMLInputElement;
+          const uriInp = E('input', {
+            type: 'text',
+            class: 'cbi-input-text',
+            value: entry.uri,
+            style: 'width:100%;',
+          }) as HTMLInputElement;
+          const privInp = E('input', {
+            type: 'password',
+            class: 'cbi-input-text',
+            value: entry.private_key,
+            autocomplete: 'off',
+            style: 'width:100%;',
+          }) as HTMLInputElement;
+          const pubInp = E('input', {
+            type: 'password',
+            class: 'cbi-input-text',
+            value: entry.public_key,
+            autocomplete: 'off',
+            style: 'width:100%;',
+          }) as HTMLInputElement;
+
+          const errBox = E('div', {
+            style: 'display:none;font-size:11px;color:#ef4444;',
+          });
+
+          const commitInlineEdit = (): boolean => {
+            const nextServer = String(serverInp.value || '').trim();
+            const rawPortStr = String(portInp.value || '').trim();
+            const nextPort = Number(rawPortStr);
+            const nextMtu = Number(String(mtuInp.value || '').trim());
+            if (!nextServer) {
+              errBox.textContent = _tr(
+                'Укажите хост или IP сервера',
+                'Server host or IP is required',
+              );
+              errBox.style.display = 'block';
+              return false;
+            }
+            if (
+              !rawPortStr ||
+              !Number.isInteger(nextPort) ||
+              nextPort < 1 ||
+              nextPort > 65535
+            ) {
+              errBox.textContent = _tr(
+                'Порт должен быть от 1 до 65535',
+                'Port must be between 1 and 65535',
+              );
+              errBox.style.display = 'block';
+              return false;
+            }
+            const updatedEntry = {
+              ...entry,
+              name: String(nameInp.value || '').trim() || entry.name,
+              server: nextServer,
+              server_port: nextPort,
+              profile:
+                profileSel.value === 'standard'
+                  ? ('standard' as const)
+                  : ('cloudflare' as const),
+              vhttp:
+                vhttpSel.value === 'h3'
+                  ? ('h3' as const)
+                  : vhttpSel.value === 'h2'
+                    ? ('h2' as const)
+                    : ('auto' as const),
+              sni: String(sniInp.value || '').trim(),
+              ip: String(ipInp.value || '').trim(),
+              ipv6: String(ipv6Inp.value || '').trim(),
+              mtu:
+                Number.isFinite(nextMtu) && nextMtu > 0
+                  ? Math.min(65535, Math.round(nextMtu))
+                  : 1280,
+              uri: String(uriInp.value || '').trim(),
+              private_key: String(privInp.value || '').trim(),
+              public_key: String(pubInp.value || '').trim(),
+            };
+            const updateRes = main.updateMasqueEntryAt(
+              masqueDraftBySection.get(sectionId) || [],
+              idx,
+              updatedEntry,
+            );
+            if (!updateRes.ok) {
+              errBox.textContent = main.translateMasqueErrorReason(
+                updateRes.errorCode,
+                _tr,
+              );
+              errBox.style.display = 'block';
+              return false;
+            }
+            errBox.style.display = 'none';
+            if (entry.name !== updateRes.entry.name) {
+              const pending =
+                masquePendingRenamesBySection.get(sectionId) || [];
+              pending.push([entry.name, updateRes.entry.name]);
+              masquePendingRenamesBySection.set(sectionId, pending);
+            }
+            setMasqueDraft(updateRes.nextEntries);
+            return true;
+          };
+
+          masqueFlushEditBySection.set(sectionId, commitInlineEdit);
+
+          const editGrid = E(
+            'div',
+            {
+              style:
+                'display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:8px;padding-top:6px;border-top:1px solid var(--border, rgba(255,255,255,0.1));',
+            },
+            [
+              mkField(_tr('Имя узла', 'Node Name'), nameInp),
+              mkField(_tr('Сервер', 'Server'), serverInp),
+              mkField(_tr('Порт', 'Port'), portInp),
+              mkField(_tr('Профиль', 'Profile'), profileSel),
+              mkField('vHTTP', vhttpSel),
+              mkField('TLS SNI', sniInp),
+              mkField('IPv4 / CIDR', ipInp),
+              mkField('IPv6 / CIDR', ipv6Inp),
+              mkField('MTU', mtuInp),
+              mkField('URI', uriInp),
+              mkField(_tr('Приватный ключ', 'Private Key'), privInp),
+              mkField(_tr('Публичный ключ', 'Public Key'), pubInp),
+            ],
+          );
+
+          const editFooter = E(
+            'div',
+            {
+              style: 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;',
+            },
+            [
+              E(
+                'button',
+                {
+                  type: 'button',
+                  class: 'btn cbi-button cbi-button-apply',
+                  style: 'padding:4px 10px;min-height:28px;font-size:12px;',
+                  click: (ev) => {
+                    ev.preventDefault();
+                    if (commitInlineEdit()) {
+                      masqueEditingIndexBySection.set(sectionId, null);
+                      renderList();
+                    }
+                  },
+                },
+                _tr('Сохранить узел', 'Save node'),
+              ),
+              E(
+                'button',
+                {
+                  type: 'button',
+                  class: 'btn cbi-button',
+                  style: 'padding:4px 10px;min-height:28px;font-size:12px;',
+                  click: (ev) => {
+                    ev.preventDefault();
+                    masqueEditingIndexBySection.set(sectionId, null);
+                    renderList();
+                  },
+                },
+                _tr('Отмена', 'Cancel'),
+              ),
+              errBox,
+            ],
+          );
+
+          card.appendChild(editGrid);
+          card.appendChild(editFooter);
+        }
+
+        listWrap.appendChild(card);
+      });
+    };
+
+    masqueRendererBySection.set(sectionId, renderList);
+    renderList();
+    root.appendChild(listWrap);
+    return root;
+  };
+  o.formvalue = function (sectionId) {
+    const flusher = masqueFlushEditBySection.get(sectionId);
+    if (flusher && flusher()) {
+      masqueFlushEditBySection.delete(sectionId);
+    }
+    if (masqueDraftBySection.has(sectionId)) {
+      return masqueDraftBySection.get(sectionId) || [];
+    }
+    return asRawList(this.cfgvalue(sectionId));
+  };
+  o.validate = function (sectionId, value) {
+    const flusher = masqueFlushEditBySection.get(sectionId);
+    if (flusher && !flusher()) {
+      return _('Please fix invalid MASQUE node fields before saving.');
+    }
+    const items = asRawList(value);
+    for (let i = 0; i < items.length; i += 1) {
+      const parsed = main.parseStoredMasqueEntry(items[i], i);
+      if (!parsed) {
+        return _('Invalid MASQUE node configuration entry.');
+      }
+      const valid = main.validateMasqueEntry(parsed);
+      if (!valid.ok) {
+        return `${parsed.name}: ${main.translateMasqueErrorReason(valid.errorCode, _tr)}`;
+      }
+    }
+    return true;
+  };
+  o.write = function (sectionId, value) {
+    const rawItems = asRawList(value);
+    const snap = masqueInitialSnapshotBySection.get(sectionId);
+    if (snap && snap.entries.length > 0 && rawItems.length > 0) {
+      const nextPrefix = readMasqueEffectivePrefix(sectionId, true);
+      const renameMap = main.computeMasqueNodeRenames(snap.entries, rawItems, {
+        prevPrefix: snap.prefix,
+        nextPrefix,
+        explicitRenames: masquePendingRenamesBySection.get(sectionId) || [],
+      });
+      if (renameMap.size > 0) {
+        propagateMasqueNodeRenames(renameMap);
+      }
+      masqueInitialSnapshotBySection.set(sectionId, {
+        entries: [...rawItems],
+        prefix: nextPrefix,
+      });
+    }
+    masquePendingRenamesBySection.delete(sectionId);
+    masqueDraftBySection.set(sectionId, rawItems);
+    if (rawItems.length) {
+      masqueHadNodesBySection.set(sectionId, true);
+      uci.set(UCI_PACKAGE, sectionId, 'masque_configs', rawItems);
+    } else {
+      masqueHadNodesBySection.set(sectionId, false);
+      uci.unset(UCI_PACKAGE, sectionId, 'masque_configs');
+    }
+  };
+  o.remove = function (sectionId) {
+    masqueDraftBySection.set(sectionId, []);
+    masqueEditingIndexBySection.set(sectionId, null);
+    masqueFlushEditBySection.delete(sectionId);
+    masquePendingRenamesBySection.delete(sectionId);
+    uci.unset(UCI_PACKAGE, sectionId, 'masque_configs');
   };
 
   o = section.taboption(
@@ -7492,8 +8431,9 @@ function createOutboundsContent(section) {
     form.ListValue,
     'desync_preset',
     _('Desync Preset'),
-    _(
-      'Pre-configured packet desynchronization profile for tachyon-core native desync.',
+    _tr(
+      'Профиль десинхронизации пакетов. В режиме Auto фоновый auto_tune сам подбирает стратегию на лету; кнопка ручного поиска стратегий — разовый тест для фиксации стратегии. Для голосовой связи Discord рекомендуется отдельный источник с пресетом discord (UDP Fake) и включёнными подсетями в условии.',
+      'Packet desynchronization profile. In Auto mode, background auto_tune adapts strategies on the fly; the manual strategy finder is a one-shot tester to pin a fixed strategy. For Discord voice, use a dedicated source with the discord preset (UDP Fake) and subnets enabled in the traffic condition.',
     ),
   );
   o.modalonly = true;
@@ -7951,6 +8891,7 @@ function createOutboundsContent(section) {
   o.modalonly = true;
   o.value('tachyon-core', 'Tachyon Core (Default)');
   o.value('Happ/4.4.0', 'Happ (Happ/4.4.0)');
+  o.value('Throne/1.4.6', 'Throne (Throne/1.4.6)');
   o.value('v2rayNG/2.3.15', 'v2rayNG (v2rayNG/2.3.15)');
   o.value('v2rayN/7.12', 'v2rayN (v2rayN/7.12)');
   o.value(
@@ -8116,7 +9057,7 @@ function createOutboundsContent(section) {
     'advanced',
     form.Flag,
     'subscription_insecure',
-    _('Skip TLS Verification for Imported Nodes (insecure)'),
+    _('Skip TLS Verification when Downloading Subscription'),
     _(
       'Download this subscription without TLS certificate verification (for panels with self-signed or mismatched certificates)',
     ),
@@ -8124,6 +9065,20 @@ function createOutboundsContent(section) {
   o.modalonly = true;
   o.default = '0';
   o.depends('source_type', 'subscription');
+
+  o = section.taboption(
+    'advanced',
+    form.Flag,
+    'tls_insecure',
+    _('Skip TLS Verification for Proxy Nodes (insecure)'),
+    _(
+      'Disable TLS certificate validation when connecting to proxy nodes imported from this source (only enable if a server uses a self-signed or mismatched certificate).',
+    ),
+  );
+  o.modalonly = true;
+  o.default = '0';
+  o.depends('source_type', 'subscription');
+  o.depends('source_type', 'proxy_links');
 
   o = section.taboption(
     'advanced',
@@ -8361,14 +9316,18 @@ function createOutboundsContent(section) {
     return loadGlobalPoolChoices()
       .then((pool) => {
         const servers = (pool && pool.servers) || [];
-        const matched = servers.filter(
-          (srv) =>
-            srv &&
-            srv.rawName &&
-            (!srv.sourceIds ||
-              srv.sourceIds.size === 0 ||
-              srv.sourceIds.has(sectionId)),
-        );
+        const matched = servers.filter((srv) => {
+          if (!srv || !srv.rawName) return false;
+          const sids = srv.sourceIds;
+          if (!sids) return true;
+          if (sids instanceof Set) {
+            return sids.size === 0 || sids.has(sectionId);
+          }
+          if (Array.isArray(sids)) {
+            return sids.length === 0 || sids.includes(sectionId);
+          }
+          return true;
+        });
         const listToUse = matched.length > 0 ? matched : servers.slice(0, 30);
         listToUse.slice(0, 40).forEach((srv) => {
           const sname = String(srv.rawName || '').trim();

@@ -2,6 +2,7 @@
 /data
 /dist
 /node_modules
+/luci-app-tachyon-light
 fe-app-tachyon/node_modules
 fe-app-tachyon/.vitest
 fe-app-tachyon/locales/calls.json
@@ -11,9 +12,16 @@ AGENTS.md
 CLAUDE.md
 opencode.json
 REFACTORING_PROGRESS.md
+/tmp_msg.txt
 *.tar.gz
 *.zip
 *.ipk
 *.apk
 __pycache__/
 *.pyc
+/site
+
+# Generated LuCI PO/POT mirrors; canonical sources live under fe-app-tachyon/locales.
+/luci-app-tachyon/po/ru/tachyon.po
+/luci-app-tachyon/po/templates/tachyon.pot
+*.lmo

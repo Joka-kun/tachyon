@@ -29,6 +29,12 @@ CHANNEL="auto"
 PKG_FORMAT="auto"
 ARCH_OVERRIDE=""
 PLATFORM_OVERRIDE="auto"
+EDITION="${TACHYON_EDITION:-full}"
+EDITION_EXPLICIT=0
+case "$EDITION" in
+    light|full) ;;
+    *) EDITION="full" ;;
+esac
 ENTWARE_ROOT="/opt"
 ENTWARE_ENV=""
 ENTWARE_STORAGE_FS=""
@@ -86,6 +92,8 @@ Usage: $0 [options]
   -q, --quiet           Suppress informational messages
       --platform MODE   Target platform: auto, openwrt, entware (default: auto)
       --root DIR        Entware root directory (default: /opt)
+      --edition ED      Package edition: full, light (default: full)
+      --light           Alias for --edition light
       --channel CH      Release channel: auto, stable, beta (default: auto)
       --prerelease      Include beta/rc releases (alias for --channel beta)
       --tag VERSION     Install exact tag (e.g. v2.0.0-beta.1 or v2.0.0)
@@ -139,6 +147,18 @@ parse_args() {
                 shift
                 [ "$#" -gt 0 ] && [ -n "$1" ] || { err "--root requires a directory path"; return 2; }
                 ENTWARE_ROOT="$(_normalize_root_dir "$1")"
+                ;;
+            --edition)
+                shift
+                [ "$#" -gt 0 ] || { err "--edition requires full or light"; return 2; }
+                case "$1" in
+                    full|light) EDITION="$1"; EDITION_EXPLICIT=1 ;;
+                    *) err "Invalid --edition value: $1 (expected full or light)"; return 2 ;;
+                esac
+                ;;
+            --light)
+                EDITION="light"
+                EDITION_EXPLICIT=1
                 ;;
             --channel)
                 shift
@@ -604,27 +624,35 @@ http_get() {
 
 download_file_once() {
     _dfo_url="$1"; _dfo_dst="$2"
+    _dfo_tls_policy="${3:-legacy}"
+    if [ "$_dfo_tls_policy" = "strict" ]; then
+        case "$_dfo_url" in https://*) ;; *) return 1 ;; esac
+    fi
     case "$FETCHER" in
         curl)
+            set --
+            if [ "$_dfo_tls_policy" = "strict" ]; then
+                set -- --proto "=https" --proto-redir "=https"
+            fi
             _dfo_proxy="$(_resolve_effective_proxy)"
             _dfo_rc=0
             if [ -n "$_dfo_proxy" ]; then
                 _dfo_cp="$(_curl_proxy_url "$_dfo_proxy")"
-                curl -x "$_dfo_cp" -A "$INSTALLER_USER_AGENT" --connect-timeout "$CONNECT_TIMEOUT" --speed-limit 1024 --speed-time 15 --max-time "$DOWNLOAD_TIMEOUT" -fsSL "$_dfo_url" -o "$_dfo_dst" || _dfo_rc=$?
+                curl "$@" -x "$_dfo_cp" -A "$INSTALLER_USER_AGENT" --connect-timeout "$CONNECT_TIMEOUT" --speed-limit 1024 --speed-time 15 --max-time "$DOWNLOAD_TIMEOUT" -fsSL "$_dfo_url" -o "$_dfo_dst" || _dfo_rc=$?
                 _dfo_partial=0
                 [ -s "$_dfo_dst" ] && _dfo_partial=1
                 [ "$_dfo_rc" -eq 0 ] && [ "$_dfo_partial" -eq 1 ] && return 0
                 rm -f "$_dfo_dst"
                 if [ "$_dfo_partial" -eq 0 ] && _curl_is_network_retryable_rc "$_dfo_rc"; then
                     _dfo_rc=0
-                    curl -4 -x "$_dfo_cp" -A "$INSTALLER_USER_AGENT" --connect-timeout "$CONNECT_TIMEOUT" --speed-limit 1024 --speed-time 15 --max-time "$DOWNLOAD_TIMEOUT" -fsSL "$_dfo_url" -o "$_dfo_dst" || _dfo_rc=$?
+                    curl "$@" -4 -x "$_dfo_cp" -A "$INSTALLER_USER_AGENT" --connect-timeout "$CONNECT_TIMEOUT" --speed-limit 1024 --speed-time 15 --max-time "$DOWNLOAD_TIMEOUT" -fsSL "$_dfo_url" -o "$_dfo_dst" || _dfo_rc=$?
                     [ "$_dfo_rc" -eq 0 ] && [ -s "$_dfo_dst" ] && return 0
                     rm -f "$_dfo_dst"
                 fi
                 return "${_dfo_rc:-1}"
             fi
 
-            curl -A "$INSTALLER_USER_AGENT" --connect-timeout "$CONNECT_TIMEOUT" --speed-limit 1024 --speed-time 15 --max-time "$DOWNLOAD_TIMEOUT" -fsSL "$_dfo_url" -o "$_dfo_dst" || _dfo_rc=$?
+            curl "$@" -A "$INSTALLER_USER_AGENT" --connect-timeout "$CONNECT_TIMEOUT" --speed-limit 1024 --speed-time 15 --max-time "$DOWNLOAD_TIMEOUT" -fsSL "$_dfo_url" -o "$_dfo_dst" || _dfo_rc=$?
             _dfo_partial=0
             [ -s "$_dfo_dst" ] && _dfo_partial=1
             [ "$_dfo_rc" -eq 0 ] && [ "$_dfo_partial" -eq 1 ] && return 0
@@ -635,7 +663,7 @@ download_file_once() {
             if _curl_is_network_retryable_rc "$_dfo_rc"; then
                 if [ "$_dfo_partial" -eq 0 ]; then
                     _dfo_rc=0
-                    curl -4 -A "$INSTALLER_USER_AGENT" --connect-timeout "$CONNECT_TIMEOUT" --speed-limit 1024 --speed-time 15 --max-time "$DOWNLOAD_TIMEOUT" -fsSL "$_dfo_url" -o "$_dfo_dst" || _dfo_rc=$?
+                    curl "$@" -4 -A "$INSTALLER_USER_AGENT" --connect-timeout "$CONNECT_TIMEOUT" --speed-limit 1024 --speed-time 15 --max-time "$DOWNLOAD_TIMEOUT" -fsSL "$_dfo_url" -o "$_dfo_dst" || _dfo_rc=$?
                     _dfo_partial=0
                     [ -s "$_dfo_dst" ] && _dfo_partial=1
                     [ "$_dfo_rc" -eq 0 ] && [ "$_dfo_partial" -eq 1 ] && return 0
@@ -648,7 +676,7 @@ download_file_once() {
                     for _dfo_doh in "https://dns.google/dns-query" "https://1.1.1.1/dns-query"; do
                         rm -f "$_dfo_dst"
                         _dfo_rc=0
-                        curl -4 -A "$INSTALLER_USER_AGENT" --doh-url "$_dfo_doh" --connect-timeout "$CONNECT_TIMEOUT" --speed-limit 1024 --speed-time 15 --max-time "$DOWNLOAD_TIMEOUT" -fsSL "$_dfo_url" -o "$_dfo_dst" || _dfo_rc=$?
+                        curl "$@" -4 -A "$INSTALLER_USER_AGENT" --doh-url "$_dfo_doh" --connect-timeout "$CONNECT_TIMEOUT" --speed-limit 1024 --speed-time 15 --max-time "$DOWNLOAD_TIMEOUT" -fsSL "$_dfo_url" -o "$_dfo_dst" || _dfo_rc=$?
                         [ "$_dfo_rc" -eq 0 ] && [ -s "$_dfo_dst" ] && return 0
                         rm -f "$_dfo_dst"
                         _curl_is_network_retryable_rc "$_dfo_rc" || break
@@ -669,11 +697,14 @@ download_file_once() {
             _dfo_t1="$(date +%s 2>/dev/null || echo "$_dfo_t0")"
             _dfo_el=$((_dfo_t1 - _dfo_t0))
             if [ "$_dfo_el" -lt $((CONNECT_TIMEOUT - 1)) ]; then
+                set --
                 if _wget_supports_ipv4; then
-                    wget -4 -U "$INSTALLER_USER_AGENT" --no-check-certificate -T "$CONNECT_TIMEOUT" -q -O "$_dfo_dst" "$_dfo_url" 2>/dev/null && [ -s "$_dfo_dst" ] && return 0
-                else
-                    wget -U "$INSTALLER_USER_AGENT" --no-check-certificate -T "$CONNECT_TIMEOUT" -q -O "$_dfo_dst" "$_dfo_url" 2>/dev/null && [ -s "$_dfo_dst" ] && return 0
+                    set -- -4
                 fi
+                if [ "$_dfo_tls_policy" != "strict" ]; then
+                    set -- "$@" --no-check-certificate
+                fi
+                wget "$@" -U "$INSTALLER_USER_AGENT" -T "$CONNECT_TIMEOUT" -q -O "$_dfo_dst" "$_dfo_url" 2>/dev/null && [ -s "$_dfo_dst" ] && return 0
                 rm -f "$_dfo_dst"
             fi
             return 1
@@ -687,6 +718,7 @@ download_file() {
     _dst="$2"
     _label="$3"
     _kind="${4:-}"
+    _df_tls_policy="${5:-legacy}"
     if [ -z "$_kind" ]; then
         case "$_dst:$_label" in
             *SHA256SUMS*|*sha256sums*) _kind="sha256" ;;
@@ -706,7 +738,7 @@ download_file() {
         fi
         msg "Downloading ${_label} (attempt ${_df_attempt}/${_df_total})..."
         rm -f "$_dst"
-        if download_file_once "$_try" "$_dst" && _validate_downloaded_payload "$_dst" "$_kind"; then
+        if download_file_once "$_try" "$_dst" "$_df_tls_policy" && _validate_downloaded_payload "$_dst" "$_kind"; then
             if [ "$_df_c" = "direct" ]; then
                 _set_direct_failed 0
                 _set_working_gh_mirror ""
@@ -1393,6 +1425,7 @@ prepare_tachyon_core() {
     PREPARED_CORE_BIN=""
     PREPARED_CORE_VER=""
     PREPARED_CORE_PKG=""
+    PREPARED_CORE_EDITION=""
     [ "$SKIP_CORE" -eq 1 ] && return 0
 
     msg "Resolving latest tachyon-core release from ${CORE_REPO}..."
@@ -1410,7 +1443,15 @@ prepare_tachyon_core() {
     _need_core_update=1
     if [ -x /usr/bin/tachyon-core ]; then
         _cur_core="$(/usr/bin/tachyon-core version 2>/dev/null | awk 'NR==1 {print $NF}' | tr -d 'vV')"
-        if [ "$_cur_core" = "$_core_ver" ]; then
+        _cur_core_ed=""
+        if /usr/bin/tachyon-core version --json >/dev/null 2>&1; then
+            _cur_core_ed="$(/usr/bin/tachyon-core version --json 2>/dev/null | sed -n 's/.*"edition"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+        fi
+        if [ -z "$_cur_core_ed" ] && [ -r /etc/tachyon/tachyon-core-edition ]; then
+            _cur_core_ed="$(head -n 1 /etc/tachyon/tachyon-core-edition 2>/dev/null | tr -d '[:space:]')"
+        fi
+        [ -n "$_cur_core_ed" ] || _cur_core_ed="full"
+        if [ "$_cur_core" = "$_core_ver" ] && [ "$_cur_core_ed" = "$EDITION" ]; then
             if [ "$PKG_IS_APK" -eq 1 ] && command_exists apk; then
                 _apk_core_ver="$(apk list -I tachyon-core 2>/dev/null | head -n 1 | sed -n 's/^tachyon-core-\([^ ]*\).*/\1/p')"
                 if [ -z "$_apk_core_ver" ] || [ "${_apk_core_ver%%-r*}" = "$_core_ver" ]; then
@@ -1422,7 +1463,7 @@ prepare_tachyon_core() {
         fi
     fi
     if [ "$_need_core_update" -eq 0 ]; then
-        ok "tachyon-core ${_core_ver} is already up to date"
+        ok "tachyon-core ${_core_ver} (${EDITION}) is already up to date"
         return 0
     fi
 
@@ -1432,29 +1473,46 @@ prepare_tachyon_core() {
         _has_sums=1
     fi
 
-    _core_base="tachyon-core-${_arch}-${_core_tag}"
+    _try_editions="$EDITION"
+    [ "$EDITION" = "light" ] && _try_editions="light full"
+
+    _core_base=""
     _core_asset=""
     _core_is_pkg=0
     _core_ext=""
-    if [ "$_fmt" = "apk" ] || [ "$_fmt" = "ipk" ]; then
-        _pkg_asset="${_core_base}.${_fmt}"
-        _pkg_url="https://github.com/${CORE_REPO}/releases/download/${_core_tag}/${_pkg_asset}"
-        if download_file "$_pkg_url" "$TMP_DIR/$_pkg_asset" "tachyon-core ${_core_tag} (.${_fmt})"; then
-            _core_asset="$_pkg_asset"
-            _core_is_pkg=1
-            _core_ext="$_fmt"
+    _prepared_core_ed="$EDITION"
+    for _try_ed in $_try_editions; do
+        _try_suffix=""
+        [ "$_try_ed" = "light" ] && _try_suffix="_light"
+        if [ "$_try_ed" != "$EDITION" ]; then
+            warn "Light edition archive for tachyon-core (${_core_tag}) is unavailable; falling back to full edition binary"
         fi
-    fi
+        _core_base="tachyon-core-${_arch}-${_core_tag}${_try_suffix}"
+        if [ "$_fmt" = "apk" ] || [ "$_fmt" = "ipk" ]; then
+            _pkg_asset="${_core_base}.${_fmt}"
+            _pkg_url="https://github.com/${CORE_REPO}/releases/download/${_core_tag}/${_pkg_asset}"
+            if download_file "$_pkg_url" "$TMP_DIR/$_pkg_asset" "tachyon-core ${_core_tag} (.${_fmt})"; then
+                _core_asset="$_pkg_asset"
+                _core_is_pkg=1
+                _core_ext="$_fmt"
+                _prepared_core_ed="$_try_ed"
+                break
+            fi
+        fi
 
-    if [ -z "$_core_asset" ]; then
         _tgz_asset="${_core_base}.tar.gz"
         _tgz_url="https://github.com/${CORE_REPO}/releases/download/${_core_tag}/${_tgz_asset}"
-        if ! download_file "$_tgz_url" "$TMP_DIR/$_tgz_asset" "tachyon-core ${_core_tag} (.tar.gz)"; then
-            err "Failed to download tachyon-core (${_core_base})"
-            return 1
+        if download_file "$_tgz_url" "$TMP_DIR/$_tgz_asset" "tachyon-core ${_core_tag} (.tar.gz)"; then
+            _core_asset="$_tgz_asset"
+            _core_ext="tar.gz"
+            _prepared_core_ed="$_try_ed"
+            break
         fi
-        _core_asset="$_tgz_asset"
-        _core_ext="tar.gz"
+    done
+
+    if [ -z "$_core_asset" ]; then
+        err "Failed to download tachyon-core (${_core_base})"
+        return 1
     fi
 
     _verified_archive=0
@@ -1509,6 +1567,7 @@ prepare_tachyon_core() {
 
     PREPARED_CORE_BIN="$_core_bin"
     PREPARED_CORE_VER="$_core_ver"
+    PREPARED_CORE_EDITION="$_prepared_core_ed"
     if [ "$_core_is_pkg" -eq 1 ]; then
         PREPARED_CORE_PKG="$TMP_DIR/$_core_asset"
     fi
@@ -1537,26 +1596,31 @@ apply_tachyon_core() {
                 ;;
         esac
     fi
+    _core_ed_val="${PREPARED_CORE_EDITION:-$EDITION}"
     mkdir -p /etc/tachyon /etc/tachyon-core /var/run/tachyon
     printf '%s\n' "$PREPARED_CORE_VER" > /var/run/tachyon/tachyon-core-version
+    printf '%s\n' "$_core_ed_val" > /var/run/tachyon/tachyon-core-edition
+    printf '%s\n' "$_core_ed_val" > /etc/tachyon/tachyon-core-edition
     if [ -x /etc/init.d/tachyon-core ]; then
         /etc/init.d/tachyon-core disable >/dev/null 2>&1 || true
     fi
     rm -f /etc/rc.d/S*tachyon-core /etc/rc.d/K*tachyon-core 2>/dev/null || true
-    ok "Installed tachyon-core ${PREPARED_CORE_VER} -> /usr/bin/tachyon-core"
+    ok "Installed tachyon-core ${PREPARED_CORE_VER} (${_core_ed_val}) -> /usr/bin/tachyon-core"
 }
 
 package_asset_name() {
     _arch="${1:-}"
     _ver="${2:-}"
     _fmt="${3:-}"
+    _ed_suffix=""
+    [ "$EDITION" = "light" ] && _ed_suffix="_light"
     if [ -z "$_arch" ] || [ -z "$_ver" ]; then
         err "Cannot build package asset name without target arch ('${_arch}') and version ('${_ver}')"
         return 1
     fi
     case "$_fmt" in
-        apk) echo "tachyon-${_arch}-v${_ver}.apk" ;;
-        ipk) echo "tachyon-${_arch}-v${_ver}.ipk" ;;
+        apk) echo "tachyon-${_arch}-v${_ver}${_ed_suffix}.apk" ;;
+        ipk) echo "tachyon-${_arch}-v${_ver}${_ed_suffix}.ipk" ;;
         *)
             err "Unsupported package format: ${_fmt} (expected apk or ipk)"
             return 1
@@ -1568,12 +1632,18 @@ verify_bundle_checksum() {
     _asset="$1"
     _sums_url="$2"
     _tag="$3"
+    # The orchestrator release always publishes a checksum manifest.
+    # Do not silently downgrade verification when tools or metadata are missing.
+    if ! command_exists sha256sum; then
+        err "sha256sum is required to verify tachyon ${_tag}"
+        return 1
+    fi
     if [ ! -f "$TMP_DIR/SHA256SUMS.fetched" ]; then
-        if download_file "$_sums_url" "$TMP_DIR/SHA256SUMS" "SHA256SUMS"; then
-            : > "$TMP_DIR/SHA256SUMS.fetched"
+        if download_file "$_sums_url" "$TMP_DIR/SHA256SUMS" "SHA256SUMS" sha256 strict; then
+            : > "$TMP_DIR/SHA256SUMS.fetched" || return 1
         else
-            warn "SHA256SUMS not available for ${_tag}; continuing without checksum verification"
-            return 0
+            err "SHA256SUMS not available for ${_tag}; refusing unverified package"
+            return 1
         fi
     fi
     verify_sha256_file "$TMP_DIR/$_asset" "$TMP_DIR/SHA256SUMS" "$_asset"
@@ -1586,7 +1656,7 @@ download_tachyon_package() {
     _tag="$4"
     _fmt="$5"
 
-    download_file "$_url" "$TMP_DIR/$_asset" "tachyon ${_tag} (.${_fmt})" || return 1
+    download_file "$_url" "$TMP_DIR/$_asset" "tachyon ${_tag} (.${_fmt})" pkg strict || return 1
     verify_bundle_checksum "$_asset" "$_sums_url" "$_tag" || return 1
 }
 
@@ -1890,6 +1960,7 @@ entware_prepare_tachyon_core() {
     PREPARED_CORE_BIN=""
     PREPARED_CORE_VER=""
     PREPARED_CORE_PKG=""
+    PREPARED_CORE_EDITION=""
     [ "$SKIP_CORE" -eq 1 ] && return 0
 
     msg "Resolving latest tachyon-core release from ${CORE_REPO}..."
@@ -1904,10 +1975,19 @@ entware_prepare_tachyon_core() {
     fi
 
     _core_ver="${_core_tag#v}"
+
     if [ "$FORCE_REINSTALL" -eq 0 ] && [ -x "${ENTWARE_ROOT}/bin/tachyon-core" ]; then
         _cur_core="$("${ENTWARE_ROOT}/bin/tachyon-core" version 2>/dev/null | awk 'NR==1 {print $NF}' | tr -d 'vV')"
-        if [ "$_cur_core" = "$_core_ver" ]; then
-            ok "tachyon-core ${_core_ver} is already up to date"
+        _cur_core_ed="$("${ENTWARE_ROOT}/bin/tachyon-core" version --json 2>/dev/null | sed -n 's/.*"edition"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1)"
+        if [ -z "$_cur_core_ed" ] && [ -f "${ENTWARE_ROOT}/etc/tachyon/tachyon-core-edition" ]; then
+            _cur_core_ed="$(tr -d ' \r\n\t' < "${ENTWARE_ROOT}/etc/tachyon/tachyon-core-edition" 2>/dev/null)"
+        fi
+        case "$_cur_core_ed" in
+            light|client) _cur_core_ed="light" ;;
+            *) _cur_core_ed="full" ;;
+        esac
+        if [ "$_cur_core" = "$_core_ver" ] && [ "$_cur_core_ed" = "$EDITION" ]; then
+            ok "tachyon-core ${_core_ver} (${EDITION}) is already up to date"
             return 0
         fi
     fi
@@ -1918,23 +1998,39 @@ entware_prepare_tachyon_core() {
         _has_sums=1
     fi
 
-    _musl_asset="tachyon-core-${_arch}-musl.tar.gz"
-    _tag_asset="tachyon-core-${_arch}-${_core_tag}.tar.gz"
-    if [ "$_has_sums" -eq 1 ] && has_sha256_entry "$TMP_DIR/core.SHA256SUMS" "$_musl_asset"; then
-        _core_candidates="${_musl_asset} ${_tag_asset}"
-    elif [ "$_has_sums" -eq 1 ] && has_sha256_entry "$TMP_DIR/core.SHA256SUMS" "$_tag_asset"; then
-        _core_candidates="${_tag_asset} ${_musl_asset}"
-    else
-        _core_candidates="${_musl_asset} ${_tag_asset}"
-    fi
+    _try_editions="$EDITION"
+    [ "$EDITION" = "light" ] && _try_editions="light full"
 
     _core_asset=""
-    for _cand in $_core_candidates; do
-        _cand_url="https://github.com/${CORE_REPO}/releases/download/${_core_tag}/${_cand}"
-        if download_file "$_cand_url" "$TMP_DIR/$_cand" "tachyon-core ${_core_tag} (${_cand})"; then
-            _core_asset="$_cand"
-            break
+    _musl_asset=""
+    _tag_asset=""
+    _prepared_core_ed="$EDITION"
+    for _try_ed in $_try_editions; do
+        _try_suffix=""
+        [ "$_try_ed" = "light" ] && _try_suffix="_light"
+        if [ "$_try_ed" != "$EDITION" ]; then
+            warn "Light edition archive for tachyon-core (${_core_tag}) is unavailable; falling back to full edition binary"
         fi
+
+        _musl_asset="tachyon-core-${_arch}-musl${_try_suffix}.tar.gz"
+        _tag_asset="tachyon-core-${_arch}-${_core_tag}${_try_suffix}.tar.gz"
+        if [ "$_has_sums" -eq 1 ] && has_sha256_entry "$TMP_DIR/core.SHA256SUMS" "$_musl_asset"; then
+            _core_candidates="${_musl_asset} ${_tag_asset}"
+        elif [ "$_has_sums" -eq 1 ] && has_sha256_entry "$TMP_DIR/core.SHA256SUMS" "$_tag_asset"; then
+            _core_candidates="${_tag_asset} ${_musl_asset}"
+        else
+            _core_candidates="${_musl_asset} ${_tag_asset}"
+        fi
+
+        for _cand in $_core_candidates; do
+            _cand_url="https://github.com/${CORE_REPO}/releases/download/${_core_tag}/${_cand}"
+            if download_file "$_cand_url" "$TMP_DIR/$_cand" "tachyon-core ${_core_tag} (${_cand})"; then
+                _core_asset="$_cand"
+                _prepared_core_ed="$_try_ed"
+                break
+            fi
+        done
+        [ -n "$_core_asset" ] && break
     done
 
     if [ -z "$_core_asset" ]; then
@@ -1979,6 +2075,7 @@ entware_prepare_tachyon_core() {
 
     PREPARED_CORE_BIN="$_core_bin"
     PREPARED_CORE_VER="$_core_ver"
+    PREPARED_CORE_EDITION="$_prepared_core_ed"
 }
 
 entware_install_hooks() {
@@ -2148,7 +2245,9 @@ run_entware_install() {
         exit 1
     fi
     VER="${TAG#[vV]}"
-    BUNDLE="tachyon-entware-${ARCH}-v${VER}.tar.gz"
+    _ed_suffix=""
+    [ "$EDITION" = "light" ] && _ed_suffix="_light"
+    BUNDLE="tachyon-entware-${ARCH}-v${VER}${_ed_suffix}.tar.gz"
     BUNDLE_URL="https://github.com/${REPO}/releases/download/${TAG}/${BUNDLE}"
     SUMS_URL="https://github.com/${REPO}/releases/download/${TAG}/SHA256SUMS"
     _planned_mode="tun"
@@ -2158,6 +2257,7 @@ run_entware_install() {
     msg "Entware root        : ${ENTWARE_ROOT}"
     msg "Storage             : ${ENTWARE_STORAGE_FS:-unknown} (${ENTWARE_STORAGE_MOUNT:-/}, ${ENTWARE_FREE_MB} MB free)"
     msg "Target architecture : ${ARCH}"
+    msg "Edition             : ${EDITION}"
     msg "Initial proxy mode  : ${_planned_mode}"
     msg "Release channel     : ${CHANNEL}"
     msg "Repository          : ${REPO}"
@@ -2198,11 +2298,13 @@ run_entware_install() {
     chmod 755 "${ENTWARE_ROOT}/bin/tachyon" "${ENTWARE_ROOT}/etc/init.d/S99tachyon" 2>/dev/null || true
 
     if [ -n "$PREPARED_CORE_BIN" ] && [ -f "$PREPARED_CORE_BIN" ]; then
-        mkdir -p "${ENTWARE_ROOT}/bin" "${ENTWARE_ROOT}/etc/tachyon-core"
+        _core_ed_val="${PREPARED_CORE_EDITION:-$EDITION}"
+        mkdir -p "${ENTWARE_ROOT}/bin" "${ENTWARE_ROOT}/etc/tachyon-core" "${ENTWARE_ROOT}/etc/tachyon"
         mv -f "$PREPARED_CORE_BIN" "${ENTWARE_ROOT}/bin/tachyon-core.new" && \
             mv -f "${ENTWARE_ROOT}/bin/tachyon-core.new" "${ENTWARE_ROOT}/bin/tachyon-core"
         chmod 755 "${ENTWARE_ROOT}/bin/tachyon-core"
-        ok "Installed tachyon-core ${PREPARED_CORE_VER} -> ${ENTWARE_ROOT}/bin/tachyon-core"
+        printf '%s\n' "$_core_ed_val" > "${ENTWARE_ROOT}/etc/tachyon/tachyon-core-edition"
+        ok "Installed tachyon-core ${PREPARED_CORE_VER} (${_core_ed_val}) -> ${ENTWARE_ROOT}/bin/tachyon-core"
     fi
 
     if [ ! -x "${ENTWARE_ROOT}/bin/tachyon" ] || ! "${ENTWARE_ROOT}/bin/tachyon" --version >/dev/null 2>&1; then
@@ -2264,6 +2366,7 @@ main() {
 
     msg "Target architecture : ${ARCH}"
     msg "Package format      : ${FMT}"
+    msg "Edition             : ${EDITION}"
     msg "Release channel     : ${CHANNEL}"
     msg "Repository          : ${REPO}"
     msg "Release version     : ${TAG}"
@@ -2275,6 +2378,19 @@ main() {
     fi
 
     if [ "$ASSUME_YES" -eq 0 ] && [ -t 0 ]; then
+        if [ "$EDITION_EXPLICIT" -eq 0 ] && [ "$EDITION" = "full" ]; then
+            _check_dir="/overlay"
+            [ -d "$_check_dir" ] || _check_dir="/"
+            _free_kb="$(df -k "$_check_dir" 2>/dev/null | awk 'NR==2 {print $4}')"
+            case "$_free_kb" in
+                ""|*[!0-9]*) ;;
+                *)
+                    if [ "$_free_kb" -lt 10240 ]; then
+                        warn "Low flash space on ${_check_dir} (${_free_kb} KiB free). Consider installing the Light edition with --light if you do not need server inbound hosting or extra modules."
+                    fi
+                    ;;
+            esac
+        fi
         printf 'Proceed with Tachyon %s (%s) installation on %s? [Y/n]: ' "$TAG" "$FMT" "$ARCH"
         read -r _ans
         case "$_ans" in
@@ -2324,7 +2440,7 @@ main() {
     fi
 
     rm -f /tmp/luci-indexcache* 2>/dev/null || true
-    rm -rf /tmp/luci-modulecache 2>/dev/null || true
+    rm -rf /tmp/luci-modulecache /tmp/tachyon-rs/component-update-checks 2>/dev/null || true
     if [ -x /etc/init.d/rpcd ]; then
         /etc/init.d/rpcd reload >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
     fi

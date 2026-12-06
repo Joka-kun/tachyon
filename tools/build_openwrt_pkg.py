@@ -15,11 +15,13 @@ import tarfile
 import time
 
 
-# Optional TorrServer state survives sysupgrade without installing the service.
 SYSUPGRADE_KEEP_FILE = (
     "/etc/tachyon/\n"
     "/etc/tachyon-core/\n"
     "/usr/bin/tachyon-core\n"
+    "/etc/tachyon-local-ui/\n"
+    "/etc/tachyon-local-release/\n"
+    "/etc/apk/commit_hooks.d/95-tachyon-local-ui\n"
     "/opt/torrserver/\n"
     "/opt/torrserver-silo/\n"
 )
@@ -32,9 +34,8 @@ if [ -s /etc/config/tachyon ] && [ ! -s /etc/tachyon/backup-pre-2.0/tachyon.uci 
     chmod 600 /etc/tachyon/backup-pre-2.0/tachyon.uci 2>/dev/null || true
 fi
 _is_v1=0
-if [ -d /usr/lib/tachyon ] || [ -e /usr/libexec/rpcd/tachyon ] || [ -e /usr/bin/tachyon-read ] || [ -e /etc/init.d/tachyon-torrserver-direct ]; then
-    _is_v1=1
-elif [ -x /usr/bin/tachyon ] && head -c 2 /usr/bin/tachyon 2>/dev/null | grep -q '^#!'; then
+# Legacy 1.x migration is opt-in only. Normal 2.x upgrades never infer it from local services.
+if [ -f /etc/tachyon/allow-v1-migration ]; then
     _is_v1=1
 fi
 if [ "$_is_v1" -eq 1 ]; then
@@ -84,9 +85,6 @@ if [ "$_is_v1" -eq 1 ]; then
     if [ -x /etc/init.d/tachyon ]; then
         $_to /etc/init.d/tachyon stop >/dev/null 2>&1 || true
     fi
-    if [ -x /etc/init.d/tachyon-core ]; then
-        $_to /etc/init.d/tachyon-core stop >/dev/null 2>&1 || true
-    fi
     : > /tmp/tachyon-upgrading-from-v1 2>/dev/null || true
 fi
 exit 0
@@ -94,7 +92,7 @@ exit 0
 
 POSTINST_SCRIPT = """#!/bin/sh
 [ -n "${IPKG_INSTROOT}" ] && exit 0
-mkdir -p /etc/tachyon /etc/tachyon-core /usr/share/tachyon /tmp/dnsmasq.d 2>/dev/null || true
+mkdir -p /etc/tachyon /etc/tachyon-core /usr/share/tachyon 2>/dev/null || true
 
 # Restore /etc/config/tachyon from preinst backup if the package manager removed it.
 if [ ! -s /etc/config/tachyon ] && [ -s /etc/tachyon/backup-pre-2.0/tachyon.uci ]; then
@@ -105,7 +103,7 @@ fi
 # Migrate 1.x (ucode + rpcd) -> 2.0 (Pure-Rust daemon): clean legacy hooks/services/tables,
 # preserving /etc/config/tachyon for automatic store import.
 _is_v1=0
-if [ -f /tmp/tachyon-upgrading-from-v1 ] || [ -d /usr/lib/tachyon ] || [ -e /usr/libexec/rpcd/tachyon ] || [ -e /usr/bin/tachyon-read ] || [ -e /etc/init.d/tachyon-torrserver-direct ]; then
+if [ -f /tmp/tachyon-upgrading-from-v1 ] && [ -f /etc/tachyon/allow-v1-migration ]; then
     _is_v1=1
 fi
 if [ "$_is_v1" -eq 1 ]; then
@@ -117,14 +115,6 @@ if [ "$_is_v1" -eq 1 ]; then
             _to="timeout -t 15"
         fi
     fi
-
-    for _old_svc in /etc/init.d/tachyon-torrserver-direct /etc/init.d/tachyon-core; do
-        if [ -x "$_old_svc" ]; then
-            $_to "$_old_svc" stop >/dev/null 2>&1 || true
-            "$_old_svc" disable >/dev/null 2>&1 || true
-        fi
-    done
-    rm -f /etc/rc.d/*tachyon-core* /etc/rc.d/*tachyon-torrserver-direct* 2>/dev/null || true
 
     __post_anc=" $$ "
     if [ -n "${PPID:-}" ]; then
@@ -145,7 +135,7 @@ if [ "$_is_v1" -eq 1 ]; then
             *sh:-*c*) continue;;
         esac
         case "$(head -c 512 "$p/cmdline" 2>/dev/null | tr '\\0' ' ')" in
-            *"/usr/lib/tachyon/"*|*"/usr/bin/tachyon-core"*)
+            *"/usr/lib/tachyon/"*)
                 kill -9 "$__pid" >/dev/null 2>&1 || true
                 ;;
         esac
@@ -243,30 +233,30 @@ if [ "$_is_v1" -eq 1 ]; then
     fi
 
     rm -rf /usr/lib/tachyon /var/run/tachyon/section-cache /var/run/tachyon/ui-state 2>/dev/null || true
-    rm -f /usr/libexec/rpcd/tachyon /usr/bin/tachyon-read /etc/init.d/tachyon-torrserver-direct /www/cgi-bin/tachyon-agent /usr/lib/cgi-bin/tachyon-agent /etc/uci-defaults/50_luci-tachyon /usr/share/luci/menu.d/luci-app-tachyon.json /usr/share/rpcd/acl.d/luci-app-tachyon.json /usr/lib/lua/luci/i18n/tachyon.ru.lmo 2>/dev/null || true
-    rm -f /tmp/tachyon-upgrading-from-v1 2>/dev/null || true
-fi
-
-if command -v crontab >/dev/null 2>&1; then
-    _tachyon_cron_re='#[[:space:]]*tachyon-(list-update|subscription-update|component-update-check|parental-quota)([[:space:]]|$)|/usr/bin/tachyon[[:space:]]+(list_update(_if_due)?|subscription_update(_if_due)?|component_updates_if_due|component_auto_update_apply|parental_quota_tick)([[:space:]]|$)'
-    _cron_cur="$(mktemp /tmp/tachyon-cron-cur.XXXXXX 2>/dev/null || echo "/tmp/tachyon-cron-cur.$$")"
-    _crontmp="$(mktemp /tmp/tachyon-cron.XXXXXX 2>/dev/null || echo "/tmp/tachyon-cron.$$")"
-    if [ -r /etc/crontabs/root ]; then
-        cat /etc/crontabs/root > "$_cron_cur" 2>/dev/null || true
-    else
-        crontab -l > "$_cron_cur" 2>/dev/null || true
-    fi
-    if grep -q -E "$_tachyon_cron_re" "$_cron_cur" 2>/dev/null; then
-        grep -v -E "$_tachyon_cron_re" "$_cron_cur" > "$_crontmp" || true
-        crontab "$_crontmp" 2>/dev/null || true
-        if [ -s "$_crontmp" ] && [ -x /etc/init.d/cron ]; then
-            pgrep crond >/dev/null 2>&1 || /etc/init.d/cron start >/dev/null 2>&1 || true
+    rm -f /usr/libexec/rpcd/tachyon /usr/bin/tachyon-read /www/cgi-bin/tachyon-agent /usr/lib/cgi-bin/tachyon-agent /etc/uci-defaults/50_luci-tachyon /usr/share/luci/menu.d/luci-app-tachyon.json /usr/share/rpcd/acl.d/luci-app-tachyon.json /usr/lib/lua/luci/i18n/tachyon.ru.lmo 2>/dev/null || true
+    if command -v crontab >/dev/null 2>&1; then
+        _tachyon_cron_re='#[[:space:]]*tachyon-(list-update|subscription-update|component-update-check|parental-quota)([[:space:]]|$)|/usr/bin/tachyon[[:space:]]+(list_update(_if_due)?|subscription_update(_if_due)?|component_updates_if_due|component_auto_update_apply|parental_quota_tick)([[:space:]]|$)'
+        _cron_cur="$(mktemp /tmp/tachyon-cron-cur.XXXXXX 2>/dev/null || echo "/tmp/tachyon-cron-cur.$")"
+        _crontmp="$(mktemp /tmp/tachyon-cron.XXXXXX 2>/dev/null || echo "/tmp/tachyon-cron.$")"
+        if [ -r /etc/crontabs/root ]; then
+            cat /etc/crontabs/root > "$_cron_cur" 2>/dev/null || true
+        else
+            crontab -l > "$_cron_cur" 2>/dev/null || true
         fi
+        if grep -q -E "$_tachyon_cron_re" "$_cron_cur" 2>/dev/null; then
+            grep -v -E "$_tachyon_cron_re" "$_cron_cur" > "$_crontmp" || true
+            crontab "$_crontmp" 2>/dev/null || true
+            if [ -s "$_crontmp" ] && [ -x /etc/init.d/cron ]; then
+                pgrep crond >/dev/null 2>&1 || /etc/init.d/cron start >/dev/null 2>&1 || true
+            fi
+        fi
+        rm -f "$_cron_cur" "$_crontmp" 2>/dev/null || true
     fi
-    rm -f "$_cron_cur" "$_crontmp" 2>/dev/null || true
+    rm -f /tmp/tachyon-upgrading-from-v1 /etc/tachyon/allow-v1-migration 2>/dev/null || true
 fi
 
-rm -f /tmp/luci-indexcache* /usr/share/tachyon/tachyon.ru.po 2>/dev/null || true
+
+rm -f /tmp/luci-indexcache* 2>/dev/null || true
 rm -rf /tmp/luci-modulecache 2>/dev/null || true
 for _js in /www/luci-static/resources/view/tachyon/*.js /www/luci-static/resources/luci.js /www/luci-static/resources/view/tachyon /www/luci-static/resources; do
     [ -e "$_js" ] && touch "$_js" 2>/dev/null || true
@@ -545,6 +535,7 @@ def build_ipk(
     dirs: list[str],
     installed_size: int,
     mtime: int,
+    edition: str = "full",
 ) -> None:
     data_buf = io.BytesIO()
     with tarfile.open(fileobj=data_buf, mode="w", format=tarfile.USTAR_FORMAT) as tf:
@@ -556,16 +547,17 @@ def build_ipk(
 
     # No hard Depends so offline opkg install works immediately after reboot
     # when package lists in /tmp are absent or WAN is unreachable.
+    edition_suffix = " [light]" if edition == "light" else ""
     control_text = (
         f"Package: tachyon\n"
         f"Version: {_format_ipk_version(ver_clean)}\n"
         f"Section: net\n"
         f"Category: Network\n"
         f"Maintainer: Dushnilin <dushnilin@gmail.com>\n"
-        f"Architecture: all\n"
+        f"Architecture: {arch_label}\n"
         f"Replaces: luci-app-tachyon, luci-i18n-tachyon-ru\n"
         f"Installed-Size: {installed_size}\n"
-        f"Description: Pure-Rust routing orchestrator and web panel for OpenWrt ({arch_label})\n"
+        f"Description: Pure-Rust routing orchestrator and web panel for OpenWrt ({arch_label}){edition_suffix}\n"
     ).encode("utf-8")
     preinst_bytes = PREINST_SCRIPT.replace("\r\n", "\n").encode("utf-8")
     postinst_bytes = POSTINST_SCRIPT.replace("\r\n", "\n").encode("utf-8")
@@ -603,6 +595,7 @@ def build_apk(
     dirs: list[str],
     installed_size: int,
     mtime: int,
+    edition: str = "full",
 ) -> None:
     data_buf = io.BytesIO()
     with tarfile.open(fileobj=data_buf, mode="w", format=tarfile.USTAR_FORMAT) as tf:
@@ -614,16 +607,17 @@ def build_apk(
     data_tar_gz = _gzip_bytes(data_buf.getvalue(), mtime)
     data_hash = hashlib.sha256(data_tar_gz).hexdigest()
 
+    edition_suffix = " [light]" if edition == "light" else ""
     pkginfo = (
         f"# Generated by tachyon build_openwrt_pkg.py\n"
         f"pkgname = tachyon\n"
         f"pkgver = {_format_apk_version(ver_clean)}\n"
-        f"pkgdesc = Pure-Rust routing orchestrator and web panel for OpenWrt ({arch_label})\n"
+        f"pkgdesc = Pure-Rust routing orchestrator and web panel for OpenWrt ({arch_label}){edition_suffix}\n"
         f"url = https://github.com/Dushnilin/tachyon\n"
         f"builddate = {mtime}\n"
         f"packager = Dushnilin\n"
         f"size = {installed_size}\n"
-        f"arch = noarch\n"
+        f"arch = {arch_label}\n"
         f"license = GPL-2.0-only\n"
         f"replaces = luci-app-tachyon\n"
         f"replaces = luci-i18n-tachyon-ru\n"
@@ -967,6 +961,12 @@ def main() -> None:
         default="openwrt/tachyon-launcher.acl.json",
         help="Path to rpcd ACL JSON definition",
     )
+    ap.add_argument(
+        "--edition",
+        default="full",
+        choices=["full", "light"],
+        help="Package edition (full or light)",
+    )
     ap.add_argument("--out-ipk", required=True, help="Output .ipk path")
     ap.add_argument("--out-apk", required=True, help="Output .apk path")
     args = ap.parse_args()
@@ -1064,8 +1064,26 @@ def main() -> None:
         if parent:
             os.makedirs(parent, exist_ok=True)
 
-    build_ipk(args.out_ipk, ver_clean, args.arch, files, dirs, installed_size, mtime)
-    build_apk(args.out_apk, ver_clean, args.arch, files, dirs, installed_size, mtime)
+    build_ipk(
+        args.out_ipk,
+        ver_clean,
+        args.arch,
+        files,
+        dirs,
+        installed_size,
+        mtime,
+        edition=args.edition,
+    )
+    build_apk(
+        args.out_apk,
+        ver_clean,
+        args.arch,
+        files,
+        dirs,
+        installed_size,
+        mtime,
+        edition=args.edition,
+    )
     print(
         f"Built {args.out_ipk} ({os.path.getsize(args.out_ipk)} bytes), "
         f"{args.out_apk} ({os.path.getsize(args.out_apk)} bytes)"

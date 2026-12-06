@@ -132,7 +132,7 @@ export function render() {
               id: 'dashboard-widget-torrserver',
               class:
                 'tachyon-dashboard-widget-slot tachyon-dashboard-widget-slot--full',
-              style: 'display:none; order: 89;',
+              style: 'display:none; order:89;',
             },
             E('div', {
               id: 'dashboard-torrserver-grid',

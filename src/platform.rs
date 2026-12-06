@@ -685,27 +685,64 @@ pub fn write_file_if_changed_durable(path: &Path, content: &[u8]) -> std::io::Re
         return Ok(false);
     }
 
+    write_file_durable_with(path, |file| file.write_all(content))?;
+    Ok(true)
+}
+
+/// Stage a replacement in the same directory and publish it only after the
+/// supplied writer succeeds and the file is synced. Parent sync is best-effort.
+/// The writer can stream large inputs and set permissions before publication.
+pub(crate) fn write_file_durable_with(
+    path: &Path,
+    write: impl FnOnce(&mut File) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
         std::fs::create_dir_all(parent)?;
     }
 
-    static DURABLE_TMP_SEQ: crate::store::PortableAtomicU64 =
-        crate::store::PortableAtomicU64::new(0);
+    static DURABLE_TMP_SEQ: crate::sync_primitives::PortableAtomicU64 =
+        crate::sync_primitives::PortableAtomicU64::new(0);
     let base_name = path
         .file_name()
         .map(|s| s.to_string_lossy())
         .unwrap_or_else(|| "file".into());
-    let seq = DURABLE_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp_path = path.with_file_name(format!(".{base_name}.tmp.{}.{seq}", std::process::id()));
-
-    let write_res = (|| -> std::io::Result<()> {
-        let mut file = OpenOptions::new()
+    let mut created: Option<(std::path::PathBuf, File)> = None;
+    let mut last_exists_err: Option<std::io::Error> = None;
+    for _ in 0..32 {
+        let seq = DURABLE_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let candidate =
+            path.with_file_name(format!(".{base_name}.tmp.{}.{seq}", std::process::id()));
+        match OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(&tmp_path)?;
-        file.write_all(content)?;
+            .open(&candidate)
+        {
+            Ok(file) => {
+                created = Some((candidate, file));
+                break;
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                last_exists_err = Some(err);
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    let (tmp_path, mut file) = match created {
+        Some(pair) => pair,
+        None => {
+            return Err(last_exists_err.unwrap_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    "durable temp file collision limit exceeded",
+                )
+            }));
+        }
+    };
+
+    let write_res = (|| -> std::io::Result<()> {
+        write(&mut file)?;
         file.sync_all()?;
         drop(file);
         std::fs::rename(&tmp_path, path)?;
@@ -720,7 +757,7 @@ pub fn write_file_if_changed_durable(path: &Path, content: &[u8]) -> std::io::Re
     #[cfg(unix)]
     sync_parent_dir(path);
 
-    Ok(true)
+    Ok(())
 }
 
 /// Best-effort persistence of a renamed directory entry on Unix filesystems.
@@ -1057,6 +1094,67 @@ tmpfs /tmp tmpfs rw 0 0
         assert!(write_file_if_changed_durable(&target, b"{\"v\":2}\n").unwrap());
         assert_eq!(std::fs::read(&target).unwrap(), b"{\"v\":2}\n");
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_durable_writer_callback_failure_never_publishes_partial_file() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-platform-writer-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("config.json");
+
+        // A failed first write must not create the destination.
+        let result = write_file_durable_with(&target, |file| {
+            file.write_all(b"partial")?;
+            assert!(!target.exists());
+            Err(std::io::Error::other("injected write failure"))
+        });
+        assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::Other);
+        assert!(!target.exists());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+
+        std::fs::write(&target, b"old").unwrap();
+        let result = write_file_durable_with(&target, |file| {
+            file.write_all(b"partial")?;
+            assert_eq!(std::fs::read(&target)?, b"old");
+            Err(std::io::Error::other("injected write failure"))
+        });
+        assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::Other);
+        assert_eq!(std::fs::read(&target).unwrap(), b"old");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+
+        write_file_durable_with(&target, |file| {
+            file.write_all(b"new")?;
+            assert_eq!(std::fs::read(&target)?, b"old");
+            file.write_all(b" complete")
+        })
+        .unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"new complete");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_bug007_write_durable_retries_on_stale_tmp_collision() {
+        let dir = std::env::temp_dir().join(format!("tachyon_bug007_pf_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("config.json");
+        for seq in 0..24 {
+            let stale = dir.join(format!(".config.json.tmp.{}.{seq}", std::process::id()));
+            std::fs::write(stale, b"stale").unwrap();
+        }
+        let changed = write_file_if_changed_durable(&target, b"{\"ok\":true}\n")
+            .expect("must retry past stale tmp collision");
+        assert!(changed);
+        assert_eq!(std::fs::read(&target).unwrap(), b"{\"ok\":true}\n");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

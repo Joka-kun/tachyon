@@ -569,6 +569,30 @@ function guardFailClosedChange(option, breaks, consequence) {
   };
 }
 
+// A stored section that is no longer offered (deleted, disabled, or of an action
+// that cannot carry the traffic) used to vanish from the list, and the select
+// rendered the first offered section instead: the page said "VPN" while the
+// runtime used the missing one and quarantined it. Keep the stored value as a
+// visible, labelled entry and fail validation until a working section is chosen.
+function keepMissingSectionChoice(option, stored) {
+  if (!stored || option.keylist.indexOf(stored) >= 0) return false;
+  option.value(
+    stored,
+    _tr(
+      `${stored} — секция не найдена или выключена`,
+      `${stored} — section not found or disabled`,
+    ),
+  );
+  return true;
+}
+
+function missingSectionError(value) {
+  return _tr(
+    `Секция «${value}» не найдена или выключена — выберите другую`,
+    `Section "${value}" is not found or disabled — choose another one`,
+  );
+}
+
 function configureDownloadSectionOption(
   option,
   sectionOption,
@@ -596,7 +620,9 @@ function configureDownloadSectionOption(
   };
   option.load = function (section_id) {
     refreshDownloadSectionChoices(this, capabilities);
-    return this.cfgvalue(section_id);
+    const stored = this.cfgvalue(section_id);
+    this.missingChoice = keepMissingSectionChoice(this, stored) ? stored : '';
+    return stored;
   };
   option.write = function (section_id, value) {
     const normalized = value ? `${value}`.trim() : '';
@@ -623,15 +649,22 @@ function configureDownloadSectionOption(
       const enabled = flagRaw === '1' || flagRaw === true;
       if (!enabled) return true;
     }
+    const val = `${value || ''}`.trim();
+    if (this.missingChoice && val === this.missingChoice) {
+      return missingSectionError(val);
+    }
     const firstValid = Array.isArray(this.keylist)
       ? `${this.keylist.find((k) => `${k || ''}`.trim() !== '') || ''}`.trim()
       : '';
     if (!firstValid) return true;
-    const val = `${value || ''}`.trim();
-    if (!val && !this.form?.querySelector?.(`[data-name="${sectionOption}"]`)) {
+    if (
+      !val &&
+      this.form &&
+      !this.form.querySelector?.(`[data-name="${sectionOption}"]`)
+    ) {
       return true;
     }
-    return val || firstValid ? true : _('Select a section');
+    return val ? true : _('Select a section');
   };
 }
 
@@ -664,7 +697,9 @@ function configureDefaultTunnelSectionOption(
         this.value(secName, sec.label || secName);
       }
     }
-    return this.cfgvalue(section_id);
+    const stored = this.cfgvalue(section_id);
+    this.missingChoice = keepMissingSectionChoice(this, stored) ? stored : '';
+    return stored;
   };
   option.write = function (section_id, value) {
     const normalized = value ? `${value}`.trim() : '';
@@ -676,6 +711,13 @@ function configureDefaultTunnelSectionOption(
   };
   option.remove = function (section_id) {
     uci.unset(UCI_PACKAGE, section_id, sectionOption);
+  };
+  option.validate = function (_section_id, value) {
+    const normalized = value ? `${value}`.trim() : '';
+    if (this.missingChoice && normalized === this.missingChoice) {
+      return missingSectionError(normalized);
+    }
+    return true;
   };
 }
 
@@ -1005,13 +1047,11 @@ function createWatchdogStatusWidget() {
   let wdInFlight = false;
   let wdHasMounted = false;
   let wdLoadedOnce = false;
+  let wdVisible = typeof IntersectionObserver === 'undefined';
 
   function refreshWdStatus(force) {
     if (wdInFlight) return Promise.resolve();
-    if (
-      !force &&
-      (!wrapper.isConnected || wrapper.offsetParent === null || document.hidden)
-    ) {
+    if (!force && (!wrapper.isConnected || !wdVisible || document.hidden)) {
       return Promise.resolve();
     }
     wdInFlight = true;
@@ -1072,7 +1112,8 @@ function createWatchdogStatusWidget() {
   let wdVisibilityObserver = null;
   if (typeof IntersectionObserver !== 'undefined') {
     wdVisibilityObserver = new IntersectionObserver(function (entries) {
-      if (entries.some((e) => e.isIntersecting) && !wdLoadedOnce) {
+      wdVisible = entries.some((e) => e.isIntersecting);
+      if (wdVisible && !wdLoadedOnce) {
         refreshWdStatus(true);
       }
     });
@@ -1238,12 +1279,8 @@ function createSnapshotsWidget() {
     class: 'tachyon-snapshots-list tachyon-snapshots-list--empty',
   });
 
-  function formatStamp(stamp) {
-    if (!stamp) return '';
-    return stamp.replace(
-      /^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})$/,
-      '$1-$2-$3 $4:$5',
-    );
+  function formatStamp(stamp, createdAtUnix) {
+    return main.formatSnapshotStamp(stamp, createdAtUnix);
   }
 
   function formatSize(size) {
@@ -1524,7 +1561,7 @@ function createSnapshotsWidget() {
               {
                 class: 'tachyon-snapshot-meta',
               },
-              formatStamp(snap.stamp) +
+              formatStamp(snap.stamp, snap.created_at) +
                 (snap.size != null ? ' \u00b7 ' + formatSize(snap.size) : ''),
             ),
           );
@@ -2592,6 +2629,7 @@ function createSnapshotsWidget() {
   return wrapper;
 }
 
+/* @tachyon-full-only:start */
 function getEligibleSmartDetectSections() {
   const TESTABLE_ACTIONS = [
     'connection',
@@ -2821,6 +2859,7 @@ function createSmartDetectSectionsWidget(section_id) {
   wrapper.appendChild(listEl);
   return wrapper;
 }
+/* @tachyon-full-only:end */
 
 function createMenuTabsOrderWidget(option, section_id) {
   const MENU_GROUPS = [
@@ -3072,7 +3111,12 @@ function createMenuTabsOrderWidget(option, section_id) {
       defaultVisible: true,
       fixed: true,
     },
-  ];
+  ].filter(
+    (t) =>
+      typeof main === 'undefined' ||
+      typeof main.isTabAllowedInEdition !== 'function' ||
+      main.isTabAllowedInEdition(t.id),
+  );
 
   const rawTabOrder = uci.get(UCI_PACKAGE, section_id, 'tab_order');
   const savedOrder = Array.isArray(rawTabOrder)
@@ -3110,7 +3154,16 @@ function createMenuTabsOrderWidget(option, section_id) {
 
       const val = uci.get(UCI_PACKAGE, section_id, optKey);
       if (val === undefined || val === null || val === '') {
-        visibility[t.id] = t.defaultVisible;
+        if (
+          (t.id === 'server' || t.id === 'profile' || t.id === 'schedule') &&
+          typeof main.isTabVisibleInUci === 'function'
+        ) {
+          visibility[t.id] = main.isTabVisibleInUci(t.id, function (opt) {
+            return uci.get(UCI_PACKAGE, section_id, opt);
+          });
+        } else {
+          visibility[t.id] = t.defaultVisible;
+        }
       } else {
         visibility[t.id] = val === '1' || val === true;
       }
@@ -3197,6 +3250,12 @@ function createMenuTabsOrderWidget(option, section_id) {
 
     const toggleBtn = E('button', {
       type: 'button',
+      'aria-pressed': String(Boolean(isFixed || isVisible)),
+      'aria-label': isFixed
+        ? _('Always visible')
+        : isVisible
+          ? _('Click to hide')
+          : _('Click to show'),
       title: isFixed
         ? _('Always visible')
         : isVisible
@@ -3209,8 +3268,8 @@ function createMenuTabsOrderWidget(option, section_id) {
         isFixed ? 'default;' : 'pointer;',
         'flex-shrink:0;',
         isFixed || isVisible
-          ? 'border:1px solid rgba(10,132,255,0.45);background:rgba(10,132,255,0.2);color:#64d2ff;'
-          : 'border:1px solid rgba(255,255,255,0.16);background:rgba(255,255,255,0.03);color:transparent;',
+          ? 'border:1px solid rgba(10,132,255,0.45);background:rgba(10,132,255,0.2);color:var(--accent, #64d2ff);'
+          : 'border:1px solid var(--border-strong, rgba(128,128,128,0.32));background:var(--hover, rgba(128,128,128,0.06));color:transparent;',
       ].join(''),
     });
     const checkIcon =
@@ -3448,7 +3507,7 @@ function createInterfaceQuickControlsWidget(section_id) {
   const wrap = E('div', {
     class: 'tachyon-ui-quick-controls',
     style:
-      'display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:10px;width:100%;',
+      'display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:10px;width:100%;',
   });
 
   function renderPanel() {
@@ -3480,7 +3539,8 @@ function createInterfaceQuickControlsWidget(section_id) {
         {
           type: 'button',
           class: 'tachyon-mode-switcher__btn' + (isActive ? ' is-active' : ''),
-          style: 'flex:1 1 auto;justify-content:center;padding:5px 10px;',
+          style:
+            'flex:1 1 auto;justify-content:center;padding:5px 8px;min-width:0;max-width:100%;',
           click: function (ev) {
             ev.preventDefault();
             onClick();
@@ -3493,9 +3553,9 @@ function createInterfaceQuickControlsWidget(section_id) {
     };
 
     const cardStyle =
-      'display:flex;flex-direction:column;gap:8px;padding:12px 14px;border-radius:10px;background:var(--surface,#141416);border:1px solid var(--border,rgba(255,255,255,0.08));';
+      'display:flex;flex-direction:column;gap:8px;padding:12px 14px;border-radius:10px;background:var(--surface,#141416);border:1px solid var(--border,rgba(255,255,255,0.08));min-width:0;box-sizing:border-box;';
     const segGroupStyle =
-      'display:flex;align-items:center;gap:3px;padding:3px;border-radius:8px;background:var(--bg,#0b0b0c);border:1px solid var(--border,rgba(255,255,255,0.08));';
+      'display:flex;flex-wrap:wrap;align-items:center;gap:3px;padding:3px;border-radius:8px;background:var(--bg,#0b0b0c);border:1px solid var(--border,rgba(255,255,255,0.08));margin-top:auto;max-width:100%;box-sizing:border-box;';
 
     // 1. UI Mode Card
     const modeCard = E('div', { style: cardStyle }, [
@@ -4245,14 +4305,10 @@ function createSettingsContent(section, capabilities) {
   o.default = o.disabled;
   o.rmempty = false;
 
-  // Timing controls — hidden in parallel mode (auto-configured) and when only one server
+  // Timing controls — hidden only when there is a single server to fail over from.
   function configureTimingVisibility(opt) {
     opt.retain = true;
     opt.checkDepends = function (section_id) {
-      // hide when parallel (auto-tuned) unless there are multiple servers
-      const mode =
-        uci.get(UCI_PACKAGE, 'settings', 'dns_upstream_mode') || 'sequential';
-      if (mode === 'parallel') return false;
       return (
         optionListValues(dnsOption, section_id).length > 1 ||
         optionListValues(bootstrapOption, section_id).length > 1 ||
@@ -4758,6 +4814,57 @@ function createSettingsContent(section, capabilities) {
   o = section.taboption(
     'dns',
     form.Flag,
+    'dns_fastest_ip',
+    _tr(
+      'Выбирать быстрейший IP (dns.fastest_ip)',
+      'Prefer Fastest IP (dns.fastest_ip)',
+    ),
+    _tr(
+      'Проверяет доступность возвращённых DNS-адресов по TCP:443 (~200 мс) и ставит первый живой узел в начало списка, снижая подвисания на недоступных CDN-узлах.',
+      'Probes resolved IPs over TCP:443 (~200 ms) and prioritizes the fastest reachable address, preventing hangs on unreachable CDN nodes.',
+    ),
+  );
+  o.default = '0';
+  o.rmempty = false;
+
+  o = section.taboption(
+    'dns',
+    form.Value,
+    'dns_fastest_ip_timeout_ms',
+    _tr('Таймаут пробы быстрейшего IP (мс)', 'Fastest IP Probe Timeout (ms)'),
+  );
+  o.depends('dns_fastest_ip', '1');
+  o.datatype = 'range(50,5000)';
+  o.default = '200';
+  o.rmempty = true;
+
+  o = section.taboption(
+    'dns',
+    form.Flag,
+    'dns_strip_svcb_hints',
+    _('Strip HTTPS/SVCB DNS hints'),
+    _(
+      'Suppress ECH/ALPN hints in HTTPS and SVCB DNS responses so clients do not negotiate alternate QUIC/ECH endpoints.',
+    ),
+  );
+  o.default = '1';
+  o.rmempty = false;
+
+  o = section.taboption(
+    'dns',
+    form.Flag,
+    'dns_desync_doh_dot',
+    _('DoH / DoT transport packet optimization'),
+    _(
+      'Route remote DoH and DoT upstream queries through the adaptive TCP fragmentation outbound instead of direct WAN.',
+    ),
+  );
+  o.default = '0';
+  o.rmempty = false;
+
+  o = section.taboption(
+    'dns',
+    form.Flag,
     'dns_detour_enabled',
     _('DNS through proxy'),
     _('Route main DNS requests through the selected section.'),
@@ -4956,12 +5063,12 @@ function createSettingsContent(section, capabilities) {
       'Selective TProxy (keep Flow Offloading for direct traffic)',
     ),
     _tr(
-      'Перехватывать в TProxy только адреса из FakeIP, Tailscale CGNAT и явно указанные подсети. Прямой WAN-трафик не заходит в userspace-ядро и сохраняет Hardware/Software Flow Offloading. Требует включённого FakeIP и стратегии split.',
-      'Intercept into TProxy only FakeIP addresses, Tailscale CGNAT, and explicit subnets. Direct WAN traffic bypasses the userspace core and keeps Hardware/Software Flow Offloading. Requires FakeIP and split routing strategy.',
+      'Перехватывать в TProxy только адреса из FakeIP, Tailscale CGNAT и явно указанные подсети. Прямой WAN-трафик не заходит в userspace-ядро, сохраняет нативный NAT (NAT Type 2 на игровых консолях) и Hardware/Software Flow Offloading. Требует FakeIP и стратегии split; автоматически уступает полному TProxy при full_tunnel или включённом Smart Detect.',
+      'Intercept into TProxy only FakeIP addresses, Tailscale CGNAT, and explicit subnets. Direct WAN traffic bypasses the userspace core, preserving native NAT (NAT Type 2 on game consoles) and Hardware/Software Flow Offloading. Requires FakeIP and split routing strategy; automatically yields to full TProxy when full_tunnel or Smart Detect is active.',
     ),
   );
   o.depends('proxy_mode', 'tproxy');
-  o.default = '0';
+  o.default = '1';
   o.rmempty = false;
 
   o = section.taboption(
@@ -5051,7 +5158,7 @@ function createSettingsContent(section, capabilities) {
     ),
   );
   o.depends('proxy_mode', 'tun');
-  o.default = '9000';
+  o.default = '1400';
   o.rmempty = false;
 
   o = section.taboption(
@@ -5278,6 +5385,29 @@ function createSettingsContent(section, capabilities) {
     return true;
   };
 
+  const excludedIpsOpt = section.taboption(
+    'network',
+    form.DynamicList,
+    'excluded_ips',
+    _tr(
+      'Глобальные исключения (полный обход)',
+      'Global Excluded Devices / IPs',
+    ),
+    _tr(
+      'Локальные IP-адреса, подсети (CIDR) или MAC-адреса устройств, трафик которых полностью обходит TPROXY/TUN и DNS-перехват.',
+      'Local client IPs, CIDRs, or MAC addresses whose traffic completely bypasses TPROXY/TUN and DNS interception.',
+    ),
+  );
+  excludedIpsOpt.rmempty = true;
+  excludedIpsOpt.placeholder = '192.168.1.50, 192.168.10.0/24';
+  excludedIpsOpt.renderWidget = function (section_id, _option_index, cfgvalue) {
+    return local_devices.createLocalDeviceDynamicListWidget(
+      this,
+      section_id,
+      cfgvalue,
+    );
+  };
+
   o = section.taboption(
     'network',
     form.Flag,
@@ -5319,6 +5449,19 @@ function createSettingsContent(section, capabilities) {
     _('Interface Monitoring'),
     _(
       'Monitor WAN interfaces for state changes, Multi-WAN switching, and automatic proxy reload',
+    ),
+  );
+  o.default = '0';
+  o.rmempty = false;
+
+  o = section.taboption(
+    'network',
+    form.Flag,
+    'show_router_connections',
+    _tr('Показывать соединения самого роутера', 'Show Router Connections'),
+    _tr(
+      'Показывать в мониторинге исходящие соединения самого роутера, а не только клиентов LAN. Служебные сокеты ядра и панели остаются скрытыми.',
+      'Show outgoing router connections in monitoring, not only LAN clients. Core and panel service sockets stay hidden.',
     ),
   );
   o.default = '0';
@@ -5566,8 +5709,9 @@ function createSettingsContent(section, capabilities) {
     form.ListValue,
     'disable_quic',
     _('Disable QUIC'),
-    _(
-      'Disable the QUIC protocol to improve compatibility or fix issues with video streaming. Tunneled rejects QUIC for proxied traffic; All rejects every UDP/443 outright.',
+    _tr(
+      'Отключение QUIC улучшает совместимость видеосервисов. Режим «Только для прокси» блокирует UDP/443 только на туннелируемом трафике; режим «Да (весь трафик)» режет любой UDP/443 на маршруте и несовместим с SSL-VPN / DTLS (Cisco AnyConnect и аналоги) — для них используйте «Только для прокси» или добавьте шлюзы ниже.',
+      'Disable the QUIC protocol to improve compatibility or fix issues with video streaming. "Only for proxy" rejects QUIC only on proxied traffic; "Yes (all traffic)" drops all UDP/443 and is incompatible with SSL-VPN / DTLS (AnyConnect and similar) unless bypassed via Corporate VPN Gateways.',
     ),
   );
   o.value('off', _('No'));
@@ -5645,6 +5789,39 @@ function createSettingsContent(section, capabilities) {
   );
   o.default = '0';
   o.rmempty = false;
+
+  o = section.taboption(
+    'services',
+    form.Flag,
+    'corporate_vpn_direct',
+    _tr(
+      'Корпоративный VPN напрямую (SSL-VPN / AnyConnect)',
+      'Corporate VPN Direct (SSL-VPN / DTLS)',
+    ),
+    _tr(
+      'Пропускать трафик корпоративных VPN-шлюзов (UDP/TCP 443 DTLS/TLS и UDP 500/4500) напрямую через WAN в обход перехвата и правила Disable QUIC.',
+      'Route corporate VPN gateways (DTLS UDP/443, TLS, IKEv2 UDP 500/4500) directly via WAN before TPROXY/TUN and Disable QUIC.',
+    ),
+  );
+  o.default = '0';
+  o.rmempty = false;
+
+  o = section.taboption(
+    'services',
+    form.DynamicList,
+    'corporate_vpn_gateways',
+    _tr(
+      'Шлюзы корпоративного VPN (IP / CIDR / домены)',
+      'Corporate VPN Gateways (IP / CIDR / Domains)',
+    ),
+    _tr(
+      'Адреса или домены корпоративных шлюзов AnyConnect/GlobalProtect/Fortinet, которые всегда идут напрямую через WAN.',
+      'Gateway IP addresses, CIDRs, or hostnames for corporate SSL-VPN clients to always bypass interception.',
+    ),
+  );
+  o.depends('corporate_vpn_direct', '1');
+  o.rmempty = true;
+  o.placeholder = 'vpn.company.com, 198.51.100.10';
 
   o = section.taboption(
     'services',
@@ -5761,6 +5938,99 @@ function createSettingsContent(section, capabilities) {
       section_id,
       cfgvalue,
     );
+  };
+
+  o = section.taboption(
+    'services',
+    form.Flag,
+    'desync_addr_health',
+    _tr(
+      'Автоматически переключаться с проблемных адресов (Desync)',
+      'Automatically Switch Away From Degraded IPs (Desync)',
+    ),
+    _tr(
+      'Отслеживает отказы по конкретным IP (например, узлы CDN) и временно уводит проблемный адрес в конец списка без блокировки всего хоста.',
+      'Tracks per-IP failures (e.g. CDN edge nodes) and softly deprioritizes failing addresses in memory without blocking the entire host.',
+    ),
+  );
+  o.default = '0';
+  o.rmempty = false;
+
+  o = section.taboption(
+    'services',
+    form.Value,
+    'desync_addr_fail_threshold',
+    _tr(
+      'Порог отказов до карантина IP',
+      'Failure Threshold Before Deprioritizing IP',
+    ),
+  );
+  o.depends('desync_addr_health', '1');
+  o.datatype = 'range(1,10)';
+  o.default = '3';
+  o.rmempty = true;
+
+  o = section.taboption(
+    'services',
+    form.Value,
+    'desync_addr_quarantine_secs',
+    _tr(
+      'Длительность карантина адреса (сек)',
+      'Address Quarantine Duration (s)',
+    ),
+  );
+  o.depends('desync_addr_health', '1');
+  o.datatype = 'range(60,7200)';
+  o.default = '600';
+  o.rmempty = true;
+
+  o = section.taboption(
+    'services',
+    form.Flag,
+    'desync_addr_probe_attribution',
+    _tr(
+      'Проверять причину контрольной пробой',
+      'Verify Failure Cause via Control Probe',
+    ),
+    _tr(
+      'Перед переводом IP в карантин проверяет, проблема на стороне самого адреса или выбранного профиля десинхронизации.',
+      'Runs a direct control ClientHello probe before deprioritizing an IP to separate address issues from strategy mismatches.',
+    ),
+  );
+  o.depends('desync_addr_health', '1');
+  o.default = '1';
+  o.rmempty = false;
+
+  o = section.taboption(
+    'services',
+    form.Value,
+    'desync_extra',
+    _tr(
+      'Дополнительные параметры Desync (JSON)',
+      'Extra Desync Parameters (JSON)',
+    ),
+    _tr(
+      'Необязательный JSON-объект дополнительных полей outbound типа desync в конфигурации tachyon-core (например: {"repeats": 2}).',
+      'Optional JSON object merged into desync outbounds in tachyon-core config (e.g. {"repeats": 2}).',
+    ),
+  );
+  o.rmempty = true;
+  o.placeholder = '{"repeats": 2}';
+  o.validate = function (_section_id, value) {
+    const raw = `${value || ''}`.trim();
+    if (!raw) return true;
+    try {
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return _tr(
+          'Ожидается JSON-объект, например {"repeats": 2}',
+          'Expected a JSON object, e.g. {"repeats": 2}',
+        );
+      }
+      return true;
+    } catch {
+      return _tr('Некорректный JSON', 'Invalid JSON');
+    }
   };
 
   o = section.taboption(
@@ -6051,10 +6321,25 @@ function createSettingsContent(section, capabilities) {
     ]);
 
     let checkInFlight = false;
+    let listModalSeenActive = false;
+
+    function isListModalActive() {
+      if (!modalBody.isConnected) return false;
+      const overlayActive =
+        typeof document === 'undefined' ||
+        !document.body ||
+        Boolean(document.body.classList?.contains?.('modal-overlay-active'));
+      if (overlayActive) {
+        listModalSeenActive = true;
+      } else if (listModalSeenActive) {
+        return false;
+      }
+      return true;
+    }
 
     function checkStatus() {
       if (checkInFlight) return;
-      if (!modalBody.isConnected) {
+      if (!isListModalActive()) {
         stopPolling();
         return;
       }
@@ -6063,7 +6348,7 @@ function createSettingsContent(section, capabilities) {
       return fs
         .exec('/usr/bin/tachyon', ['list_update_status'])
         .then(function (res) {
-          if (!modalBody.isConnected) {
+          if (!isListModalActive()) {
             stopPolling();
             return;
           }
@@ -6590,8 +6875,11 @@ function createSettingsContent(section, capabilities) {
   o.value('warn', 'Warn');
   o.value('error', 'Error');
   o.value('fatal', 'Fatal');
-  o.cfgvalue = function (section_id) {
-    const val = form.ListValue.prototype.cfgvalue.call(this, section_id);
+  o.cfgvalue = function (section_id, set_value) {
+    const val =
+      arguments.length >= 2
+        ? form.ListValue.prototype.cfgvalue.call(this, section_id, set_value)
+        : form.ListValue.prototype.cfgvalue.call(this, section_id);
     return val === 'panic' ? 'fatal' : val;
   };
   o.default = 'warn';
@@ -6795,115 +7083,143 @@ function createSettingsContent(section, capabilities) {
   o.default = '1';
   o.rmempty = false;
 
-  // AI Agent API Settings
-  o = section.taboption(
-    'ai',
-    form.Value,
-    'agent_api_token',
-    _('AI Agent REST API Bearer Token'),
-    _(
-      'Secret token for authorizing WRITE operations (POST/PUT) on /cgi-bin/tachyon-agent/. Leave empty if auth is not required.',
-    ),
-  );
-  o.password = true;
-  o.rmempty = true;
-  disablePasswordAutofill(o);
+  const hasAiDoctorFeature =
+    typeof main === 'undefined' ||
+    typeof main.hasEditionFeature !== 'function' ||
+    main.hasEditionFeature('ai_doctor', capabilities?.edition);
+  const hasSmartDetectFeature =
+    typeof main === 'undefined' ||
+    typeof main.hasEditionFeature !== 'function' ||
+    main.hasEditionFeature('smart_detect', capabilities?.edition);
 
-  // AI Doctor (ChatGPT / LLM Integration)
-  o = section.taboption(
-    'ai',
-    form.Flag,
-    'enable_ai_doctor',
-    _('Enable AI Doctor (ChatGPT / LLM Analysis)'),
-    _(
-      'Allows Tachyon to send diagnostic snapshots to ChatGPT or DeepSeek API for intelligent root-cause analysis and auto-repair recommendations.',
-    ),
-  );
-  o.default = '0';
-  o.rmempty = false;
+  /* @tachyon-full-only:start */
+  if (hasAiDoctorFeature) {
+    // AI Agent API Settings
+    o = section.taboption(
+      'ai',
+      form.Value,
+      'agent_api_token',
+      _('AI Agent REST API Bearer Token'),
+      _(
+        'Secret token for authorizing WRITE operations (POST/PUT) on /cgi-bin/tachyon-agent/. Leave empty if auth is not required.',
+      ),
+    );
+    o.password = true;
+    o.rmempty = true;
+    disablePasswordAutofill(o);
 
-  o = section.taboption(
-    'ai',
-    form.ListValue,
-    'ai_doctor_provider',
-    _('AI Provider'),
-    _('Select AI LLM provider for diagnostics'),
-  );
-  o.depends('enable_ai_doctor', '1');
-  o.value('openai', 'OpenAI (ChatGPT)');
-  o.value('anthropic', 'Anthropic (Claude API)');
-  o.value('deepseek', 'DeepSeek API');
-  o.value('openrouter', 'OpenRouter (openrouter.ai)');
-  o.value('gemini', _('Google Gemini API (gemini-2.5-flash / pro)'));
-  o.value('ollama', _('Ollama (Local PC / Server)'));
-  o.value('lmstudio', _('LM Studio (Local PC / Server)'));
-  o.value('custom', _('Custom OpenAI-Compatible API'));
-  o.default = 'openai';
+    // AI Doctor (ChatGPT / LLM Integration)
+    o = section.taboption(
+      'ai',
+      form.Flag,
+      'enable_ai_doctor',
+      _('Enable AI Doctor (ChatGPT / LLM Analysis)'),
+      _(
+        'Allows Tachyon to send diagnostic snapshots to ChatGPT or DeepSeek API for intelligent root-cause analysis and auto-repair recommendations.',
+      ),
+    );
+    o.default = '0';
+    o.rmempty = false;
 
-  o = section.taboption(
-    'ai',
-    form.Value,
-    'ai_doctor_model',
-    _('AI Model'),
-    _(
-      'Model name to use. Leave empty to auto-detect or use provider default (gpt-4o-mini / claude-haiku-4-5 / deepseek-chat / gemini-2.5-flash / llama3.2).',
-    ),
-  );
-  o.depends('enable_ai_doctor', '1');
-  o.rmempty = true;
-  o.placeholder = _('(provider default)');
+    o = section.taboption(
+      'ai',
+      form.ListValue,
+      'ai_doctor_provider',
+      _('AI Provider'),
+      _('Select AI LLM provider for diagnostics'),
+    );
+    o.depends('enable_ai_doctor', '1');
+    o.value('openai', 'OpenAI (ChatGPT)');
+    o.value('anthropic', 'Anthropic (Claude API)');
+    o.value('deepseek', 'DeepSeek API');
+    o.value('openrouter', 'OpenRouter (openrouter.ai)');
+    o.value('gemini', _('Google Gemini API (gemini-2.5-flash / pro)'));
+    o.value('ollama', _('Ollama (Local PC / Server)'));
+    o.value('lmstudio', _('LM Studio (Local PC / Server)'));
+    o.value('custom', _('Custom OpenAI-Compatible API'));
+    o.default = 'openai';
 
-  o = section.taboption(
-    'ai',
-    form.ListValue,
-    'ai_doctor_lang',
-    _('AI Doctor Language'),
-    _('Language for AI Doctor diagnosis responses'),
-  );
-  o.depends('enable_ai_doctor', '1');
-  o.value('ru', 'Русский (Russian)');
-  o.value('en', 'English');
-  o.default = 'ru';
+    o = section.taboption(
+      'ai',
+      form.Value,
+      'ai_doctor_model',
+      _('AI Model'),
+      _(
+        'Model name to use. Leave empty to auto-detect or use provider default (gpt-4o-mini / claude-haiku-4-5 / deepseek-chat / gemini-2.5-flash / llama3.2).',
+      ),
+    );
+    o.depends('enable_ai_doctor', '1');
+    o.rmempty = true;
+    o.placeholder = _('(provider default)');
 
-  o = section.taboption(
-    'ai',
-    form.Value,
-    'ai_doctor_api_key',
-    _('AI API Key'),
-    _(
-      'API Key for OpenAI (sk-...), Anthropic, DeepSeek, OpenRouter, or Gemini (optional for Ollama / LM Studio)',
-    ),
-  );
-  o.depends('enable_ai_doctor', '1');
-  o.password = true;
-  o.rmempty = true;
-  disablePasswordAutofill(o);
+    o = section.taboption(
+      'ai',
+      form.ListValue,
+      'ai_doctor_lang',
+      _('AI Doctor Language'),
+      _('Language for AI Doctor diagnosis responses'),
+    );
+    o.depends('enable_ai_doctor', '1');
+    o.value('ru', 'Русский (Russian)');
+    o.value('en', 'English');
+    o.default = 'ru';
 
-  o = section.taboption(
-    'ai',
-    form.Value,
-    'ai_doctor_custom_url',
-    _('Custom API Endpoint URL'),
-    _(
-      'Custom OpenAI-compatible API endpoint or base URL (e.g. http://192.168.1.100:1234 or http://192.168.1.100:11434/v1/chat/completions). Leave empty to use official provider URL.',
-    ),
-  );
-  o.depends('enable_ai_doctor', '1');
-  o.rmempty = true;
-  o.placeholder = 'http://192.168.1.100:1234/v1/chat/completions';
+    o = section.taboption(
+      'ai',
+      form.Value,
+      'ai_doctor_timeout',
+      _tr('Таймаут запроса AI Doctor (сек)', 'AI Doctor Request Timeout (s)'),
+      _tr(
+        'Максимальное время ожидания ответа от LLM-провайдера в секундах (от 10 до 300). Полезно увеличить для локальных моделей (Ollama / LM Studio).',
+        'Maximum HTTP timeout waiting for the LLM provider response in seconds (10 to 300). Increase for slower local models.',
+      ),
+    );
+    o.depends('enable_ai_doctor', '1');
+    o.datatype = 'range(10,300)';
+    o.default = '30';
+    o.rmempty = true;
 
-  // RAG (Knowledge Base Retrieval)
-  o = section.taboption(
-    'ai',
-    form.Flag,
-    'enable_rag',
-    _('Enable RAG (Knowledge Base Retrieval)'),
-    _(
-      'Pre-built index of Tachyon documentation chunks. When enabled, AI Doctor searches relevant docs before generating a diagnosis.',
-    ),
-  );
-  o.default = '0';
-  o.rmempty = false;
+    o = section.taboption(
+      'ai',
+      form.Value,
+      'ai_doctor_api_key',
+      _('AI API Key'),
+      _(
+        'API Key for OpenAI (sk-...), Anthropic, DeepSeek, OpenRouter, or Gemini (optional for Ollama / LM Studio)',
+      ),
+    );
+    o.depends('enable_ai_doctor', '1');
+    o.password = true;
+    o.rmempty = true;
+    disablePasswordAutofill(o);
+
+    o = section.taboption(
+      'ai',
+      form.Value,
+      'ai_doctor_custom_url',
+      _('Custom API Endpoint URL'),
+      _(
+        'Custom OpenAI-compatible API endpoint or base URL (e.g. http://192.168.1.100:1234 or http://192.168.1.100:11434/v1/chat/completions). Leave empty to use official provider URL.',
+      ),
+    );
+    o.depends('enable_ai_doctor', '1');
+    o.rmempty = true;
+    o.placeholder = 'http://192.168.1.100:1234/v1/chat/completions';
+
+    // RAG (Knowledge Base Retrieval)
+    o = section.taboption(
+      'ai',
+      form.Flag,
+      'enable_rag',
+      _('Enable RAG (Knowledge Base Retrieval)'),
+      _(
+        'Pre-built index of Tachyon documentation chunks. When enabled, AI Doctor searches relevant docs before generating a diagnosis.',
+      ),
+    );
+    o.default = '0';
+    o.rmempty = false;
+  }
+  /* @tachyon-full-only:end */
 
   // Watchdog runtime status & controls
   const wdStatusOpt = section.taboption(
@@ -7094,19 +7410,23 @@ function createSettingsContent(section, capabilities) {
   o.rmempty = false;
   o.depends('enable_watchdog', '1');
 
-  // Persistent Smart Detect
-  o = section.taboption(
-    'ai',
-    form.Flag,
-    'ai_persistent_smart_detect',
-    _('Persistent Smart Detect'),
-    _(
-      'Store auto-detected domains in /etc instead of /tmp to survive reboots.',
-    ),
-  );
-  o.default = '1';
-  o.rmempty = false;
-  o.depends('enable_watchdog', '1');
+  /* @tachyon-full-only:start */
+  if (hasSmartDetectFeature) {
+    // Persistent Smart Detect
+    o = section.taboption(
+      'ai',
+      form.Flag,
+      'ai_persistent_smart_detect',
+      _('Persistent Smart Detect'),
+      _(
+        'Store auto-detected domains in /etc instead of /tmp to survive reboots.',
+      ),
+    );
+    o.default = '1';
+    o.rmempty = false;
+    o.depends('enable_watchdog', '1');
+  }
+  /* @tachyon-full-only:end */
 
   // Adaptive Intervals
   o = section.taboption(
@@ -7118,7 +7438,7 @@ function createSettingsContent(section, capabilities) {
       'Automatically increase check intervals when healthy (to 5 min) and decrease on problems (to 120s).',
     ),
   );
-  o.default = '1';
+  o.default = '0';
   o.rmempty = false;
   o.depends('enable_watchdog', '1');
 
@@ -7132,7 +7452,7 @@ function createSettingsContent(section, capabilities) {
       'Monitors Tachyon Core reconnect frequency. Alerts if too many reconnects per hour.',
     ),
   );
-  o.default = '1';
+  o.default = '0';
   o.rmempty = false;
   o.depends('enable_watchdog', '1');
 
@@ -7141,241 +7461,251 @@ function createSettingsContent(section, capabilities) {
     form.Value,
     'ai_anomaly_reconnect_threshold',
     _('Reconnect Threshold'),
-    _('Max reconnects per hour before alert (default 10).'),
+    _('Max reconnects per hour before alert (default 5).'),
   );
-  o.default = '10';
+  o.default = '5';
   o.datatype = 'min(1)';
   o.depends('ai_anomaly_detection_enabled', '1');
 
   // ─── End AI Watchdog Settings ──────────────────────────────────────────────
 
-  // Smart Detect
-  o = section.taboption(
-    'services',
-    form.Flag,
-    'smart_detect',
-    _('Enable Smart Detect'),
-    _(
-      'Auto-detects domains unreachable directly and adds them to the selected target proxy section below (or the first working section from the test list). Block, Bypass, Direct, DNS, and Core Desync sections are never used.',
-    ),
-  );
-  o.default = '0';
-  o.rmempty = false;
-
-  // Default is the upstream 1.4.4 detector; Plus is explicitly opt-in.
-  const smartDetectDescriptions = {
-    default: _(
-      'Default: uses Tachyon Core error logs and HTTPS HEAD probes. Adds the detected hostname after repeated Direct failures confirmed at least 120 seconds apart and a successful shared proxy probe.',
-    ),
-    plus: _(
-      'Plus: also watches stalled LAN HTTP/HTTPS connections and checks full GET responses. Two failed Direct GET probes and a successful shared proxy GET are required. Saves the main domain with its subdomains using the Public Suffix List. DNS resolution and local certificate errors defer detection.',
-    ),
-  };
-  o = section.taboption(
-    'services',
-    form.ListValue,
-    'smart_detect_mode',
-    _('Smart Detect mode'),
-    smartDetectDescriptions.default,
-  );
-  o.value('default', _('Default (upstream)'));
-  o.value('plus', _('Plus'));
-  o.default = 'default';
-  o.rmempty = false;
-  o.depends('smart_detect', '1');
-  o.cfgvalue = function (section_id) {
-    return uci.get(UCI_PACKAGE, section_id, 'smart_detect_mode') === 'plus'
-      ? 'plus'
-      : 'default';
-  };
-  const smartDetectRenderWidget = o.renderWidget;
-  o.renderWidget = function (section_id, option_index, cfgvalue) {
-    this.description =
-      smartDetectDescriptions[cfgvalue === 'plus' ? 'plus' : 'default'];
-    return smartDetectRenderWidget.call(
-      this,
-      section_id,
-      option_index,
-      cfgvalue,
+  /* @tachyon-full-only:start */
+  if (hasSmartDetectFeature) {
+    // Smart Detect
+    o = section.taboption(
+      'services',
+      form.Flag,
+      'smart_detect',
+      _('Enable Smart Detect'),
+      _(
+        'Auto-detects domains unreachable directly and adds them to the selected target proxy section below (or the first working section from the test list). Block, Bypass, Direct, DNS, and Core Desync sections are never used.',
+      ),
     );
-  };
-  o.onchange = function (_ev, section_id, value) {
-    this.description =
-      smartDetectDescriptions[value === 'plus' ? 'plus' : 'default'];
-    const field = this.map.findElement('data-field', this.cbid(section_id));
-    const description = field && field.querySelector('.cbi-value-description');
-    if (description) description.textContent = this.description;
-  };
+    o.default = '0';
+    o.rmempty = false;
 
-  // Smart Detect target section (explicit single destination or Auto priority list)
-  const sdTargetOpt = section.taboption(
-    'services',
-    form.ListValue,
-    'smart_detect_section',
-    _('Target section for detected domains'),
-    _(
-      'Choose a specific proxy section where all detected domains will be added, or leave Auto to test the checked sections below top-to-bottom. Block, Bypass, Direct, DNS, and Core Desync sections are excluded.',
-    ),
-  );
-  sdTargetOpt.value('', _('Auto (first working from test list below)'));
-  getEligibleSmartDetectSections().forEach(function (sec) {
-    const secName = sec['.name'];
-    const secLabel =
-      sec.label && sec.label !== secName
-        ? `${sec.label} (${secName})`
-        : secName;
-    sdTargetOpt.value(secName, secLabel);
-  });
-  sdTargetOpt.default = '';
-  sdTargetOpt.rmempty = true;
-  sdTargetOpt.depends('smart_detect', '1');
-
-  // Smart Detect sections (domain test order)
-  const sdSectionsOpt = section.taboption(
-    'services',
-    form.Value,
-    '_smart_detect_sections',
-    _('Domain test sections'),
-    _(
-      'Select and order proxy sections tested top-to-bottom when Target section is set to Auto. Non-tunnel sections (Block, Bypass, Direct, DNS, Core Desync) are excluded automatically.',
-    ),
-  );
-  sdSectionsOpt.rawhtml = true;
-  sdSectionsOpt.depends({ smart_detect: '1', smart_detect_section: '' });
-  sdSectionsOpt.renderWidget = function (section_id, option_index, cfgvalue) {
-    return createSmartDetectSectionsWidget(section_id);
-  };
-  sdSectionsOpt.formvalue = function (section_id) {
-    const el = document.getElementById(
-      'smart-detect-sections-widget-' + section_id,
+    // Default is the upstream 1.4.4 detector; Plus is explicitly opt-in.
+    const smartDetectDescriptions = {
+      default: _(
+        'Default: uses Tachyon Core error logs and HTTPS HEAD probes. Adds the detected hostname after repeated Direct failures confirmed at least 120 seconds apart and a successful shared proxy probe.',
+      ),
+      plus: _(
+        'Plus: also watches stalled LAN HTTP/HTTPS connections and checks full GET responses. Two failed Direct GET probes and a successful shared proxy GET are required. Saves the main domain with its subdomains using the Public Suffix List. DNS resolution and local certificate errors defer detection.',
+      ),
+    };
+    o = section.taboption(
+      'services',
+      form.ListValue,
+      'smart_detect_mode',
+      _('Smart Detect mode'),
+      smartDetectDescriptions.default,
     );
-    return el ? el.value : [];
-  };
-  sdSectionsOpt.write = function (section_id, formvalue) {
-    if (Array.isArray(formvalue) && formvalue.length > 0) {
-      uci.set(UCI_PACKAGE, section_id, 'smart_detect_sections', formvalue);
-    } else {
+    o.value('default', _('Default (upstream)'));
+    o.value('plus', _('Plus'));
+    o.default = 'default';
+    o.rmempty = false;
+    o.depends('smart_detect', '1');
+    o.cfgvalue = function (section_id) {
+      return uci.get(UCI_PACKAGE, section_id, 'smart_detect_mode') === 'plus'
+        ? 'plus'
+        : 'default';
+    };
+    const smartDetectRenderWidget = o.renderWidget;
+    o.renderWidget = function (section_id, option_index, cfgvalue) {
+      this.description =
+        smartDetectDescriptions[cfgvalue === 'plus' ? 'plus' : 'default'];
+      return smartDetectRenderWidget.call(
+        this,
+        section_id,
+        option_index,
+        cfgvalue,
+      );
+    };
+    o.onchange = function (_ev, section_id, value) {
+      this.description =
+        smartDetectDescriptions[value === 'plus' ? 'plus' : 'default'];
+      const field = this.map.findElement('data-field', this.cbid(section_id));
+      const description =
+        field && field.querySelector('.cbi-value-description');
+      if (description) description.textContent = this.description;
+    };
+
+    // Smart Detect target section (explicit single destination or Auto priority list)
+    const sdTargetOpt = section.taboption(
+      'services',
+      form.ListValue,
+      'smart_detect_section',
+      _('Target section for detected domains'),
+      _(
+        'Choose a specific proxy section where all detected domains will be added, or leave Auto to test the checked sections below top-to-bottom. Block, Bypass, Direct, DNS, and Core Desync sections are excluded.',
+      ),
+    );
+    sdTargetOpt.value('', _('Auto (first working from test list below)'));
+    getEligibleSmartDetectSections().forEach(function (sec) {
+      const secName = sec['.name'];
+      const secLabel =
+        sec.label && sec.label !== secName
+          ? `${sec.label} (${secName})`
+          : secName;
+      sdTargetOpt.value(secName, secLabel);
+    });
+    sdTargetOpt.default = '';
+    sdTargetOpt.rmempty = true;
+    sdTargetOpt.depends('smart_detect', '1');
+
+    // Smart Detect sections (domain test order)
+    const sdSectionsOpt = section.taboption(
+      'services',
+      form.Value,
+      '_smart_detect_sections',
+      _('Domain test sections'),
+      _(
+        'Select and order proxy sections tested top-to-bottom when Target section is set to Auto. Non-tunnel sections (Block, Bypass, Direct, DNS, Core Desync) are excluded automatically.',
+      ),
+    );
+    sdSectionsOpt.rawhtml = true;
+    sdSectionsOpt.depends({ smart_detect: '1', smart_detect_section: '' });
+    sdSectionsOpt.renderWidget = function (section_id, option_index, cfgvalue) {
+      return createSmartDetectSectionsWidget(section_id);
+    };
+    sdSectionsOpt.formvalue = function (section_id) {
+      const el = document.getElementById(
+        'smart-detect-sections-widget-' + section_id,
+      );
+      return el ? el.value : [];
+    };
+    sdSectionsOpt.write = function (section_id, formvalue) {
+      if (Array.isArray(formvalue) && formvalue.length > 0) {
+        uci.set(UCI_PACKAGE, section_id, 'smart_detect_sections', formvalue);
+      } else {
+        uci.unset(UCI_PACKAGE, section_id, 'smart_detect_sections');
+      }
+    };
+    sdSectionsOpt.remove = function (section_id) {
       uci.unset(UCI_PACKAGE, section_id, 'smart_detect_sections');
+    };
+
+    const sdExpandOpt = section.taboption(
+      'services',
+      form.Flag,
+      'smart_detect_expand_to_root',
+      _('Expand detected subdomains to root domain'),
+      _(
+        'When enabled, detecting a blocked subdomain (e.g. sub.example.com) adds the entire base domain (example.com), unless this would include an excluded subdomain. When disabled, only the specific subdomain is routed through the proxy.',
+      ),
+    );
+    sdExpandOpt.default = '1';
+    sdExpandOpt.rmempty = false;
+    sdExpandOpt.depends('smart_detect', '1');
+
+    const sdExcludeOpt = section.taboption(
+      'services',
+      form.DynamicList,
+      'smart_detect_exclude',
+      _('Excluded domains from Smart Detect'),
+      _(
+        'Domains and subdomains that should never be automatically proxied by Smart Detect (e.g. yandex.net, mail.ru, vk.com).',
+      ),
+    );
+    sdExcludeOpt.placeholder = 'example.com';
+    sdExcludeOpt.depends('smart_detect', '1');
+
+    const sdExcludeListsOpt = section.taboption(
+      'services',
+      form.DynamicList,
+      'smart_detect_exclude_lists',
+      _('Preset exclusions for Smart Detect'),
+      _tr(
+        'Выбранные пресеты исключают свои домены и поддомены из автоматического добавления Smart Detect. Для исключения российских сайтов из автодетекта выбирайте списки Direct-маршрутизации для РФ — «Белый список РФ (Direct)» (ru_whitelist) и «Только из РФ (Direct)» (ru_only_inside), чтобы они не попадали в прокси-маршрут при временных сбоях. Список «Россия (внутри)» (russia_inside) содержит ресурсы с ограничениями доступа и не предназначен для исключения российских сайтов. Ручные правила и ранее добавленные домены сохраняются.',
+        'Selected presets exclude their domains and subdomains from automatic Smart Detect additions. To exclude Russian websites from auto-detection, choose Russian Direct-routing lists — "RU Whitelist (Direct)" (ru_whitelist) and "Only from RU (Direct)" (ru_only_inside) — so they are not routed through a proxy during temporary outages. The "Russia (inside)" (russia_inside) list contains resources with access restrictions and is not intended for excluding Russian websites. Manual routing rules and previously added domains are kept.',
+      ),
+    );
+    sdExcludeListsOpt.placeholder = _('Service list');
+    sdExcludeListsOpt.depends('smart_detect', '1');
+    const sdIpOnlyPresets = new Set([
+      'cloudflare',
+      'cloudfront',
+      'hetzner',
+      'ovh',
+      'digitalocean',
+    ]);
+    const sdPresetChoices = Object.entries(main.DOMAIN_LIST_OPTIONS).filter(
+      ([name]) => !sdIpOnlyPresets.has(name),
+    );
+    const sdRecommendedLabel = _tr('Рекомендуется', 'Recommended');
+    const sdRecommendedPresets = new Set(['ru_whitelist', 'ru_only_inside']);
+    sdPresetChoices.forEach(([name, label]) => {
+      const displayLabel = sdRecommendedPresets.has(name)
+        ? `${label} (${sdRecommendedLabel})`
+        : label;
+      sdExcludeListsOpt.value(name, displayLabel);
+    });
+    sdExcludeListsOpt.validate = function (_section_id, value) {
+      const names = Array.isArray(value) ? value : value ? [value] : [];
+      return names.every((name) =>
+        sdPresetChoices.some(([key]) => key === name),
+      )
+        ? true
+        : _('Select a predefined domain list');
+    };
+    if (
+      typeof main !== 'undefined' &&
+      main &&
+      typeof main.attachSearchableMultiSelectToOption === 'function'
+    ) {
+      main.attachSearchableMultiSelectToOption(sdExcludeListsOpt);
     }
-  };
-  sdSectionsOpt.remove = function (section_id) {
-    uci.unset(UCI_PACKAGE, section_id, 'smart_detect_sections');
-  };
 
-  const sdExpandOpt = section.taboption(
-    'services',
-    form.Flag,
-    'smart_detect_expand_to_root',
-    _('Expand detected subdomains to root domain'),
-    _(
-      'When enabled, detecting a blocked subdomain (e.g. sub.example.com) adds the entire base domain (example.com), unless this would include an excluded subdomain. When disabled, only the specific subdomain is routed through the proxy.',
-    ),
-  );
-  sdExpandOpt.default = '1';
-  sdExpandOpt.rmempty = false;
-  sdExpandOpt.depends('smart_detect', '1');
-
-  const sdExcludeOpt = section.taboption(
-    'services',
-    form.DynamicList,
-    'smart_detect_exclude',
-    _('Excluded domains from Smart Detect'),
-    _(
-      'Domains and subdomains that should never be automatically proxied by Smart Detect (e.g. yandex.net, mail.ru, vk.com).',
-    ),
-  );
-  sdExcludeOpt.placeholder = 'example.com';
-  sdExcludeOpt.depends('smart_detect', '1');
-
-  const sdExcludeListsOpt = section.taboption(
-    'services',
-    form.DynamicList,
-    'smart_detect_exclude_lists',
-    _('Preset exclusions for Smart Detect'),
-    _tr(
-      'Выбранные пресеты исключают свои домены и поддомены из автоматического добавления Smart Detect. Для исключения российских сайтов из автодетекта выбирайте «Россия (внутри)», чтобы они не попадали в прокси-маршрут при временных сбоях; список «Россия (снаружи)» предназначен для зарубежных ресурсов с региональными ограничениями. Ручные правила и ранее добавленные домены сохраняются.',
-      'Selected presets exclude their domains and subdomains from automatic Smart Detect additions. To exclude Russian websites from auto-detection, choose "Russia (inside)" so they are not routed through a proxy during temporary outages; "Russia (outside)" is intended for foreign resources with regional restrictions. Manual routing rules and previously added domains are kept.',
-    ),
-  );
-  sdExcludeListsOpt.placeholder = _('Service list');
-  sdExcludeListsOpt.depends('smart_detect', '1');
-  const sdIpOnlyPresets = new Set([
-    'cloudflare',
-    'cloudfront',
-    'hetzner',
-    'ovh',
-    'digitalocean',
-  ]);
-  const sdPresetChoices = Object.entries(main.DOMAIN_LIST_OPTIONS).filter(
-    ([name]) => !sdIpOnlyPresets.has(name),
-  );
-  const sdRecommendedLabel = _tr('Рекомендуется', 'Recommended');
-  sdPresetChoices.forEach(([name, label]) => {
-    const displayLabel =
-      name === 'russia_inside' ? `${label} (${sdRecommendedLabel})` : label;
-    sdExcludeListsOpt.value(name, displayLabel);
-  });
-  sdExcludeListsOpt.validate = function (_section_id, value) {
-    const names = Array.isArray(value) ? value : value ? [value] : [];
-    return names.every((name) => sdPresetChoices.some(([key]) => key === name))
-      ? true
-      : _('Select a predefined domain list');
-  };
-  if (
-    typeof main !== 'undefined' &&
-    main &&
-    typeof main.attachSearchableMultiSelectToOption === 'function'
-  ) {
-    main.attachSearchableMultiSelectToOption(sdExcludeListsOpt);
-  }
-
-  const sdDomainsOpt = section.taboption(
-    'services',
-    form.DummyValue,
-    '_smart_detect_domains',
-    _('Auto-detected domains'),
-    _(
-      'List of domains automatically detected and the section they were added to. To edit or remove them, open the routing rules of the respective section.',
-    ),
-  );
-  sdDomainsOpt.depends('smart_detect', '1');
-  sdDomainsOpt.rawhtml = true;
-  sdDomainsOpt.cfgvalue = function (section_id) {
-    const allDomains = [];
-    const allSections = uci.sections(UCI_PACKAGE, 'section') || [];
-    allSections.forEach(function (s) {
-      const ud = L.toArray(s.user_domains || []);
-      ud.forEach(function (d) {
-        allDomains.push({ domain: d, section: s['.name'] });
+    const sdDomainsOpt = section.taboption(
+      'services',
+      form.DummyValue,
+      '_smart_detect_domains',
+      _('Auto-detected domains'),
+      _(
+        'List of domains automatically detected and the section they were added to. To edit or remove them, open the routing rules of the respective section.',
+      ),
+    );
+    sdDomainsOpt.depends('smart_detect', '1');
+    sdDomainsOpt.rawhtml = true;
+    sdDomainsOpt.cfgvalue = function (section_id) {
+      const allDomains = [];
+      const allSections = uci.sections(UCI_PACKAGE, 'section') || [];
+      allSections.forEach(function (s) {
+        const ud = L.toArray(s.user_domains || []);
+        ud.forEach(function (d) {
+          allDomains.push({ domain: d, section: s['.name'] });
+        });
       });
-    });
 
-    if (allDomains.length === 0) {
-      return '<em>' + _('No domains detected yet') + '</em>';
-    }
+      if (allDomains.length === 0) {
+        return '<em>' + _('No domains detected yet') + '</em>';
+      }
 
-    function esc(s) {
-      return String(s || '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;');
-    }
-    let html = '<ul style="margin:0;padding-left:1.5rem;">';
-    allDomains.forEach(function (item) {
-      html +=
-        '<li><code>' +
-        esc(item.domain) +
-        '</code> &rarr; <b>' +
-        esc(item.section) +
-        '</b></li>';
-    });
-    html += '</ul>';
-    return html;
-  };
+      function esc(s) {
+        return String(s || '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;');
+      }
+      let html = '<ul style="margin:0;padding-left:1.5rem;">';
+      allDomains.forEach(function (item) {
+        html +=
+          '<li><code>' +
+          esc(item.domain) +
+          '</code> &rarr; <b>' +
+          esc(item.section) +
+          '</b></li>';
+      });
+      html += '</ul>';
+      return html;
+    };
+  }
+  /* @tachyon-full-only:end */
 
   preserveHiddenTabOptions(section);
 }
 
+/* @tachyon-full-only:start */
 function createTelegramStatusWidget() {
   const wrapper = E('div', {
     id: 'tachyon-telegram-status-widget',
@@ -7524,13 +7854,11 @@ function createTelegramStatusWidget() {
   let tgInFlight = false;
   let tgHasMounted = false;
   let tgLoadedOnce = false;
+  let tgVisible = typeof IntersectionObserver === 'undefined';
 
   function refreshStatus(force) {
     if (tgInFlight) return Promise.resolve();
-    if (
-      !force &&
-      (!wrapper.isConnected || wrapper.offsetParent === null || document.hidden)
-    ) {
+    if (!force && (!wrapper.isConnected || !tgVisible || document.hidden)) {
       return Promise.resolve();
     }
     tgInFlight = true;
@@ -7624,7 +7952,8 @@ function createTelegramStatusWidget() {
   let tgVisibilityObserver = null;
   if (typeof IntersectionObserver !== 'undefined') {
     tgVisibilityObserver = new IntersectionObserver(function (entries) {
-      if (entries.some((e) => e.isIntersecting) && !tgLoadedOnce) {
+      tgVisible = entries.some((e) => e.isIntersecting);
+      if (tgVisible && !tgLoadedOnce) {
         refreshStatus(true);
       }
     });
@@ -8496,10 +8825,14 @@ function createTelegramContent(section) {
 
   preserveHiddenTabOptions(section);
 }
+/* @tachyon-full-only:end */
 
 const EntryPoint = {
   createSettingsContent,
-  createTelegramContent,
+  createTelegramContent:
+    typeof createTelegramContent === 'function'
+      ? createTelegramContent
+      : () => {},
   preserveHiddenTabOptions,
 };
 

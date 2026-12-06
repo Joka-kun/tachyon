@@ -382,16 +382,122 @@ pub(crate) fn is_in_quiet_hours_at(now_secs: i64, start: &str, end: &str) -> boo
     }
 }
 
-fn local_secs_for_quiet_check() -> i64 {
-    if let Ok(out) = std::process::Command::new("date").arg("+%H:%M").output()
-        && out.status.success()
-    {
-        let s = String::from_utf8_lossy(&out.stdout);
-        if let Some(mins) = parse_hhmm(&s) {
-            return i64::from(mins) * 60;
-        }
+fn parse_posix_fixed_tz_offset_secs(tz: &str) -> Option<i64> {
+    let t = tz.trim();
+    if t.is_empty() {
+        return None;
     }
-    unix_now_secs()
+    let after_name = if let Some(rest) = t.strip_prefix('<') {
+        rest.split_once('>')?.1
+    } else {
+        t.trim_start_matches(|c: char| c.is_ascii_alphabetic())
+    };
+    if after_name.is_empty() {
+        return None;
+    }
+    // POSIX TZ format appends optional DST suffix after the fixed offset (e.g. `EST5EDT`).
+    // If alphabetical DST characters remain, fall back to cached OS `date +%z` resolution.
+    let mut sign = 1i64;
+    let digits_part = if let Some(r) = after_name.strip_prefix('-') {
+        sign = -1;
+        r
+    } else if let Some(r) = after_name.strip_prefix('+') {
+        r
+    } else {
+        after_name
+    };
+    if digits_part.is_empty() || !digits_part.bytes().all(|b| b.is_ascii_digit() || b == b':') {
+        return None;
+    }
+    let mut parts = digits_part.split(':');
+    let h: i64 = parts.next()?.parse().ok()?;
+    let m: i64 = match parts.next() {
+        Some(v) => v.parse().ok()?,
+        None => 0,
+    };
+    let s: i64 = match parts.next() {
+        Some(v) => v.parse().ok()?,
+        None => 0,
+    };
+    if parts.next().is_some()
+        || !(0..=24).contains(&h)
+        || !(0..=59).contains(&m)
+        || !(0..=59).contains(&s)
+    {
+        return None;
+    }
+    // POSIX TZ sign is inverted relative to UTC (`MSK-3` means UTC+3).
+    Some(-sign * (h * 3600 + m * 60 + s))
+}
+
+fn parse_utc_numeric_offset_secs(raw: &str) -> Option<i64> {
+    let s = raw.trim();
+    if s.len() < 5 {
+        return None;
+    }
+    let sign = match s.as_bytes()[0] {
+        b'+' => 1i64,
+        b'-' => -1i64,
+        _ => return None,
+    };
+    let h: i64 = s.get(1..3)?.parse().ok()?;
+    let m: i64 = s.get(3..5)?.parse().ok()?;
+    if !(0..=23).contains(&h) || !(0..=59).contains(&m) {
+        return None;
+    }
+    Some(sign * (h * 3600 + m * 60))
+}
+
+fn local_secs_for_quiet_check() -> i64 {
+    static CACHED_TZ_OFFSET: std::sync::OnceLock<std::sync::Mutex<Option<(i64, i64)>>> =
+        std::sync::OnceLock::new();
+    let now_unix = unix_now_secs();
+    if let Ok(tz_env) = std::env::var("TZ")
+        && let Some(off) = parse_posix_fixed_tz_offset_secs(&tz_env)
+    {
+        return now_unix.saturating_add(off);
+    }
+    if let Ok(etc_tz) = std::fs::read_to_string("/etc/TZ")
+        && let Some(off) = parse_posix_fixed_tz_offset_secs(&etc_tz)
+    {
+        return now_unix.saturating_add(off);
+    }
+    let slot = CACHED_TZ_OFFSET.get_or_init(|| std::sync::Mutex::new(None));
+    if let Ok(guard) = slot.lock()
+        && let Some((cached_at, off)) = *guard
+        && now_unix >= cached_at
+        && now_unix.saturating_sub(cached_at) < 3600
+    {
+        return now_unix.saturating_add(off);
+    }
+    if let Ok(out) = std::process::Command::new("date").arg("+%z").output()
+        && out.status.success()
+        && let Some(off) = parse_utc_numeric_offset_secs(&String::from_utf8_lossy(&out.stdout))
+    {
+        if let Ok(mut guard) = slot.lock() {
+            *guard = Some((now_unix, off));
+        }
+        return now_unix.saturating_add(off);
+    }
+    now_unix
+}
+
+#[cfg(test)]
+mod p5_bug012_tz_tests {
+    use super::{parse_posix_fixed_tz_offset_secs, parse_utc_numeric_offset_secs};
+
+    #[test]
+    fn test_p5_bug012_posix_tz_fixed_offsets_avoid_date_subprocess() {
+        assert_eq!(parse_posix_fixed_tz_offset_secs("MSK-3"), Some(3 * 3600));
+        assert_eq!(parse_posix_fixed_tz_offset_secs("UTC0"), Some(0));
+        assert_eq!(
+            parse_posix_fixed_tz_offset_secs("<+0530>-5:30"),
+            Some(5 * 3600 + 30 * 60)
+        );
+        assert_eq!(parse_posix_fixed_tz_offset_secs("EST5EDT"), None);
+        assert_eq!(parse_utc_numeric_offset_secs("+0300"), Some(3 * 3600));
+        assert_eq!(parse_utc_numeric_offset_secs("-0500"), Some(-5 * 3600));
+    }
 }
 
 pub(crate) fn is_quiet_hours_now(tg: &crate::store::TgBotConfig) -> bool {
@@ -462,13 +568,25 @@ pub fn notify_bot_wakeup() {
     TG_WAKEUP_NOTIFY.notify_one();
 }
 
-pub fn is_bot_effectively_running(d: &RouterStoreData) -> bool {
+pub(crate) fn is_bot_effectively_running_parts(
+    enabled: bool,
+    token_present: bool,
+    admins_present: bool,
+) -> bool {
     let enabled = match TG_RUNTIME_OVERRIDE.load(Ordering::Acquire) {
         1 => false,
         2 => true,
-        _ => d.telegram.enabled,
+        _ => enabled,
     };
-    enabled && !d.telegram.bot_token.trim().is_empty() && !d.telegram.admin_ids.is_empty()
+    enabled && token_present && admins_present
+}
+
+pub fn is_bot_effectively_running(d: &RouterStoreData) -> bool {
+    is_bot_effectively_running_parts(
+        d.telegram.enabled,
+        !d.telegram.bot_token.trim().is_empty(),
+        !d.telegram.admin_ids.is_empty(),
+    )
 }
 
 pub async fn probe_bot_status(token: &str) -> (bool, String, String) {
@@ -476,6 +594,14 @@ pub async fn probe_bot_status(token: &str) -> (bool, String, String) {
 }
 
 pub async fn diagnose_bot_connection(state: &Arc<AppState>, core: &Arc<CoreManager>) -> Value {
+    let core_running = {
+        let live = state.live.read().await;
+        live.core_running
+    };
+    let live_core = core_running
+        || core.has_spawned_child().await
+        || crate::sys_info::find_running_process_by_name("tachyon-core").is_some();
+
     let (
         enabled,
         eff_running,
@@ -490,9 +616,6 @@ pub async fn diagnose_bot_connection(state: &Arc<AppState>, core: &Arc<CoreManag
         header,
     ) = {
         let d = state.data.read().await;
-        let live_core = state.live.read().await.core_running
-            || core.has_spawned_child().await
-            || crate::sys_info::find_running_process_by_name("tachyon-core").is_some();
         (
             d.telegram.enabled,
             is_bot_effectively_running(&d),
@@ -1085,6 +1208,91 @@ pub(crate) fn should_emit_notification_at(
         &d.telegram,
         is_critical_notification(kind, text),
     )
+}
+
+struct BotNotificationPolicy {
+    enabled: bool,
+    notify_crash: bool,
+    notify_restart: bool,
+    notify_server_switch: bool,
+    notify_failover: bool,
+    notify_wan: bool,
+    notify_dns_leak: bool,
+    notify_subscription: bool,
+    notify_cert: bool,
+    notify_honeypot: bool,
+    notify_parental: bool,
+    notify_smart_detect: bool,
+    notify_auto_update: bool,
+    quiet_hours_enabled: bool,
+    quiet_hours_start: String,
+    quiet_hours_end: String,
+}
+
+impl BotNotificationPolicy {
+    fn from_config(tg: &crate::store::TgBotConfig) -> Self {
+        Self {
+            enabled: tg.enabled,
+            notify_crash: tg.notify_crash,
+            notify_restart: tg.notify_restart,
+            notify_server_switch: tg.notify_server_switch,
+            notify_failover: tg.notify_failover,
+            notify_wan: tg.notify_wan,
+            notify_dns_leak: tg.notify_dns_leak,
+            notify_subscription: tg.notify_subscription,
+            notify_cert: tg.notify_cert,
+            notify_honeypot: tg.notify_honeypot,
+            notify_parental: tg.notify_parental,
+            notify_smart_detect: tg.notify_smart_detect,
+            notify_auto_update: tg.notify_auto_update,
+            quiet_hours_enabled: tg.quiet_hours_enabled,
+            quiet_hours_start: tg.quiet_hours_start.clone(),
+            quiet_hours_end: tg.quiet_hours_end.clone(),
+        }
+    }
+
+    fn should_emit_at(&self, kind: &str, text: &str, local_now_secs: i64) -> bool {
+        if !self.enabled || text.trim().is_empty() {
+            return false;
+        }
+        let enabled = match kind {
+            "crash" => self.notify_crash,
+            "restart" => self.notify_restart,
+            "server_switch" => self.notify_server_switch,
+            "failover" => self.notify_failover,
+            "wan" => self.notify_wan,
+            "dns_leak" => self.notify_dns_leak,
+            "subscription" => self.notify_subscription,
+            "parental" => self.notify_parental,
+            "cert" => self.notify_cert,
+            "honeypot" => self.notify_honeypot,
+            "smart_detect" => self.notify_smart_detect,
+            "auto_update" => self.notify_auto_update,
+            _ => false,
+        };
+        enabled
+            && (is_critical_notification(kind, text)
+                || !self.quiet_hours_enabled
+                || !is_in_quiet_hours_at(
+                    local_now_secs,
+                    &self.quiet_hours_start,
+                    &self.quiet_hours_end,
+                ))
+    }
+}
+
+fn notify_if_enabled_with_policy(policy: &BotNotificationPolicy, kind: &str, text: &str) {
+    if !policy.enabled || text.trim().is_empty() {
+        return;
+    }
+    let local_secs = if policy.quiet_hours_enabled && !is_critical_notification(kind, text) {
+        local_secs_for_quiet_check()
+    } else {
+        0
+    };
+    if policy.should_emit_at(kind, text, local_secs) {
+        queue_or_send_notification(text);
+    }
 }
 
 pub fn notify_if_enabled(d: &crate::store::RouterStoreData, kind: &str, text: &str) {
@@ -1771,8 +1979,8 @@ const SEEN_HONEYPOT_KEY_CAP: usize = 512;
 #[derive(Default)]
 pub(crate) struct BotEventObserver {
     initialized: bool,
-    seen_event_keys: VecDeque<String>,
-    seen_honeypot_keys: VecDeque<String>,
+    seen_event_keys: BoundedKeySet,
+    seen_honeypot_keys: BoundedKeySet,
     last_seen_event_seq: u64,
     last_core_pid: Option<u32>,
     last_core_running: bool,
@@ -1827,7 +2035,8 @@ pub(crate) fn collect_section_store_switch_notifications(
 ) -> (HashSet<String>, Vec<(&'static str, String)>) {
     let mut switched_sections = HashSet::new();
     let mut notices = Vec::new();
-    let tag_map = crate::ubus_bridge::build_telemetry_tag_display_map(d);
+    let tag_snapshot = crate::ubus_bridge::telemetry_tag_display_snapshot(d);
+    let tag_map = crate::ubus_bridge::build_telemetry_tag_display_map_from_snapshot(&tag_snapshot);
     for sec in &d.sections {
         if !sec.active_selected_tag.is_empty()
             && obs
@@ -1840,10 +2049,10 @@ pub(crate) fn collect_section_store_switch_notifications(
             } else {
                 sec.id.as_str()
             };
-            let node_label = crate::ubus_bridge::resolve_telemetry_tag_display_name(
+            let node_label = crate::ubus_bridge::resolve_telemetry_tag_display_name_from_snapshot(
                 &sec.active_selected_tag,
                 &tag_map,
-                d,
+                &tag_snapshot,
             );
             let txt = if ru {
                 format!(
@@ -1909,6 +2118,7 @@ pub(crate) fn collect_clash_node_switch_notifications(
     )
 }
 
+#[cfg(test)]
 pub(crate) fn collect_clash_node_switch_notifications_at(
     obs: &mut BotEventObserver,
     d: &RouterStoreData,
@@ -1917,8 +2127,29 @@ pub(crate) fn collect_clash_node_switch_notifications_at(
     ru: bool,
     now: i64,
 ) -> Vec<(&'static str, String)> {
+    collect_clash_node_switch_notifications_at_with_policy(
+        obs,
+        d,
+        px_map,
+        store_switched_sections,
+        ru,
+        d.telegram.notify_server_switch,
+        now,
+    )
+}
+
+fn collect_clash_node_switch_notifications_at_with_policy(
+    obs: &mut BotEventObserver,
+    d: &RouterStoreData,
+    px_map: &serde_json::Map<String, Value>,
+    store_switched_sections: &HashSet<String>,
+    ru: bool,
+    notify_server_switch: bool,
+    now: i64,
+) -> Vec<(&'static str, String)> {
     let mut notices = Vec::new();
-    let tag_map = crate::ubus_bridge::build_telemetry_tag_display_map(d);
+    let tag_snapshot = crate::ubus_bridge::telemetry_tag_display_snapshot(d);
+    let tag_map = crate::ubus_bridge::build_telemetry_tag_display_map_from_snapshot(&tag_snapshot);
     for sec in &d.sections {
         let sel_tag = format!("sel-{}", sec.id);
         let active_pair: Option<(String, String)> = if let Some(sel_now) = px_map
@@ -1972,7 +2203,7 @@ pub(crate) fn collect_clash_node_switch_notifications_at(
         if let Some(prev) = obs.clash_active_nodes.get(&track_key)
             && prev != &resolved_node
             && !store_switched_sections.contains(&sec.id)
-            && d.telegram.notify_server_switch
+            && notify_server_switch
         {
             let suppress = if let Some((last_ts, suppressed)) =
                 obs.last_switch_alerts.get_mut(&track_key)
@@ -1995,16 +2226,18 @@ pub(crate) fn collect_clash_node_switch_notifications_at(
                 } else {
                     sec.id.as_str()
                 };
-                let group_label = crate::ubus_bridge::resolve_telemetry_tag_display_name(
-                    &active_group,
-                    &tag_map,
-                    d,
-                );
-                let node_label = crate::ubus_bridge::resolve_telemetry_tag_display_name(
-                    &resolved_node,
-                    &tag_map,
-                    d,
-                );
+                let group_label =
+                    crate::ubus_bridge::resolve_telemetry_tag_display_name_from_snapshot(
+                        &active_group,
+                        &tag_map,
+                        &tag_snapshot,
+                    );
+                let node_label =
+                    crate::ubus_bridge::resolve_telemetry_tag_display_name_from_snapshot(
+                        &resolved_node,
+                        &tag_map,
+                        &tag_snapshot,
+                    );
                 let group_suffix =
                     if group_label.is_empty() || group_label.eq_ignore_ascii_case(sec_label) {
                         String::new()
@@ -2045,15 +2278,27 @@ pub(crate) fn collect_clash_node_switch_notifications_at(
     notices
 }
 
-fn push_bounded_key(q: &mut VecDeque<String>, key: String, max: usize) -> bool {
-    if q.iter().any(|k| k == &key) {
-        return false;
+#[derive(Default)]
+struct BoundedKeySet {
+    order: VecDeque<Arc<str>>,
+    lookup: HashSet<Arc<str>>,
+}
+
+impl BoundedKeySet {
+    fn insert(&mut self, key: String, max: usize) -> bool {
+        if self.lookup.contains(key.as_str()) {
+            return false;
+        }
+        if self.order.len() >= max
+            && let Some(oldest) = self.order.pop_front()
+        {
+            self.lookup.remove(oldest.as_ref());
+        }
+        let key: Arc<str> = Arc::from(key);
+        self.lookup.insert(Arc::clone(&key));
+        self.order.push_back(key);
+        true
     }
-    if q.len() >= max {
-        q.pop_front();
-    }
-    q.push_back(key);
-    true
 }
 
 async fn check_cert_expiring_soon(path: &str) -> bool {
@@ -2077,11 +2322,13 @@ pub(crate) fn classify_event_notification(
     ru: bool,
 ) -> Option<(&'static str, String)> {
     let sub_low = subsystem.to_ascii_lowercase();
-    let msg_low = message.to_ascii_lowercase();
+    let msg_low = message.to_lowercase();
     let watchdog_maintenance = sub_low == "watchdog"
         && (msg_low.contains("l2_config_drift_reload")
             || msg_low.contains("l1_memory_trim")
-            || msg_low.contains("l1_dns_flush"));
+            || msg_low.contains("l1_dns_flush")
+            || msg_low.contains("сжатие памяти ядра")
+            || msg_low.contains("core memory trim"));
     if sub_low == "watchdog" && msg_low.contains("l2_config_drift_reload") {
         if !obs.should_emit_restart_alert("watchdog:l2_config_drift_reload", now) {
             return None;
@@ -2150,13 +2397,13 @@ pub(crate) fn classify_event_notification(
 
 pub(crate) fn collect_observed_event_notifications(
     obs: &mut BotEventObserver,
-    live: &crate::store::LiveTelemetry,
+    events: &[crate::store::EventRecord],
     now: i64,
     ru: bool,
 ) -> (Vec<(&'static str, String)>, bool) {
     let mut emitted_restart = false;
     let mut out = Vec::new();
-    for ev in &live.events {
+    for ev in events {
         if ev.seq > 0 {
             if ev.seq <= obs.last_seen_event_seq {
                 continue;
@@ -2164,7 +2411,7 @@ pub(crate) fn collect_observed_event_notifications(
             obs.last_seen_event_seq = ev.seq;
         } else {
             let key = format!("{}|{}|{}", ev.timestamp, ev.subsystem, ev.message);
-            if !push_bounded_key(&mut obs.seen_event_keys, key, SEEN_EVENT_KEY_CAP) {
+            if !obs.seen_event_keys.insert(key, SEEN_EVENT_KEY_CAP) {
                 continue;
             }
         }
@@ -2180,192 +2427,347 @@ pub(crate) fn collect_observed_event_notifications(
     (out, emitted_restart)
 }
 
+/// Detached projection for the periodic event observer. It intentionally excludes
+/// credentials, cached proxy nodes, conditions and parental profile details that are
+/// consumed only to derive small counters/maps below.
+struct BotEventObserverStoreSnapshot {
+    data: RouterStoreData,
+    ru: bool,
+    subscription_state: HashMap<String, (i64, String)>,
+    subscription_node_counts: HashMap<String, usize>,
+    parental_blocked: HashMap<String, bool>,
+    smart_detect_domain_count: usize,
+}
+
+/// Minimal clone-only inputs captured under the store read guard. Hash maps, derived
+/// counters and custom-source JSON parsing are deliberately deferred until after unlock.
+struct BotEventObserverStoreInput {
+    data: RouterStoreData,
+    ru: bool,
+    subscriptions: Vec<(String, i64, String, usize)>,
+    parental_profiles: Vec<(String, bool, i64, u32, u32)>,
+    smart_detect_conditions: Vec<(String, String, usize)>,
+}
+
+impl BotEventObserverStoreInput {
+    fn from_store(store: &RouterStoreData) -> Self {
+        let mut data = RouterStoreData::empty_base();
+        data.settings.wan_failover_enabled = store.settings.wan_failover_enabled;
+
+        data.sections = store
+            .sections
+            .iter()
+            .map(|section| crate::store::RoutingSection {
+                id: section.id.clone(),
+                enabled: section.enabled,
+                label: section.label.clone(),
+                active_selected_tag: section.active_selected_tag.clone(),
+                outbound_source_refs: section.outbound_source_refs.clone(),
+                balancer_refs: section.balancer_refs.clone(),
+                ..Default::default()
+            })
+            .collect();
+        data.balancers = store
+            .balancers
+            .iter()
+            .map(|balancer| crate::store::BalancerConfig {
+                id: balancer.id.clone(),
+                name: balancer.name.clone(),
+                mode: balancer.mode.clone(),
+                ..Default::default()
+            })
+            .collect();
+        data.outbound_sources = store
+            .outbound_sources
+            .iter()
+            .map(|source| crate::store::OutboundSource {
+                id: source.id.clone(),
+                name: source.name.clone(),
+                source_type: source.source_type.clone(),
+                // This raw field is private to the short-lived input. It is reduced to a
+                // tag-only JSON projection after the store guard is released.
+                custom_json: if source.source_type == "custom_json" {
+                    source.custom_json.clone()
+                } else {
+                    String::new()
+                },
+                ..Default::default()
+            })
+            .collect();
+
+        #[cfg(feature = "server-inbounds")]
+        {
+            data.servers = store
+                .servers
+                .iter()
+                .map(|server| crate::store::InboundServer {
+                    id: server.id.clone(),
+                    enabled: server.enabled,
+                    label: server.label.clone(),
+                    security: server.security.clone(),
+                    tls_certificate_path: server.tls_certificate_path.clone(),
+                    ..Default::default()
+                })
+                .collect();
+        }
+
+        let subscriptions = store
+            .outbound_sources
+            .iter()
+            .filter(|source| source.source_type == "subscription")
+            .map(|source| {
+                (
+                    source.id.clone(),
+                    source.last_updated_unix,
+                    source.sub_last_error.clone(),
+                    source.cached_nodes.len(),
+                )
+            })
+            .collect();
+        let parental_profiles = store
+            .profiles
+            .iter()
+            .map(|profile| {
+                (
+                    profile.id.clone(),
+                    profile.enabled,
+                    profile.paused_until_unix,
+                    profile.daily_quota_minutes,
+                    profile.used_minutes_today,
+                )
+            })
+            .collect();
+        let smart_detect_conditions = store
+            .conditions
+            .iter()
+            .map(|condition| {
+                (
+                    condition.id.clone(),
+                    condition.name.clone(),
+                    condition.user_domains.len(),
+                )
+            })
+            .collect();
+
+        Self {
+            data,
+            ru: is_ru(store),
+            subscriptions,
+            parental_profiles,
+            smart_detect_conditions,
+        }
+    }
+
+    fn finish(mut self, now: i64) -> BotEventObserverStoreSnapshot {
+        for source in &mut self.data.outbound_sources {
+            if source.source_type == "custom_json" {
+                source.custom_json = serde_json::from_str::<Value>(&source.custom_json)
+                    .ok()
+                    .and_then(|value| {
+                        value
+                            .get("tag")
+                            .and_then(Value::as_str)
+                            .map(|tag| json!({ "tag": tag }).to_string())
+                    })
+                    .unwrap_or_default();
+            }
+        }
+
+        let mut subscription_state = HashMap::with_capacity(self.subscriptions.len());
+        let mut subscription_node_counts = HashMap::with_capacity(self.subscriptions.len());
+        for (id, last_updated, last_error, node_count) in self.subscriptions {
+            subscription_state.insert(id.clone(), (last_updated, last_error));
+            subscription_node_counts.insert(id, node_count);
+        }
+
+        let mut parental_blocked = HashMap::with_capacity(self.parental_profiles.len());
+        for (id, enabled, paused_until, daily_quota, used_today) in self.parental_profiles {
+            let blocked =
+                enabled && (paused_until > now || (daily_quota > 0 && used_today >= daily_quota));
+            parental_blocked.insert(id, blocked);
+        }
+
+        let smart_detect_domain_count = self
+            .smart_detect_conditions
+            .into_iter()
+            .filter(|(id, name, _)| {
+                id.contains("smart") || name.to_ascii_lowercase().contains("smart")
+            })
+            .map(|(_, _, domain_count)| domain_count)
+            .sum();
+
+        BotEventObserverStoreSnapshot {
+            data: self.data,
+            ru: self.ru,
+            subscription_state,
+            subscription_node_counts,
+            parental_blocked,
+            smart_detect_domain_count,
+        }
+    }
+}
+
+impl BotEventObserverStoreSnapshot {
+    #[cfg(test)]
+    fn from_store(store: &RouterStoreData, now: i64) -> Self {
+        BotEventObserverStoreInput::from_store(store).finish(now)
+    }
+}
+
 async fn observe_and_notify_events(
     obs: &mut BotEventObserver,
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
 ) {
-    let d = state.data.read().await.clone();
-    let live = state.live.read().await.clone();
     let now = unix_now_secs();
-    let ru = is_ru(&d);
+    let (store_input, notification_policy) = {
+        let store = state.data.read().await;
+        (
+            BotEventObserverStoreInput::from_store(&store),
+            BotNotificationPolicy::from_config(&store.telegram),
+        )
+    };
 
-    let mut cur_sub_state = HashMap::new();
-    for src in &d.outbound_sources {
-        if src.source_type == "subscription" {
-            cur_sub_state.insert(
-                src.id.clone(),
-                (src.last_updated_unix, src.sub_last_error.clone()),
-            );
-        }
-    }
+    // Finish maps, counters and JSON projections after releasing the Store read guard.
+    let snapshot = store_input.finish(now);
+    let ru = snapshot.ru;
+    let d = snapshot.data;
+    let cur_sub_state = snapshot.subscription_state;
+    let cur_sub_node_counts = snapshot.subscription_node_counts;
+    let cur_parental = snapshot.parental_blocked;
+    let cur_smart_count = snapshot.smart_detect_domain_count;
 
-    let mut cur_parental = HashMap::new();
-    for prof in &d.profiles {
-        let blocked = prof.enabled
-            && (prof.paused_until_unix > now
-                || (prof.daily_quota_minutes > 0
-                    && prof.used_minutes_today >= prof.daily_quota_minutes));
-        cur_parental.insert(prof.id.clone(), blocked);
-    }
-
-    let cur_smart_count: usize = d
-        .conditions
-        .iter()
-        .filter(|c| c.id.contains("smart") || c.name.to_ascii_lowercase().contains("smart"))
-        .map(|c| c.user_domains.len())
-        .sum();
-
-    if !obs.initialized {
-        obs.last_seen_event_seq = live.events.iter().map(|ev| ev.seq).max().unwrap_or(0);
-        for ev in &live.events {
-            if ev.seq == 0 {
-                push_bounded_key(
-                    &mut obs.seen_event_keys,
-                    format!("{}|{}|{}", ev.timestamp, ev.subsystem, ev.message),
-                    SEEN_EVENT_KEY_CAP,
+    // Borrow the bounded live rings directly. The store guard is already released,
+    // and this scope performs no network, filesystem or other asynchronous work.
+    let (core_running, mut pending_notifications) = {
+        let live = state.live.read().await;
+        if !obs.initialized {
+            obs.last_seen_event_seq = live.events.iter().map(|ev| ev.seq).max().unwrap_or(0);
+            for ev in &live.events {
+                if ev.seq == 0 {
+                    obs.seen_event_keys.insert(
+                        format!("{}|{}|{}", ev.timestamp, ev.subsystem, ev.message),
+                        SEEN_EVENT_KEY_CAP,
+                    );
+                }
+            }
+            for hit in &live.honeypot_hits {
+                obs.seen_honeypot_keys.insert(
+                    format!("{}|{}|{}", hit.timestamp, hit.ip, hit.path),
+                    SEEN_HONEYPOT_KEY_CAP,
                 );
             }
+            obs.last_core_pid = live.core_pid;
+            obs.last_core_running = live.core_running;
+            obs.last_wan_healthy = live.wan_healthy;
+            obs.last_dns_healthy = live.dns_healthy;
+            for sec in &d.sections {
+                if !sec.active_selected_tag.is_empty() {
+                    obs.section_active_nodes
+                        .insert(sec.id.clone(), sec.active_selected_tag.clone());
+                }
+            }
+            obs.sub_state = cur_sub_state;
+            obs.parental_blocked = cur_parental;
+            obs.smart_detect_domain_count = cur_smart_count;
+            obs.last_clash_poll_unix = now;
+            obs.initialized = true;
+            return;
         }
-        for hit in &live.honeypot_hits {
-            push_bounded_key(
-                &mut obs.seen_honeypot_keys,
-                format!("{}|{}|{}", hit.timestamp, hit.ip, hit.path),
-                SEEN_HONEYPOT_KEY_CAP,
-            );
+
+        let mut pending = Vec::new();
+        let (event_notices, emitted_restart) =
+            collect_observed_event_notifications(obs, &live.events, now, ru);
+        pending.extend(event_notices);
+
+        if !emitted_restart
+            && live.core_running
+            && live.core_pid.is_some()
+            && obs.last_core_pid.is_some()
+            && live.core_pid != obs.last_core_pid
+        {
+            let txt = if ru {
+                format!(
+                    "<b>Перезапуск ядра:</b> новый PID <code>{}</code>",
+                    live.core_pid.unwrap_or(0)
+                )
+            } else {
+                format!(
+                    "<b>Core Restarted:</b> new PID <code>{}</code>",
+                    live.core_pid.unwrap_or(0)
+                )
+            };
+            pending.push(("restart", txt));
+        }
+        if obs.last_core_running && !live.core_running {
+            let txt = if ru {
+                "<b>Внимание:</b> процесс <code>tachyon-core</code> остановлен"
+            } else {
+                "<b>Warning:</b> <code>tachyon-core</code> process stopped"
+            };
+            pending.push(("crash", txt.to_string()));
         }
         obs.last_core_pid = live.core_pid;
         obs.last_core_running = live.core_running;
-        obs.last_wan_healthy = live.wan_healthy;
-        obs.last_dns_healthy = live.dns_healthy;
-        for sec in &d.sections {
-            if !sec.active_selected_tag.is_empty() {
-                obs.section_active_nodes
-                    .insert(sec.id.clone(), sec.active_selected_tag.clone());
+
+        for hit in &live.honeypot_hits {
+            let key = format!("{}|{}|{}", hit.timestamp, hit.ip, hit.path);
+            if obs.seen_honeypot_keys.insert(key, SEEN_HONEYPOT_KEY_CAP) {
+                let txt = if ru {
+                    format!(
+                        "<b>Honeypot:</b> заблокирована попытка с <code>{}</code> (<code>{}</code> — {})",
+                        escape_html(&hit.ip),
+                        escape_html(&hit.path),
+                        escape_html(&hit.reason)
+                    )
+                } else {
+                    format!(
+                        "<b>Honeypot:</b> probe from <code>{}</code> (<code>{}</code> — {})",
+                        escape_html(&hit.ip),
+                        escape_html(&hit.path),
+                        escape_html(&hit.reason)
+                    )
+                };
+                pending.push(("honeypot", txt));
             }
         }
-        obs.sub_state = cur_sub_state;
-        obs.parental_blocked = cur_parental;
-        obs.smart_detect_domain_count = cur_smart_count;
-        obs.last_clash_poll_unix = now;
-        obs.initialized = true;
-        return;
-    }
 
-    let (event_notices, emitted_restart) =
-        collect_observed_event_notifications(obs, &live, now, ru);
-    for (kind, txt) in event_notices {
-        notify_if_enabled(&d, kind, &txt);
-    }
-
-    if !emitted_restart
-        && live.core_running
-        && live.core_pid.is_some()
-        && obs.last_core_pid.is_some()
-        && live.core_pid != obs.last_core_pid
-    {
-        let txt = if ru {
-            format!(
-                "<b>Перезапуск ядра:</b> новый PID <code>{}</code>",
-                live.core_pid.unwrap_or(0)
-            )
-        } else {
-            format!(
-                "<b>Core Restarted:</b> new PID <code>{}</code>",
-                live.core_pid.unwrap_or(0)
-            )
-        };
-        notify_if_enabled(&d, "restart", &txt);
-    }
-    if obs.last_core_running && !live.core_running {
-        let txt = if ru {
-            "<b>Внимание:</b> процесс <code>tachyon-core</code> остановлен"
-        } else {
-            "<b>Warning:</b> <code>tachyon-core</code> process stopped"
-        };
-        notify_if_enabled(&d, "crash", txt);
-    }
-    obs.last_core_pid = live.core_pid;
-    obs.last_core_running = live.core_running;
-
-    for hit in &live.honeypot_hits {
-        let key = format!("{}|{}|{}", hit.timestamp, hit.ip, hit.path);
-        if push_bounded_key(&mut obs.seen_honeypot_keys, key, SEEN_HONEYPOT_KEY_CAP) {
-            let txt = if ru {
-                format!(
-                    "<b>Honeypot:</b> заблокирована попытка с <code>{}</code> (<code>{}</code> — {})",
-                    escape_html(&hit.ip),
-                    escape_html(&hit.path),
-                    escape_html(&hit.reason)
-                )
+        if live.wan_healthy != obs.last_wan_healthy {
+            let txt = if live.wan_healthy {
+                if ru {
+                    "<b>WAN:</b> внешний канал восстановлен"
+                } else {
+                    "<b>WAN:</b> uplink restored"
+                }
+            } else if ru {
+                "<b>WAN:</b> потеря связи на внешнем канале"
             } else {
-                format!(
-                    "<b>Honeypot:</b> probe from <code>{}</code> (<code>{}</code> — {})",
-                    escape_html(&hit.ip),
-                    escape_html(&hit.path),
-                    escape_html(&hit.reason)
-                )
+                "<b>WAN:</b> uplink unreachable"
             };
-            notify_if_enabled(&d, "honeypot", &txt);
-        }
-    }
-
-    if live.wan_healthy != obs.last_wan_healthy {
-        let txt = if live.wan_healthy {
-            if ru {
-                "<b>WAN:</b> внешний канал восстановлен"
-            } else {
-                "<b>WAN:</b> uplink restored"
+            if notification_policy.notify_wan {
+                pending.push(("wan", txt.to_string()));
+            } else if d.settings.wan_failover_enabled {
+                pending.push(("failover", txt.to_string()));
             }
-        } else if ru {
-            "<b>WAN:</b> потеря связи на внешнем канале"
-        } else {
-            "<b>WAN:</b> uplink unreachable"
-        };
-        if d.telegram.notify_wan {
-            notify_if_enabled(&d, "wan", txt);
-        } else if d.settings.wan_failover_enabled {
-            notify_if_enabled(&d, "failover", txt);
+            obs.last_wan_healthy = live.wan_healthy;
         }
-        obs.last_wan_healthy = live.wan_healthy;
-    }
 
-    if obs.last_dns_healthy && !live.dns_healthy {
-        let txt = if ru {
-            "<b>DNS:</b> локальный резолвер <code>127.0.0.42:53</code> недоступен — риск утечки DNS"
-        } else {
-            "<b>DNS:</b> local resolver <code>127.0.0.42:53</code> unavailable — DNS leak risk"
-        };
-        notify_if_enabled(&d, "dns_leak", txt);
-    }
-    obs.last_dns_healthy = live.dns_healthy;
+        if obs.last_dns_healthy && !live.dns_healthy {
+            let txt = if ru {
+                "<b>DNS:</b> локальный резолвер <code>127.0.0.42:53</code> недоступен — риск утечки DNS"
+            } else {
+                "<b>DNS:</b> local resolver <code>127.0.0.42:53</code> unavailable — DNS leak risk"
+            };
+            pending.push(("dns_leak", txt.to_string()));
+        }
+        obs.last_dns_healthy = live.dns_healthy;
+
+        (live.core_running, pending)
+    };
 
     let (store_switched_sections, store_notices) =
         collect_section_store_switch_notifications(obs, &d, ru);
-    for (kind, txt) in store_notices {
-        notify_if_enabled(&d, kind, &txt);
-    }
-
-    if live.core_running
-        && d.telegram.notify_server_switch
-        && now.saturating_sub(obs.last_clash_poll_unix) >= 30
-    {
-        obs.last_clash_poll_unix = now;
-        if let Ok(px) = core.clash_request("GET", "/proxies", None).await
-            && let Some(px_map) = px.get("proxies").and_then(Value::as_object)
-        {
-            for (kind, txt) in collect_clash_node_switch_notifications_at(
-                obs,
-                &d,
-                px_map,
-                &store_switched_sections,
-                ru,
-                now,
-            ) {
-                notify_if_enabled(&d, kind, &txt);
-            }
-        }
-    }
+    pending_notifications.extend(store_notices);
 
     for (sid, (ts, err)) in &cur_sub_state {
         if let Some((prev_ts, prev_err)) = obs.sub_state.get(sid) {
@@ -2383,14 +2785,9 @@ async fn observe_and_notify_events(
                         escape_html(err)
                     )
                 };
-                notify_if_enabled(&d, "subscription", &txt);
+                pending_notifications.push(("subscription", txt));
             } else if ts > prev_ts && err.is_empty() {
-                let nodes_cnt = d
-                    .outbound_sources
-                    .iter()
-                    .find(|s| &s.id == sid)
-                    .map(|s| s.cached_nodes.len())
-                    .unwrap_or(0);
+                let nodes_cnt = cur_sub_node_counts.get(sid).copied().unwrap_or(0);
                 let txt = if ru {
                     format!(
                         "<b>Подписка <code>{}</code>:</b> обновлена (узлов: {nodes_cnt})",
@@ -2402,7 +2799,7 @@ async fn observe_and_notify_events(
                         escape_html(sid)
                     )
                 };
-                notify_if_enabled(&d, "subscription", &txt);
+                pending_notifications.push(("subscription", txt));
             }
         }
     }
@@ -2421,7 +2818,7 @@ async fn observe_and_notify_events(
                     escape_html(pid)
                 )
             };
-            notify_if_enabled(&d, "parental", &txt);
+            pending_notifications.push(("parental", txt));
         }
     }
     obs.parental_blocked = cur_parental;
@@ -2433,40 +2830,77 @@ async fn observe_and_notify_events(
         } else {
             format!("<b>Smart Detect:</b> added {added} domain(s) (total {cur_smart_count})")
         };
-        notify_if_enabled(&d, "smart_detect", &txt);
+        pending_notifications.push(("smart_detect", txt));
     }
     obs.smart_detect_domain_count = cur_smart_count;
 
-    if d.telegram.notify_cert && now.saturating_sub(obs.last_cert_check_unix) >= 6 * 3600 {
+    let should_poll_clash = core_running
+        && notification_policy.notify_server_switch
+        && now.saturating_sub(obs.last_clash_poll_unix) >= 30;
+    if should_poll_clash {
+        obs.last_clash_poll_unix = now;
+    }
+
+    let cert_paths = if notification_policy.notify_cert
+        && now.saturating_sub(obs.last_cert_check_unix) >= 6 * 3600
+    {
         obs.last_cert_check_unix = now;
-        for srv in d
-            .servers
+        d.servers
             .iter()
-            .filter(|s| s.enabled && s.security == "tls")
+            .filter(|srv| srv.enabled && srv.security == "tls")
+            .filter_map(|srv| {
+                let path = srv.tls_certificate_path.trim();
+                (!path.is_empty() && !obs.warned_cert_paths.contains(path)).then(|| path.to_owned())
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    let clash_poll = should_poll_clash.then_some(store_switched_sections);
+
+    // All store/live guards are released before outbox, network or filesystem work.
+    for (kind, text) in pending_notifications {
+        notify_if_enabled_with_policy(&notification_policy, kind, &text);
+    }
+
+    if let Some(store_switched_sections) = clash_poll
+        && let Ok(px) = core.clash_request("GET", "/proxies", None).await
+        && let Some(px_map) = px.get("proxies").and_then(Value::as_object)
+    {
+        let clash_notices = collect_clash_node_switch_notifications_at_with_policy(
+            obs,
+            &d,
+            px_map,
+            &store_switched_sections,
+            ru,
+            notification_policy.notify_server_switch,
+            now,
+        );
+        for (kind, text) in clash_notices {
+            notify_if_enabled_with_policy(&notification_policy, kind, &text);
+        }
+    }
+
+    for cert_path in cert_paths {
+        if check_cert_expiring_soon(&cert_path).await
+            && obs.warned_cert_paths.insert(cert_path.clone())
         {
-            let cp = srv.tls_certificate_path.trim();
-            if !cp.is_empty()
-                && !obs.warned_cert_paths.contains(cp)
-                && check_cert_expiring_soon(cp).await
-            {
-                obs.warned_cert_paths.insert(cp.to_string());
-                let txt = if ru {
-                    format!(
-                        "<b>Сертификаты:</b> срок TLS-сертификата <code>{}</code> истекает менее чем через 14 дней",
-                        escape_html(cp)
-                    )
-                } else {
-                    format!(
-                        "<b>Certificates:</b> TLS certificate <code>{}</code> expires within 14 days",
-                        escape_html(cp)
-                    )
-                };
-                notify_if_enabled(&d, "cert", &txt);
-            }
+            let txt = if ru {
+                format!(
+                    "<b>Сертификаты:</b> срок TLS-сертификата <code>{}</code> истекает менее чем через 14 дней",
+                    escape_html(&cert_path)
+                )
+            } else {
+                format!(
+                    "<b>Certificates:</b> TLS certificate <code>{}</code> expires within 14 days",
+                    escape_html(&cert_path)
+                )
+            };
+            notify_if_enabled_with_policy(&notification_policy, "cert", &txt);
         }
     }
 }
-
 #[allow(clippy::too_many_arguments)]
 fn record_poll_failure_alert(
     consecutive_failures: &mut u32,

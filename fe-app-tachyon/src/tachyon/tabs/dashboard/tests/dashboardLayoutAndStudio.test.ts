@@ -283,6 +283,44 @@ describe('Dashboard Widgets, Presets, Transport Badges & Studio Deck', () => {
     ).toBe('cards_grid');
   });
 
+  it('does not rewrite or re-apply an unchanged dashboard layout', () => {
+    const previousWindow = (globalThis as any).window;
+    const dispatchEvent = vi.fn(() => true);
+    (globalThis as any).window = {
+      localStorage: (globalThis as any).localStorage,
+      dispatchEvent,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    };
+    const cfg = dashboardLayoutMod.getDashboardLayoutConfig();
+    const changedCfg = {
+      ...cfg,
+      widgets: cfg.widgets.map((w: any, index: number) =>
+        index === 0 ? { ...w, enabled: !w.enabled } : w,
+      ),
+    };
+    const setItemSpy = vi.spyOn((globalThis as any).localStorage, 'setItem');
+
+    try {
+      // Positive control: a real change must still be persisted, otherwise
+      // "no write" below would pass for the wrong reason.
+      const applied = dashboardLayoutMod.saveDashboardLayoutConfig(changedCfg);
+      expect(setItemSpy).toHaveBeenCalledTimes(1);
+      expect(dispatchEvent).toHaveBeenCalledTimes(1);
+
+      setItemSpy.mockClear();
+      dispatchEvent.mockClear();
+      const again = dashboardLayoutMod.saveDashboardLayoutConfig(applied);
+
+      expect(setItemSpy).not.toHaveBeenCalled();
+      expect(dispatchEvent).not.toHaveBeenCalled();
+      expect(again).toEqual(applied);
+    } finally {
+      setItemSpy.mockRestore();
+      (globalThis as any).window = previousWindow;
+    }
+  });
+
   it('shows VLESS + GRPC + XHTTP transport badges, green LED status dot, and fixes Main subtitle', () => {
     const blocks = renderOverviewMod.renderDashboardSectionsAndNodes({
       sections: [
@@ -810,6 +848,71 @@ xiaomi.com`,
       '/var/run/tachyon/section-cache/Main.json',
       '/var/run/tachyon/section-cache/Section_1.json',
     ]);
+  });
+
+  it('shows a group chip only for groups that explicitly reference the source (#576)', () => {
+    const containerEl = createDummyElement('div');
+    const mockOutboundRef = {
+      sectiontype: 'outbound_source',
+      cfgsections: () => ['src_tor'],
+      renderMoreOptionsModal: vi.fn(),
+      remove: vi.fn(),
+    };
+
+    const srcTor: Record<string, any> = {
+      '.name': 'src_tor',
+      '.type': 'outbound_source',
+      enabled: '1',
+      name: 'Tor',
+      source_type: 'tor',
+    };
+    const groups = [
+      // pool never set by the user — "all sources" for config generation
+      {
+        '.name': 'grp_eu',
+        '.type': 'outbound_group',
+        enabled: '1',
+        name: 'EU Filtered',
+      },
+      {
+        '.name': 'grp_explicit',
+        '.type': 'outbound_group',
+        enabled: '1',
+        name: 'ExplicitGroup',
+        source_refs: ['src_tor'],
+      },
+    ];
+
+    const uciAny = (globalThis as any).uci;
+    const prevSections = uciAny.sections;
+    const prevGet = uciAny.get;
+    uciAny.sections = (_pkg: string, type: string) => {
+      if (type === 'outbound_group') return groups;
+      if (type === 'outbound_source') return [srcTor];
+      return [];
+    };
+    uciAny.get = (_pkg: string, sid: string, opt?: string) => {
+      const sec = sid === 'src_tor' ? srcTor : null;
+      if (!sec) return null;
+      return opt ? (sec[opt] ?? null) : sec;
+    };
+
+    try {
+      studioDeckMod.mountTachyonStudioDeck({
+        type: 'outbound_source',
+        sectionRef: mockOutboundRef,
+        containerEl,
+      });
+
+      const groupChips = containerEl
+        .querySelectorAll('.tachyon-studio-chip--balancer')
+        .map((c: any) => String(c.textContent || ''));
+      expect(groupChips).toContain('ExplicitGroup');
+      expect(groupChips.join(' ')).not.toContain('EU Filtered');
+    } finally {
+      uciAny.sections = prevSections;
+      uciAny.get = prevGet;
+    }
   });
 
   it('hides sections marked hidden until Show hidden is toggled (#405)', () => {
@@ -1487,6 +1590,98 @@ xiaomi.com`,
       (globalThis as any).uci = prevUci;
       (globalThis as any).ui = prevUi;
       (globalThis as any).window = prevWindow;
+    }
+  });
+
+  it('renders user_domains and user_subnets chips on condition Studio Deck cards without empty placeholder (#637)', () => {
+    const prevUci = (globalThis as any).uci;
+    const condRecords: Record<string, Record<string, any>> = {
+      cond_user_domains: {
+        '.name': 'cond_user_domains',
+        '.type': 'condition',
+        name: 'User Domains Only',
+        enabled: '1',
+        condition_type: 'atomic',
+        user_domains: ['example.org', 'api.example.net'],
+      },
+      cond_user_subnets: {
+        '.name': 'cond_user_subnets',
+        '.type': 'condition',
+        name: 'User Subnets Only',
+        enabled: '1',
+        condition_type: 'atomic',
+        user_subnets: [
+          '10.10.0.0/16',
+          '172.16.1.0/24',
+          '192.168.50.0/24',
+          '100.64.0.0/10',
+        ],
+      },
+    };
+
+    (globalThis as any).uci = {
+      ...prevUci,
+      sections: (_pkg: string, type: string) =>
+        type === 'condition' ? Object.values(condRecords) : [],
+      get: (_pkg: string, sec: string, opt?: string) => {
+        const record = condRecords[sec];
+        if (!record) return undefined;
+        return opt ? record[opt] : record;
+      },
+    };
+
+    try {
+      const containerEl = createDummyElement('div');
+      const mockCondSectionRef = {
+        sectiontype: 'condition',
+        cfgsections: () => ['cond_user_domains', 'cond_user_subnets'],
+        renderMoreOptionsModal: vi.fn(),
+        remove: vi.fn(),
+      };
+
+      studioDeckMod.mountTachyonStudioDeck({
+        type: 'condition',
+        sectionRef: mockCondSectionRef,
+        containerEl,
+      });
+
+      const cards = containerEl.querySelectorAll(
+        '.tachyon-studio-card--condition',
+      );
+      expect(cards).toHaveLength(2);
+
+      const domainsCardChips = cards[0]
+        .querySelectorAll('.tachyon-studio-chip')
+        .map((c: any) => c.textContent.trim());
+      expect(domainsCardChips).toContain('example.org');
+      expect(domainsCardChips).toContain('api.example.net');
+      expect(
+        domainsCardChips.some(
+          (t: string) =>
+            t.includes('Нажмите Изменить') || t.includes('Click Configure'),
+        ),
+      ).toBe(false);
+
+      const subnetsCardChips = cards[1]
+        .querySelectorAll('.tachyon-studio-chip')
+        .map((c: any) => c.textContent.trim());
+      expect(subnetsCardChips).toContain('10.10.0.0/16');
+      expect(subnetsCardChips).toContain('172.16.1.0/24');
+      expect(subnetsCardChips).toContain('192.168.50.0/24');
+      expect(subnetsCardChips).not.toContain('100.64.0.0/10');
+      expect(
+        subnetsCardChips.some(
+          (t: string) => t === '+1 подсетей' || t === '+1 subnets',
+        ),
+      ).toBe(true);
+      expect(
+        subnetsCardChips.some(
+          (t: string) =>
+            t.includes('Нажмите Изменить') || t.includes('Click Configure'),
+        ),
+      ).toBe(false);
+    } finally {
+      (globalThis as any).uci = prevUci;
     }
   });
 });

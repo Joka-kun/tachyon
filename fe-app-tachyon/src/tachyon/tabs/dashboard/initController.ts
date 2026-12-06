@@ -99,9 +99,13 @@ import {
 import { getRouterUiPrefs, setRouterUiPrefs } from '../../helpers/uiPrefs';
 import {
   createExitCountryController,
+  createNodeExitCountryController,
   installPrivacyModeHotkey,
+  isPrivacyModeEnabled,
+  type NodeExitCountryEntry,
   PRIVACY_MODE_CHANGED_EVENT,
   renderExitCountryIndicator,
+  renderNodeExitCountryCellContent,
 } from './exitCountry';
 import {
   computeConnectionRates,
@@ -121,6 +125,7 @@ import {
   getConfiguredServerInbounds,
   hasEnabledNativeTailscaleServer,
   renderInboundServersDashboardWidget,
+  stopServerTabLifecycle,
 } from './inboundServers';
 
 const COLLAPSED_SOURCE_GROUPS_KEY = 'tachyon_collapsed_source_groups_v1';
@@ -278,6 +283,7 @@ import { isTransientRpcError } from '../../helpers/isTransientRpcError';
 import { shouldShowLoadingForRestoredAction } from '../../helpers/restoredActionLoading';
 import { getServiceAvailability } from '../../helpers/serviceAvailability';
 import { capSetSize, capMapSize } from '../../helpers/capCollectionSize';
+import { nextPollDelayMs } from '../../helpers/adaptivePoll';
 
 const SECTIONS_REFRESH_INTERVAL_MS = 15000;
 const CONNECTIONS_POLL_INTERVAL_MS = 3000;
@@ -293,6 +299,8 @@ let dashboardMountId = 0;
 let dashboardDataUpdatesStarted = false;
 let dashboardDataUpdatesId = 0;
 let connectionsRefreshTimer: ReturnType<typeof setInterval> | null = null;
+let lastConnectionsPollAt = 0;
+let lastConnectionsPollMs = 0;
 let currentConnections: IConnection[] = [];
 let currentTopDomains: ITopDomain[] = [];
 let lastRawConnections: any[] = [];
@@ -474,6 +482,87 @@ const exitCountryController = createExitCountryController({
   isActive: () => dashboardMounted,
 });
 
+function getNodeExitCountryContainers(): HTMLElement[] {
+  if (
+    typeof document === 'undefined' ||
+    typeof document.getElementById !== 'function'
+  ) {
+    return [];
+  }
+  const containers: HTMLElement[] = [];
+  const grid = document.getElementById('dashboard-sections-grid');
+  if (grid) containers.push(grid);
+  const modal = document.getElementById('tachyon-section-inspector-modal');
+  if (modal) containers.push(modal);
+  return containers;
+}
+
+function applyNodeExitCountryDomCell(
+  cell: Element,
+  entry: NodeExitCountryEntry | undefined,
+  isRu: boolean,
+  privacyEnabled: boolean,
+) {
+  const content = renderNodeExitCountryCellContent(entry, {
+    isRu,
+    privacyEnabled,
+  });
+  const title = content.getAttribute?.('title') || '';
+  if (title) {
+    cell.setAttribute('title', title);
+  } else {
+    cell.removeAttribute('title');
+  }
+  cell.replaceChildren(content);
+}
+
+function updateNodeExitCountryDomCell(
+  nodeCode: string,
+  entry: NodeExitCountryEntry | undefined,
+) {
+  const containers = getNodeExitCountryContainers();
+  if (containers.length === 0) return;
+  const isRu = isRussianLanguage();
+  const privacyEnabled = isPrivacyModeEnabled();
+  for (const container of containers) {
+    if (typeof container.querySelectorAll !== 'function') continue;
+    const cells = container.querySelectorAll('[data-exit-country-node]');
+    cells.forEach((cell) => {
+      if (cell.getAttribute('data-exit-country-node') !== nodeCode) return;
+      applyNodeExitCountryDomCell(cell, entry, isRu, privacyEnabled);
+    });
+  }
+}
+
+const nodeExitCountryController = createNodeExitCountryController({
+  fetcher: (opts) => TachyonShellMethods.getExitCountry(opts),
+  onNodeUpdate: (nodeCode, entry) => {
+    updateNodeExitCountryDomCell(nodeCode, entry);
+  },
+  isActive: () => dashboardMounted,
+});
+
+function refreshAllNodeExitCountryDomCells() {
+  const containers = getNodeExitCountryContainers();
+  if (containers.length === 0) return;
+  const isRu = isRussianLanguage();
+  const privacyEnabled = isPrivacyModeEnabled();
+  for (const container of containers) {
+    if (typeof container.querySelectorAll !== 'function') continue;
+    const cells = container.querySelectorAll('[data-exit-country-node]');
+    cells.forEach((cell) => {
+      const nodeCode = cell.getAttribute('data-exit-country-node') || '';
+      if (!nodeCode) return;
+      applyNodeExitCountryDomCell(
+        cell,
+        nodeExitCountryController.getEntry(nodeCode),
+        isRu,
+        privacyEnabled,
+      );
+    });
+  }
+}
+
 if (typeof window !== 'undefined') {
   window.addEventListener('pagehide', () => {
     pageUnloading = true;
@@ -502,7 +591,8 @@ if (
   });
 }
 
-const probedPriorityMemberTags = new Set<string>();
+const probedPriorityMemberTags = new Map<string, number>();
+const PRIORITY_PROBED_FAILED_RETRY_MS = 30_000;
 let warmingPriorityLatencies = false;
 
 function warmPrioritySectionLatencies(
@@ -513,6 +603,7 @@ function warmPrioritySectionLatencies(
     return;
   }
 
+  const now = Date.now();
   const pendingGroups: Array<{
     healthUrl?: string;
     members: Tachyon.PriorityMember[];
@@ -525,16 +616,26 @@ function warmPrioritySectionLatencies(
       if (!info?.outbounds?.length) continue;
       const missingMembers = info.outbounds.filter((member) => {
         const code = String(member.code || '').trim();
-        if (!code || code === 'direct-out') return false;
-        if (probedPriorityMemberTags.has(code)) return false;
-        if (customProxyLatencies.has(code)) return false;
+        if (!code || code === 'direct-out' || code === 'direct') return false;
+        const cachedDelay = customProxyLatencies.get(code);
+        const lastProbedAt = probedPriorityMemberTags.get(code);
+        if (cachedDelay !== undefined && cachedDelay > 0) return false;
+        if (lastProbedAt !== undefined) {
+          if (
+            cachedDelay !== -1 ||
+            now - lastProbedAt < PRIORITY_PROBED_FAILED_RETRY_MS
+          ) {
+            return false;
+          }
+          customProxyLatencies.delete(code);
+        }
         return !member.latency || member.latency === 0;
       });
       if (missingMembers.length > 0) {
         for (const m of missingMembers) {
-          probedPriorityMemberTags.add(String(m.code || '').trim());
+          probedPriorityMemberTags.set(String(m.code || '').trim(), now);
         }
-        capSetSize(probedPriorityMemberTags);
+        capMapSize(probedPriorityMemberTags);
         pendingGroups.push({
           healthUrl: info.healthUrl,
           members: missingMembers,
@@ -562,8 +663,12 @@ function warmPrioritySectionLatencies(
         const measured = await measurePriorityLatencies(group.members, {
           healthUrl: group.healthUrl,
           existing: customProxyLatencies,
-          probe: (tag, timeout) =>
-            TachyonShellMethods.getClashApiProxyLatency(tag, timeout),
+          probe: (tag, timeout, healthUrl) =>
+            TachyonShellMethods.getClashApiProxyLatency(
+              tag,
+              timeout,
+              healthUrl,
+            ),
         });
         if (measured.size > 0) {
           anyMeasured = true;
@@ -1074,7 +1179,12 @@ export async function followLatencyTestState(
             ? state.started_at
             : state.started_at * 1000
           : 0;
-      await applyTestedLatenciesResults(testedTags, startedAtMs);
+      await applyTestedLatenciesResults(
+        testedTags,
+        startedAtMs,
+        undefined,
+        response.data.results,
+      );
     }
 
     await completeLatencyTestJob(jobId, sectionName, response, testedTags);
@@ -1341,6 +1451,15 @@ function startDashboardDataUpdates() {
 
   void fetchConnections();
   connectionsRefreshTimer = setInterval(() => {
+    // A snapshot that costs the router more than SLOW_POLL_THRESHOLD_MS slows
+    // the whole cadence down instead of stacking spawns on an already busy
+    // box; the next allowed poll is derived from how long the last one took.
+    if (
+      Date.now() - lastConnectionsPollAt <
+      nextPollDelayMs(lastConnectionsPollMs, CONNECTIONS_POLL_INTERVAL_MS)
+    ) {
+      return;
+    }
     void fetchConnections();
   }, CONNECTIONS_POLL_INTERVAL_MS);
 }
@@ -1686,21 +1805,27 @@ export function extractTestedTags(
 
 export async function applyTestedLatenciesResults(
   testedTags: string[],
-  testStartedAt: number,
+  testStartedAt = 0,
   beforeTimes?: Map<string, string>,
+  jobResults?: Record<string, number>,
 ) {
-  if (!testedTags || testedTags.length === 0) {
+  const hasJobResults = Boolean(
+    jobResults && Object.keys(jobResults).length > 0,
+  );
+  if ((!testedTags || testedTags.length === 0) && !hasJobResults) {
     return;
   }
 
   try {
     const proxiesRes = await TachyonShellMethods.getClashApiProxies();
-    if (!proxiesRes.success || !proxiesRes.data) {
+    const proxiesData =
+      proxiesRes.success && proxiesRes.data ? proxiesRes.data : null;
+    if (!proxiesData && !hasJobResults) {
       return;
     }
 
-    const proxies = (proxiesRes.data as any)?.proxies || {};
-    const telemetry = (proxiesRes.data as any)?.telemetry || {};
+    const proxies = (proxiesData as any)?.proxies || {};
+    const telemetry = (proxiesData as any)?.telemetry || {};
     const getTelemetryDelay = (t: string): number => {
       const entry = telemetry[t] || telemetry[t.trim()];
       const rtt = entry?.rtt_ms ?? entry?.ewma_rtt_ms;
@@ -1708,24 +1833,59 @@ export async function applyTestedLatenciesResults(
         ? Math.round(rtt)
         : 0;
     };
-    for (const tag of testedTags) {
+    const isFreshMeasurement = (
+      currentTime: string,
+      prevTime?: string,
+    ): boolean => {
+      if (!currentTime) {
+        return false;
+      }
+      const historyTimestamp = Date.parse(currentTime);
+      const isFreshTimestamp =
+        testStartedAt > 0 &&
+        Number.isFinite(historyTimestamp) &&
+        historyTimestamp >= testStartedAt - 15000;
+      return (
+        isFreshTimestamp ||
+        prevTime == null ||
+        (prevTime != null && currentTime !== prevTime)
+      );
+    };
+
+    if (hasJobResults && jobResults) {
+      for (const [rTag, ms] of Object.entries(jobResults)) {
+        if (typeof ms === 'number' && Number.isFinite(ms) && ms > 0) {
+          customProxyLatencies.set(rTag, Math.round(ms));
+        }
+      }
+    }
+
+    const targetTags = hasJobResults
+      ? Array.from(
+          new Set([...(testedTags || []), ...Object.keys(jobResults || {})]),
+        )
+      : testedTags;
+
+    for (const tag of targetTags) {
+      const hasExplicitJobResult = Boolean(
+        hasJobResults &&
+          jobResults &&
+          Object.prototype.hasOwnProperty.call(jobResults, tag),
+      );
+      const jobDelayRaw = hasExplicitJobResult ? jobResults![tag] : undefined;
+      const jobDelay =
+        typeof jobDelayRaw === 'number' &&
+        Number.isFinite(jobDelayRaw) &&
+        jobDelayRaw > 0
+          ? Math.round(jobDelayRaw)
+          : 0;
+
       const proxy = proxies[tag] || proxies[tag.trim()];
       const latest = proxy?.history?.[0];
       const delay = typeof latest?.delay === 'number' ? latest.delay : 0;
       const currentTime = typeof latest?.time === 'string' ? latest.time : '';
       const prevTime = beforeTimes?.get(tag);
-
-      const historyTimestamp = currentTime ? Date.parse(currentTime) : 0;
-      const isFreshTimestamp =
-        testStartedAt > 0 &&
-        Number.isFinite(historyTimestamp) &&
-        historyTimestamp >= testStartedAt - 15000;
-
-      const isNewMeasurement =
-        Boolean(currentTime) &&
-        (isFreshTimestamp ||
-          prevTime == null ||
-          (prevTime != null && currentTime !== prevTime));
+      const isNewMeasurement = isFreshMeasurement(currentTime, prevTime);
 
       const childTags: string[] = [];
       if (typeof proxy?.now === 'string' && proxy.now.trim()) {
@@ -1737,27 +1897,43 @@ export async function applyTestedLatenciesResults(
         }
       }
       for (const cTag of childTags) {
+        const cJobRaw = hasJobResults ? jobResults?.[cTag] : undefined;
+        if (
+          typeof cJobRaw === 'number' &&
+          Number.isFinite(cJobRaw) &&
+          cJobRaw > 0
+        ) {
+          customProxyLatencies.set(cTag, Math.round(cJobRaw));
+          continue;
+        }
         const cLatest = proxies[cTag]?.history?.[0];
         const cDelay = typeof cLatest?.delay === 'number' ? cLatest.delay : 0;
         const cTime = typeof cLatest?.time === 'string' ? cLatest.time : '';
         const cPrevTime = beforeTimes?.get(cTag);
-        const cTs = cTime ? Date.parse(cTime) : 0;
-        const cFresh =
-          testStartedAt > 0 &&
-          Number.isFinite(cTs) &&
-          cTs >= testStartedAt - 15000;
-        const cIsNew =
-          Boolean(cTime) &&
-          (cFresh ||
-            cPrevTime == null ||
-            (cPrevTime != null && cTime !== cPrevTime));
-        if (cIsNew && cDelay > 0) {
+        if (isFreshMeasurement(cTime, cPrevTime) && cDelay > 0) {
           customProxyLatencies.set(cTag, cDelay);
         }
       }
 
-      if (isNewMeasurement && delay > 0) {
+      if (jobDelay > 0) {
+        customProxyLatencies.set(tag, jobDelay);
+      } else if (isNewMeasurement && delay > 0) {
         customProxyLatencies.set(tag, delay);
+      } else if (
+        hasJobResults &&
+        !hasExplicitJobResult &&
+        childTags.length === 0
+      ) {
+        // Node was not tested in this backend job: preserve existing Clash
+        // history/telemetry rather than marking it unreachable (-1).
+        if (delay > 0) {
+          customProxyLatencies.set(tag, delay);
+        } else {
+          const telDelay = getTelemetryDelay(tag);
+          if (telDelay > 0) {
+            customProxyLatencies.set(tag, telDelay);
+          }
+        }
       } else {
         let derivedDelay = 0;
         for (const cTag of childTags) {
@@ -1787,7 +1963,11 @@ export async function applyTestedLatenciesResults(
         if (derivedDelay <= 0) {
           derivedDelay = getTelemetryDelay(tag);
         }
-        customProxyLatencies.set(tag, derivedDelay > 0 ? derivedDelay : -1);
+        if (derivedDelay > 0) {
+          customProxyLatencies.set(tag, derivedDelay);
+        } else if (!hasJobResults || hasExplicitJobResult) {
+          customProxyLatencies.set(tag, -1);
+        }
       }
     }
 
@@ -1948,6 +2128,7 @@ export async function handleTestLatency(
           testedTags,
           testStartedAt,
           beforeTimes,
+          waitResponse.data.results,
         );
       }
       await completeLatencyTestJob(
@@ -3395,10 +3576,36 @@ function attachModalLiveCheckTimer(
   const intervalSec = parseIntervalToSeconds(intervalRaw, 180);
   let remaining = intervalSec;
   let probing = false;
+  let seenOverlayActive = false;
+
+  const isOverlayActive = () =>
+    typeof document === 'undefined' ||
+    !document.body ||
+    Boolean(document.body.classList?.contains?.('modal-overlay-active'));
+
+  const stopTimer = () => {
+    window.clearInterval(timerId);
+    if (typeof document !== 'undefined') {
+      document.removeEventListener?.('tachyon-modal-hidden', onHidden);
+    }
+  };
+
+  const onHidden = () => {
+    if (!body.isConnected || !isOverlayActive()) {
+      stopTimer();
+    }
+  };
+
+  if (typeof document !== 'undefined') {
+    document.addEventListener?.('tachyon-modal-hidden', onHidden);
+  }
 
   const timerId = window.setInterval(() => {
-    if (!body.isConnected) {
-      window.clearInterval(timerId);
+    if (body.isConnected && isOverlayActive()) {
+      seenOverlayActive = true;
+    }
+    if (!body.isConnected || (seenOverlayActive && !isOverlayActive())) {
+      stopTimer();
       return;
     }
     const badge = body.querySelector<HTMLElement>(
@@ -3890,8 +4097,8 @@ function handleShowPriorityInfo(
   void measurePriorityLatencies(info.outbounds || [], {
     healthUrl: info.healthUrl,
     existing: customProxyLatencies,
-    probe: (tag, timeout) =>
-      TachyonShellMethods.getClashApiProxyLatency(tag, timeout),
+    probe: (tag, timeout, healthUrl) =>
+      TachyonShellMethods.getClashApiProxyLatency(tag, timeout, healthUrl),
     // The core says what failed: the dial, the tls handshake, the status the
     // server answered with. "An error occurred in the delay test" on its own
     // leaves the user with nothing to act on.
@@ -4295,17 +4502,22 @@ export function updateLatencyProgressInline(
 // Renderer
 
 let sectionsRenderFrame: number | null = null;
+let sectionsRenderTimer: ReturnType<typeof setTimeout> | null = null;
 function scheduleSectionsWidgetRender() {
-  if (sectionsRenderFrame !== null) return;
-  const schedule = isUserActivelyScrolling()
-    ? (cb: () => void) => setTimeout(cb, 250)
-    : typeof requestAnimationFrame !== 'undefined'
-      ? requestAnimationFrame
-      : (cb: () => void) => setTimeout(cb, 16);
-  sectionsRenderFrame = schedule(() => {
+  if (sectionsRenderFrame !== null || sectionsRenderTimer !== null) return;
+  const run = () => {
     sectionsRenderFrame = null;
+    sectionsRenderTimer = null;
     void renderSectionsWidget();
-  }) as unknown as number;
+  };
+  if (
+    isUserActivelyScrolling() ||
+    typeof requestAnimationFrame === 'undefined'
+  ) {
+    sectionsRenderTimer = setTimeout(run, isUserActivelyScrolling() ? 250 : 16);
+    return;
+  }
+  sectionsRenderFrame = requestAnimationFrame(run);
 }
 
 function getSectionsWithCustomLatencies(): Tachyon.OutboundGroup[] {
@@ -4377,6 +4589,15 @@ function getSectionsWithCustomLatencies(): Tachyon.OutboundGroup[] {
             })),
           }
         : undefined;
+      if (priorityInfo && (!latency || latency === 0)) {
+        const activePriorityMember =
+          priorityInfo.outbounds.find(
+            (m) => m.code === priorityInfo!.selectedCode,
+          ) || priorityInfo.outbounds.find((m) => m.selected);
+        if (activePriorityMember && activePriorityMember.latency !== 0) {
+          latency = activePriorityMember.latency;
+        }
+      }
 
       return {
         ...outbound,
@@ -4656,6 +4877,14 @@ export function renderSectionInspectorModalContent(
               void handleTestSingleOutbound(sectionName, outboundCode);
             },
             testingOutboundCodes: singleTestingOutboundCodes,
+            getNodeExitCountry: (nodeCode) =>
+              nodeExitCountryController.getEntry(nodeCode),
+            onEnsureNodeExitCountries: (nodeCodes) => {
+              nodeExitCountryController.ensureNodes(nodeCodes);
+            },
+            onRefreshNodeExitCountry: (nodeCode) => {
+              void nodeExitCountryController.refreshNode(nodeCode);
+            },
             sectionStats: getSectionConnectionStats(
               section.sectionName || 'main',
               proxySectionCount || 1,
@@ -5015,6 +5244,14 @@ export function renderSectionAccordionBody(
               void handleTestSingleOutbound(sectionName, outboundCode);
             },
             testingOutboundCodes: singleTestingOutboundCodes,
+            getNodeExitCountry: (nodeCode) =>
+              nodeExitCountryController.getEntry(nodeCode),
+            onEnsureNodeExitCountries: (nodeCodes) => {
+              nodeExitCountryController.ensureNodes(nodeCodes);
+            },
+            onRefreshNodeExitCountry: (nodeCode) => {
+              void nodeExitCountryController.refreshNode(nodeCode);
+            },
             sectionStats: getSectionConnectionStats(
               section.sectionName || 'main',
               proxySectionCount || 1,
@@ -5337,9 +5574,16 @@ async function fetchConnections() {
     return;
   }
   fetchConnectionsInFlight = true;
+  const pollStartedAt = Date.now();
+  lastConnectionsPollAt = pollStartedAt;
   try {
     if (!needsFallbackPolling && lastRawConnections.length > 0) {
       const hostnames = await fetchHostnames();
+      if (hostnames === cachedHostnames && currentConnections.length > 0) {
+        // Same hostnames and the socket already keeps currentConnections in
+        // step with lastRawConnections: there is nothing to re-aggregate.
+        return;
+      }
       if (hostnames.size > 0) {
         cachedHostnames = hostnames;
       }
@@ -5422,6 +5666,7 @@ async function fetchConnections() {
   } catch (_e) {
     // Ignore connections fetch errors
   } finally {
+    lastConnectionsPollMs = Date.now() - pollStartedAt;
     fetchConnectionsInFlight = false;
   }
   scheduleConnectionsWidgetRender();
@@ -5469,17 +5714,26 @@ function attachConnectionsWidgetHoverListeners(container: HTMLElement) {
   });
 }
 
+let connectionsRenderTimer: ReturnType<typeof setTimeout> | null = null;
 function scheduleConnectionsWidgetRender() {
-  if (connectionsRenderFrame !== null) return;
-  const schedule = isUserActivelyScrolling()
-    ? (cb: () => void) => setTimeout(cb, 250)
-    : typeof requestAnimationFrame !== 'undefined'
-      ? requestAnimationFrame
-      : (cb: () => void) => setTimeout(cb, 16);
-  connectionsRenderFrame = schedule(() => {
+  if (connectionsRenderFrame !== null || connectionsRenderTimer !== null)
+    return;
+  const run = () => {
     connectionsRenderFrame = null;
+    connectionsRenderTimer = null;
     renderConnectionsWidget();
-  }) as unknown as number;
+  };
+  if (
+    isUserActivelyScrolling() ||
+    typeof requestAnimationFrame === 'undefined'
+  ) {
+    connectionsRenderTimer = setTimeout(
+      run,
+      isUserActivelyScrolling() ? 250 : 16,
+    );
+    return;
+  }
+  connectionsRenderFrame = requestAnimationFrame(run);
 }
 
 function renderConnectionsWidget() {
@@ -6906,226 +7160,229 @@ export async function renderSystemServicesWidget() {
         stripContainer.removeAttribute('data-strip-sig');
         stripContainer.replaceChildren();
       }
-    } else if (srvViewMode === 'cards') {
-      const servicesCards = E(
-        'div',
-        {
-          class:
-            'tachyon_dashboard-page__widgets-section__item tachyon-router-services-cards-wrap',
-          'data-services-view': 'cards',
-        },
-        [
-          E('div', { class: 'tachyon-router-services-cards-head' }, [
-            E(
-              'span',
-              { class: 'tachyon-router-services-bar__title' },
-              tr('Службы роутера', 'Router Services'),
-            ),
-          ]),
-          E(
-            'div',
-            { class: 'tachyon-router-services-cards-grid' },
-            srvItems.map((item) => {
-              const rowAttrs: Record<string, unknown> = {
-                class:
-                  `tachyon-router-service-card ${item?.attributes?.class || ''}`.trim(),
-              };
-              if (item?.attributes?.title) {
-                rowAttrs.title = item.attributes.title;
-              }
-              return E('div', rowAttrs, [
-                E(
-                  'div',
-                  { class: 'tachyon-router-service-card__top' },
-                  item.key || '',
-                ),
-                E(
-                  'div',
-                  { class: 'tachyon-router-service-card__bottom' },
-                  item.value,
-                ),
-              ]);
-            }),
-          ),
-        ],
-      );
-      const nextStripSig = `cards|${servicesCards.innerHTML}`;
-      if (
-        stripContainer.childElementCount === 0 ||
-        stripContainer.getAttribute('data-strip-sig') !== nextStripSig
-      ) {
-        stripContainer.setAttribute('data-strip-sig', nextStripSig);
-        preserveScrollForPage(() => {
-          stripContainer.replaceChildren(servicesCards);
-        }, stripContainer);
-      }
-    } else if (srvViewMode === 'resource_bars') {
-      const servicesBars = E(
-        'div',
-        {
-          class:
-            'tachyon_dashboard-page__widgets-section__item tachyon-router-services-cards-wrap tachyon-router-services-resource-wrap',
-          'data-services-view': 'resource_bars',
-        },
-        [
-          E('div', { class: 'tachyon-router-services-cards-head' }, [
-            E(
-              'span',
-              { class: 'tachyon-router-services-bar__title' },
-              tr(
-                'Ресурсы служб роутера (RAM)',
-                'Router Services Resources (RAM)',
-              ),
-            ),
-          ]),
-          E(
-            'div',
-            { class: 'tachyon-router-services-resource-grid' },
-            srvItems.map((item, idx) => {
-              const titleStr = String(item?.attributes?.title || '');
-              const mbMatch = titleStr.match(/(\d+(?:\.\d+)?)\s*(?:MB|МБ)/i);
-              const mbVal = mbMatch ? parseFloat(mbMatch[1]) : 12 + idx * 8;
-              const pct = Math.min(
-                100,
-                Math.max(8, Math.round((mbVal / 128) * 100)),
-              );
-              const rowAttrs: Record<string, unknown> = {
-                class:
-                  `tachyon-router-service-res-card ${item?.attributes?.class || ''}`.trim(),
-              };
-              if (item?.attributes?.title) {
-                rowAttrs.title = item.attributes.title;
-              }
-              return E('div', rowAttrs, [
-                E('div', { class: 'tachyon-router-service-res-card__top' }, [
-                  E(
-                    'div',
-                    { class: 'tachyon-router-service-card__top' },
-                    item.key || '',
-                  ),
-                  E(
-                    'div',
-                    { class: 'tachyon-router-service-card__bottom' },
-                    item.value,
-                  ),
-                ]),
-                E('div', { class: 'tachyon-router-service-res-card__bar' }, [
-                  E('div', {
-                    class: 'tachyon-router-service-res-card__bar-fill',
-                    style: `width: ${pct}%;`,
-                  }),
-                ]),
-              ]);
-            }),
-          ),
-        ],
-      );
-      const nextStripSig = `resource_bars|${servicesBars.innerHTML}`;
-      if (
-        stripContainer.childElementCount === 0 ||
-        stripContainer.getAttribute('data-strip-sig') !== nextStripSig
-      ) {
-        stripContainer.setAttribute('data-strip-sig', nextStripSig);
-        preserveScrollForPage(() => {
-          stripContainer.replaceChildren(servicesBars);
-        }, stripContainer);
-      }
-    } else if (srvViewMode === 'minimal') {
-      const servicesMinimal = E(
-        'div',
-        {
-          class:
-            'tachyon_dashboard-page__widgets-section__item tachyon-router-services-bar tachyon-router-services-bar--minimal',
-          'data-services-view': 'minimal',
-        },
-        [
-          E(
-            'span',
-            { class: 'tachyon-router-services-bar__title' },
-            tr('Службы', 'Services'),
-          ),
-          E(
-            'div',
-            { class: 'tachyon-router-services-bar__list' },
-            srvItems.map((item) => {
-              const rowAttrs: Record<string, unknown> = {
-                class:
-                  `tachyon-router-services-bar__item tachyon-router-services-bar__item--minimal ${item?.attributes?.class || ''}`.trim(),
-              };
-              if (item?.attributes?.title) {
-                rowAttrs.title = item.attributes.title;
-              }
-              return E('div', rowAttrs, [
-                E(
-                  'span',
-                  { class: 'tachyon-router-services-bar__item-key' },
-                  item.key || '',
-                ),
-              ]);
-            }),
-          ),
-        ],
-      );
-      const nextStripSig = `minimal|${servicesMinimal.innerHTML}`;
-      if (
-        stripContainer.childElementCount === 0 ||
-        stripContainer.getAttribute('data-strip-sig') !== nextStripSig
-      ) {
-        stripContainer.setAttribute('data-strip-sig', nextStripSig);
-        preserveScrollForPage(() => {
-          stripContainer.replaceChildren(servicesMinimal);
-        }, stripContainer);
-      }
     } else {
-      const servicesBar = E(
-        'div',
-        {
-          class:
-            'tachyon_dashboard-page__widgets-section__item tachyon-router-services-bar',
-          'data-services-view': 'strip',
-        },
-        [
-          E(
-            'span',
-            { class: 'tachyon-router-services-bar__title' },
-            tr('Службы роутера', 'Router Services'),
-          ),
-          E(
-            'div',
-            { class: 'tachyon-router-services-bar__list' },
-            srvItems.map((item) => {
-              const rowAttrs: Record<string, unknown> = {
-                class:
-                  `tachyon-router-services-bar__item ${item?.attributes?.class || ''}`.trim(),
-              };
-              if (item?.attributes?.title) {
-                rowAttrs.title = item.attributes.title;
-              }
-              return E('div', rowAttrs, [
-                E(
-                  'span',
-                  { class: 'tachyon-router-services-bar__item-key' },
-                  item.key || '',
-                ),
-                E(
-                  'span',
-                  { class: 'tachyon-router-services-bar__item-val' },
-                  item.value,
-                ),
-              ]);
-            }),
-          ),
-        ],
-      );
+      const nextStripSig = [
+        srvViewMode,
+        srvData?.tachyonRunning,
+        srvData?.tachyonPid ?? '',
+        srvData?.tachyonMemoryMb ?? '',
+        srvData?.tachyonUptimeSeconds ?? '',
+        srvData?.tachyonUptimePretty ?? '',
+        srvData?.tachyonCore,
+        srvData?.tachyonCorePid ?? '',
+        srvData?.tachyonCoreMemoryMb ?? '',
+        srvData?.tachyonCoreUptimeSeconds ?? '',
+        srvData?.tachyonCoreUptimePretty ?? '',
+        srvData?.dnsmasqRunning ?? '',
+        srvData?.dnsmasqPid ?? '',
+        srvData?.dnsmasqMemoryMb ?? '',
+        srvData?.dnsmasqUptimeSeconds ?? '',
+        srvData?.dnsmasqUptimePretty ?? '',
+        isEntwarePlatform(srvData?.platformInfo),
+        cpuLoadPct ?? '',
+        cpuTempC ?? '',
+      ].join('|');
 
-      const nextStripSig = `strip|${servicesBar.innerHTML}`;
       if (
         stripContainer.childElementCount === 0 ||
         stripContainer.getAttribute('data-strip-sig') !== nextStripSig
       ) {
         stripContainer.setAttribute('data-strip-sig', nextStripSig);
+        let stripNode: HTMLElement;
+        if (srvViewMode === 'cards') {
+          stripNode = E(
+            'div',
+            {
+              class:
+                'tachyon_dashboard-page__widgets-section__item tachyon-router-services-cards-wrap',
+              'data-services-view': 'cards',
+            },
+            [
+              E('div', { class: 'tachyon-router-services-cards-head' }, [
+                E(
+                  'span',
+                  { class: 'tachyon-router-services-bar__title' },
+                  tr('Службы роутера', 'Router Services'),
+                ),
+              ]),
+              E(
+                'div',
+                { class: 'tachyon-router-services-cards-grid' },
+                srvItems.map((item) => {
+                  const rowAttrs: Record<string, unknown> = {
+                    class:
+                      `tachyon-router-service-card ${item?.attributes?.class || ''}`.trim(),
+                  };
+                  if (item?.attributes?.title) {
+                    rowAttrs.title = item.attributes.title;
+                  }
+                  return E('div', rowAttrs, [
+                    E(
+                      'div',
+                      { class: 'tachyon-router-service-card__top' },
+                      item.key || '',
+                    ),
+                    E(
+                      'div',
+                      { class: 'tachyon-router-service-card__bottom' },
+                      item.value,
+                    ),
+                  ]);
+                }),
+              ),
+            ],
+          );
+        } else if (srvViewMode === 'resource_bars') {
+          stripNode = E(
+            'div',
+            {
+              class:
+                'tachyon_dashboard-page__widgets-section__item tachyon-router-services-cards-wrap tachyon-router-services-resource-wrap',
+              'data-services-view': 'resource_bars',
+            },
+            [
+              E('div', { class: 'tachyon-router-services-cards-head' }, [
+                E(
+                  'span',
+                  { class: 'tachyon-router-services-bar__title' },
+                  tr(
+                    'Ресурсы служб роутера (RAM)',
+                    'Router Services Resources (RAM)',
+                  ),
+                ),
+              ]),
+              E(
+                'div',
+                { class: 'tachyon-router-services-resource-grid' },
+                srvItems.map((item, idx) => {
+                  const titleStr = String(item?.attributes?.title || '');
+                  const mbMatch = titleStr.match(
+                    /(\d+(?:\.\d+)?)\s*(?:MB|МБ)/i,
+                  );
+                  const mbVal = mbMatch ? parseFloat(mbMatch[1]) : 12 + idx * 8;
+                  const pct = Math.min(
+                    100,
+                    Math.max(8, Math.round((mbVal / 128) * 100)),
+                  );
+                  const rowAttrs: Record<string, unknown> = {
+                    class:
+                      `tachyon-router-service-res-card ${item?.attributes?.class || ''}`.trim(),
+                  };
+                  if (item?.attributes?.title) {
+                    rowAttrs.title = item.attributes.title;
+                  }
+                  return E('div', rowAttrs, [
+                    E(
+                      'div',
+                      { class: 'tachyon-router-service-res-card__top' },
+                      [
+                        E(
+                          'div',
+                          { class: 'tachyon-router-service-card__top' },
+                          item.key || '',
+                        ),
+                        E(
+                          'div',
+                          { class: 'tachyon-router-service-card__bottom' },
+                          item.value,
+                        ),
+                      ],
+                    ),
+                    E(
+                      'div',
+                      { class: 'tachyon-router-service-res-card__bar' },
+                      [
+                        E('div', {
+                          class: 'tachyon-router-service-res-card__bar-fill',
+                          style: `width: ${pct}%;`,
+                        }),
+                      ],
+                    ),
+                  ]);
+                }),
+              ),
+            ],
+          );
+        } else if (srvViewMode === 'minimal') {
+          stripNode = E(
+            'div',
+            {
+              class:
+                'tachyon_dashboard-page__widgets-section__item tachyon-router-services-bar tachyon-router-services-bar--minimal',
+              'data-services-view': 'minimal',
+            },
+            [
+              E(
+                'span',
+                { class: 'tachyon-router-services-bar__title' },
+                tr('Службы', 'Services'),
+              ),
+              E(
+                'div',
+                { class: 'tachyon-router-services-bar__list' },
+                srvItems.map((item) => {
+                  const rowAttrs: Record<string, unknown> = {
+                    class:
+                      `tachyon-router-services-bar__item tachyon-router-services-bar__item--minimal ${item?.attributes?.class || ''}`.trim(),
+                  };
+                  if (item?.attributes?.title) {
+                    rowAttrs.title = item.attributes.title;
+                  }
+                  return E('div', rowAttrs, [
+                    E(
+                      'span',
+                      { class: 'tachyon-router-services-bar__item-key' },
+                      item.key || '',
+                    ),
+                  ]);
+                }),
+              ),
+            ],
+          );
+        } else {
+          stripNode = E(
+            'div',
+            {
+              class:
+                'tachyon_dashboard-page__widgets-section__item tachyon-router-services-bar',
+              'data-services-view': 'strip',
+            },
+            [
+              E(
+                'span',
+                { class: 'tachyon-router-services-bar__title' },
+                tr('Службы роутера', 'Router Services'),
+              ),
+              E(
+                'div',
+                { class: 'tachyon-router-services-bar__list' },
+                srvItems.map((item) => {
+                  const rowAttrs: Record<string, unknown> = {
+                    class:
+                      `tachyon-router-services-bar__item ${item?.attributes?.class || ''}`.trim(),
+                  };
+                  if (item?.attributes?.title) {
+                    rowAttrs.title = item.attributes.title;
+                  }
+                  return E('div', rowAttrs, [
+                    E(
+                      'span',
+                      { class: 'tachyon-router-services-bar__item-key' },
+                      item.key || '',
+                    ),
+                    E(
+                      'span',
+                      { class: 'tachyon-router-services-bar__item-val' },
+                      item.value,
+                    ),
+                  ]);
+                }),
+              ),
+            ],
+          );
+        }
         preserveScrollForPage(() => {
-          stripContainer.replaceChildren(servicesBar);
+          stripContainer.replaceChildren(stripNode);
         }, stripContainer);
       }
     }
@@ -7158,35 +7415,61 @@ export async function renderSystemServicesWidget() {
 }
 
 let sectionWidgetsRenderFrame: number | null = null;
+let sectionWidgetsRenderTimer: ReturnType<typeof setTimeout> | null = null;
 function scheduleSectionDashboardWidgetsRender() {
-  if (sectionWidgetsRenderFrame !== null) return;
-  const schedule = isUserActivelyScrolling()
-    ? (cb: () => void) => setTimeout(cb, 250)
-    : typeof requestAnimationFrame !== 'undefined'
-      ? requestAnimationFrame
-      : (cb: () => void) => setTimeout(cb, 16);
-  sectionWidgetsRenderFrame = schedule(() => {
+  if (
+    sectionWidgetsRenderFrame !== null ||
+    sectionWidgetsRenderTimer !== null
+  ) {
+    return;
+  }
+  const run = () => {
     sectionWidgetsRenderFrame = null;
+    sectionWidgetsRenderTimer = null;
     void renderSectionDashboardWidgets();
     renderInboundServersDashboardWidget({
       rawConnections: lastRawConnections,
       hostnames: cachedHostnames,
     });
-  }) as unknown as number;
+  };
+  if (
+    isUserActivelyScrolling() ||
+    typeof requestAnimationFrame === 'undefined'
+  ) {
+    sectionWidgetsRenderTimer = setTimeout(
+      run,
+      isUserActivelyScrolling() ? 250 : 16,
+    );
+    return;
+  }
+  sectionWidgetsRenderFrame = requestAnimationFrame(run);
 }
 
 let systemServicesRenderFrame: number | null = null;
+let systemServicesRenderTimer: ReturnType<typeof setTimeout> | null = null;
 function scheduleSystemServicesWidgetRender() {
-  if (systemServicesRenderFrame !== null) return;
-  const schedule = isUserActivelyScrolling()
-    ? (cb: () => void) => setTimeout(cb, 250)
-    : typeof requestAnimationFrame !== 'undefined'
-      ? requestAnimationFrame
-      : (cb: () => void) => setTimeout(cb, 16);
-  systemServicesRenderFrame = schedule(() => {
+  if (
+    systemServicesRenderFrame !== null ||
+    systemServicesRenderTimer !== null
+  ) {
+    return;
+  }
+  const run = () => {
     systemServicesRenderFrame = null;
+    systemServicesRenderTimer = null;
     void renderSystemServicesWidget();
-  }) as unknown as number;
+  };
+  if (
+    isUserActivelyScrolling() ||
+    typeof requestAnimationFrame === 'undefined'
+  ) {
+    systemServicesRenderTimer = setTimeout(
+      run,
+      isUserActivelyScrolling() ? 250 : 16,
+    );
+    return;
+  }
+  systemServicesRenderFrame = requestAnimationFrame(run);
 }
 
 async function renderBandwidthWidget() {
@@ -7690,6 +7973,7 @@ export async function onPageMount() {
     window.addEventListener(PRIVACY_MODE_CHANGED_EVENT, () => {
       if (dashboardMounted) {
         scheduleSystemServicesWidgetRender();
+        refreshAllNodeExitCountryDomCells();
       }
     });
   }
@@ -7753,6 +8037,7 @@ export function onPageUnmount() {
   dashboardVisibilityPaused = false;
   movingPolicySections = false;
   exitCountryController.reset();
+  nodeExitCountryController.reset();
 
   directSocketsFailed = false;
   trafficRatesState = createInitialTrafficRatesState();
@@ -7760,26 +8045,32 @@ export function onPageUnmount() {
   if (sectionWidgetsRenderFrame !== null) {
     if (typeof cancelAnimationFrame !== 'undefined') {
       cancelAnimationFrame(sectionWidgetsRenderFrame);
-    } else {
-      clearTimeout(sectionWidgetsRenderFrame);
     }
     sectionWidgetsRenderFrame = null;
+  }
+  if (sectionWidgetsRenderTimer !== null) {
+    clearTimeout(sectionWidgetsRenderTimer);
+    sectionWidgetsRenderTimer = null;
   }
   if (systemServicesRenderFrame !== null) {
     if (typeof cancelAnimationFrame !== 'undefined') {
       cancelAnimationFrame(systemServicesRenderFrame);
-    } else {
-      clearTimeout(systemServicesRenderFrame);
     }
     systemServicesRenderFrame = null;
+  }
+  if (systemServicesRenderTimer !== null) {
+    clearTimeout(systemServicesRenderTimer);
+    systemServicesRenderTimer = null;
   }
   if (connectionsRenderFrame !== null) {
     if (typeof cancelAnimationFrame !== 'undefined') {
       cancelAnimationFrame(connectionsRenderFrame);
-    } else {
-      clearTimeout(connectionsRenderFrame);
     }
     connectionsRenderFrame = null;
+  }
+  if (connectionsRenderTimer !== null) {
+    clearTimeout(connectionsRenderTimer);
+    connectionsRenderTimer = null;
   }
   if (connectionsHoverDeferredTimer !== null) {
     clearTimeout(connectionsHoverDeferredTimer);
@@ -7789,16 +8080,19 @@ export function onPageUnmount() {
   if (sectionsRenderFrame !== null) {
     if (typeof cancelAnimationFrame !== 'undefined') {
       cancelAnimationFrame(sectionsRenderFrame);
-    } else {
-      clearTimeout(sectionsRenderFrame);
     }
     sectionsRenderFrame = null;
+  }
+  if (sectionsRenderTimer !== null) {
+    clearTimeout(sectionsRenderTimer);
+    sectionsRenderTimer = null;
   }
 
   if (layoutChangesUnsubscribe) {
     layoutChangesUnsubscribe();
     layoutChangesUnsubscribe = null;
   }
+  stopServerTabLifecycle();
   stopDashboardDataUpdates();
   stopActionStateWatcher();
   sectionsRefreshQueued = false;
@@ -7860,14 +8154,18 @@ export async function initController(): Promise<void> {
 
   dashboardControllerInitialized = true;
 
-  onMount('dashboard-status').then(() => {
-    logger.debug('[DASHBOARD]', 'initController', 'onMount');
-    registerLifecycleListeners();
-    if (
-      store.get().tabService.current === 'dashboard' ||
-      isActiveLuciTab('dashboard')
-    ) {
-      onPageMount();
-    }
-  });
+  onMount('dashboard-status')
+    .then(() => {
+      logger.debug('[DASHBOARD]', 'initController', 'onMount');
+      registerLifecycleListeners();
+      if (
+        store.get().tabService.current === 'dashboard' ||
+        isActiveLuciTab('dashboard')
+      ) {
+        return onPageMount();
+      }
+    })
+    .catch((error) => {
+      logger.error('[DASHBOARD]', 'initController failed', error);
+    });
 }

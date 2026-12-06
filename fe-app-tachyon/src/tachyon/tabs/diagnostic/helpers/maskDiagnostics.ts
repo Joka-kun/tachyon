@@ -55,9 +55,14 @@ const CORE_CONFIG_MASKED_KEYS = new Set([
   'bot_token',
   'api_key',
   'subscription_urls',
+  'sub_web_page_url',
+  'web_page_url',
+  'webPageUrl',
+  'webpageurl',
   'hwid',
   'amnezia_conf_text',
   'amnezia_configs',
+  'masque_configs',
   'proxy_links',
   'proxy_links_text',
   'outbound_json',
@@ -77,6 +82,7 @@ const TACHYON_MASK_AFTER_TOKEN = [
   'option hwid',
   'option subscription_url',
   'list subscription_urls',
+  'option sub_web_page_url',
   'list urltest_proxy_links',
   'list selector_proxy_links',
   'list proxy_links',
@@ -88,6 +94,8 @@ const TACHYON_MASK_AFTER_TOKEN = [
   'list amnezia_configs',
   'option amnezia_config',
   'option amnezia_conf_text',
+  'list masque_configs',
+  'option masque_configs',
   'list server_users',
   'option server_uuid',
   'option server_username',
@@ -358,6 +366,7 @@ export function maskGlobalCheckText(text: string = '') {
         line.includes('selector_amnezia_configs') ||
         line.includes('amnezia_config') ||
         line.includes('amnezia_conf_text') ||
+        line.includes('masque_configs') ||
         line.includes('proxy_links_text') ||
         line.includes('openvpn_key') ||
         line.includes('openvpn_cert') ||

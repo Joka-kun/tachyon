@@ -1,5 +1,5 @@
 //! Autonomous Diagnostics Engine:
-//! - Local Rule Doctor (16 subsystem checks) & 25 automated Quick Fixes (`apply_quick_fix`)
+//! - Local Rule Doctor (17 subsystem checks) & 25 automated Quick Fixes (`apply_quick_fix`)
 //! - AI Doctor v3.0 with privacy redaction, RAG knowledge base search, and LLM provider client
 //! - Packet path simulator (`route_explain`) + `tachyon-core` `/tachyon/route-check` bridge
 //! - Parallel Native Desync Strategy Fuzzer
@@ -9,6 +9,7 @@
 //! - Router `/proc/net/nf_conntrack` session reader for Monitoring
 //! - Redacted Support Bundle generator
 
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -360,7 +361,14 @@ pub fn is_known_quick_fix(fix_id: &str) -> bool {
 
 /// Pure causal dependency graph: suppress downstream secondary symptoms when an upstream
 /// root cause (WAN offline, severe clock skew, missing/stopped core) explains them.
-pub fn apply_causal_suppression(findings: &mut [DoctorFinding]) -> Vec<String> {
+///
+/// `dns_resolving_ok` neutralizes per-upstream DNS error counters while the local
+/// resolver still answers probes (FakeIP/cache keep resolving alive): an upstream
+/// that is unreachable through the tunnel is not a resolver failure by itself.
+pub fn apply_causal_suppression(
+    findings: &mut [DoctorFinding],
+    dns_resolving_ok: bool,
+) -> Vec<String> {
     for f in findings.iter_mut() {
         if f.risk_tier.is_empty() {
             f.risk_tier = quick_fix_risk_tier(&f.quick_fix_id).to_string();
@@ -409,6 +417,10 @@ pub fn apply_causal_suppression(findings: &mut [DoctorFinding]) -> Vec<String> {
             f.suppressed_by = Some("clock_skew".to_string());
             continue;
         }
+        if dns_resolving_ok && f.id == "dns_upstream_errors" {
+            f.suppressed_by = Some("dns_resolving_ok".to_string());
+            continue;
+        }
     }
 
     let mut root_causes = Vec::new();
@@ -440,12 +452,85 @@ pub fn apply_causal_suppression(findings: &mut [DoctorFinding]) -> Vec<String> {
         }
     }
     if root_causes.is_empty()
-        && let Some(first_active) = findings.iter_mut().find(|f| f.suppressed_by.is_none())
+        && let Some(first_active) = findings
+            .iter_mut()
+            .find(|f| f.suppressed_by.is_none() && f.severity != "info")
     {
         first_active.root_cause = true;
         root_causes.push(first_active.title.clone());
     }
     root_causes
+}
+
+fn format_anomalies_detail(anom_hosts: &[Value]) -> String {
+    let mut parts = Vec::new();
+    let mut all_direct = !anom_hosts.is_empty();
+    let mut has_proxy = false;
+
+    for item in anom_hosts.iter().take(5) {
+        let host = item
+            .get("host")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown");
+        let outbound = item
+            .get("last_outbound")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        let err_class = item
+            .get("last_err_class")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        let fails = item.get("fail_count").and_then(Value::as_u64).unwrap_or(0);
+        let rate = item
+            .get("fail_rate_pct")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+
+        if outbound.is_empty() {
+            all_direct = false;
+        } else if outbound != "direct" && outbound != "direct-out" {
+            all_direct = false;
+            has_proxy = true;
+        }
+
+        let mut meta = Vec::new();
+        if !outbound.is_empty() {
+            meta.push(format!("outbound: {outbound}"));
+        }
+        if !err_class.is_empty() {
+            meta.push(format!("ошибка: {err_class}"));
+        }
+        if fails > 0 {
+            meta.push(format!("отказов: {fails} ({rate}%)"));
+        }
+        if meta.is_empty() {
+            parts.push(host.to_string());
+        } else {
+            parts.push(format!("{host} ({})", meta.join(", ")));
+        }
+    }
+
+    let extra = if anom_hosts.len() > 5 {
+        format!(" и ещё {}", anom_hosts.len() - 5)
+    } else {
+        String::new()
+    };
+    let hint = if all_direct {
+        " Хосты идут напрямую — проверьте правила маршрутизации (списки/секции) или IPv6."
+    } else if has_proxy {
+        " Проверьте состояние или транспорт выбранного узла."
+    } else {
+        ""
+    };
+
+    format!(
+        "Отказы в 5-минутном окне: {}{}.{}",
+        parts.join("; "),
+        extra,
+        hint
+    )
 }
 
 /// Returns `true` only when a failover-capable group is actually degraded/on backup,
@@ -482,6 +567,88 @@ pub fn has_true_failover_backup(failover_val: Option<&Value>) -> bool {
         .unwrap_or(false)
 }
 
+/// Refresh live Core/nftables telemetry directly (used by standalone CLI/MCP processes).
+pub async fn refresh_live_telemetry(state: &Arc<AppState>, core: &Arc<CoreManager>) {
+    let (health_res, nft_active) = tokio::join!(
+        Box::pin(core.get_core_health()),
+        Box::pin(net_stack::check_nft_table_active()),
+    );
+
+    let fallback_proc = sys_info::find_running_process_by_name("tachyon-core");
+
+    let mut live = state.live.write().await;
+    live.nft_table_active = nft_active;
+
+    match health_res {
+        Ok(health) => {
+            let pid_opt = health
+                .pointer("/config_state/pid")
+                .or_else(|| health.get("pid"))
+                .and_then(Value::as_u64)
+                .and_then(|v| u32::try_from(v).ok())
+                .or_else(|| fallback_proc.map(|(p, _)| p))
+                .or(live.core_pid);
+            let uptime = health
+                .get("uptime_secs")
+                .and_then(Value::as_u64)
+                .unwrap_or(live.core_uptime_secs);
+            let rss = health
+                .pointer("/memory/rss_bytes")
+                .and_then(Value::as_u64)
+                .unwrap_or_else(|| pid_opt.map(sys_info::process_rss_bytes).unwrap_or(0));
+            let active_conns = health
+                .pointer("/connections/active")
+                .and_then(Value::as_u64)
+                .unwrap_or(0) as usize;
+            let version = health
+                .get("version")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let edition = health
+                .get("edition")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+
+            live.core_running = true;
+            live.core_pid = pid_opt;
+            live.core_uptime_secs = uptime;
+            live.core_rss_bytes = rss;
+            live.active_connections = active_conns;
+            if let Some(ver) = version {
+                live.core_version = ver.to_string();
+            }
+            if let Some(ed) = edition {
+                live.core_edition = ed.to_string();
+            }
+            if health.get("dns").is_some()
+                && health
+                    .pointer("/dns/errors_total")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0)
+                    < 5
+            {
+                live.dns_healthy = true;
+            }
+        }
+        Err(_) => {
+            if let Some((pid, uptime)) = fallback_proc {
+                live.core_running = true;
+                live.core_pid = Some(pid);
+                live.core_uptime_secs = uptime;
+                live.core_rss_bytes = sys_info::process_rss_bytes(pid);
+            } else {
+                live.core_running = false;
+                live.core_pid = None;
+                live.core_uptime_secs = 0;
+                live.core_rss_bytes = 0;
+                live.active_connections = 0;
+            }
+        }
+    }
+}
+
 /// Run Local Doctor without querying live Clash endpoints directly (uses stored telemetry).
 pub async fn run_local_doctor(state: &Arc<AppState>) -> DoctorReport {
     Box::pin(build_doctor_report(state, None, None, None, None, None)).await
@@ -492,6 +659,9 @@ pub async fn run_local_doctor_with_core(
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
 ) -> DoctorReport {
+    if !state.live.read().await.core_running {
+        Box::pin(refresh_live_telemetry(state, core)).await;
+    }
     let core_up = state.live.read().await.core_running;
     let (health, anomalies, flight_failures, failover) = if core_up {
         let (h, a, f, fo) = tokio::join!(
@@ -581,6 +751,248 @@ impl PlatformDoctorContext {
     }
 }
 
+/// Keep only fields consumed by Local Doctor and its firewall/DNS helpers.
+/// Lists used solely through `is_empty()` are represented by one empty sentinel.
+fn build_doctor_store_snapshot(store: &RouterStoreData) -> (RouterStoreData, usize) {
+    let settings = crate::store::GlobalSettings {
+        lang: store.settings.lang.clone(),
+        core_bin_path: store.settings.core_bin_path.clone(),
+        core_config_path: store.settings.core_config_path.clone(),
+        proxy_mode: store.settings.proxy_mode.clone(),
+        smart_queue: store.settings.smart_queue,
+        selective_tproxy: store.settings.selective_tproxy,
+        smart_detect: store.settings.smart_detect,
+        routing_strategy: store.settings.routing_strategy.clone(),
+        bootstrap_dns_servers: if store.settings.bootstrap_dns_servers.is_empty() {
+            Vec::new()
+        } else {
+            vec![String::new()]
+        },
+        fakeip_enabled: store.settings.fakeip_enabled,
+        enable_watchdog: store.settings.enable_watchdog,
+        dont_touch_dhcp: store.settings.dont_touch_dhcp,
+        entware_dns_mode: store.settings.entware_dns_mode.clone(),
+        entware_dns_port: store.settings.entware_dns_port,
+        fakeip_inet4_range: store.settings.fakeip_inet4_range.clone(),
+        fakeip_inet6_range: store.settings.fakeip_inet6_range.clone(),
+        dns_type: store.settings.dns_type.clone(),
+        dns_strategy: store.settings.dns_strategy.clone(),
+        ipv6_mode: store.settings.ipv6_mode.clone(),
+        ipv6_leak_guard: store.settings.ipv6_leak_guard,
+        enable_ipv6: store.settings.enable_ipv6,
+        tun_interface: store.settings.tun_interface.clone(),
+        ..crate::store::RouterStoreData::empty_base().settings
+    };
+
+    let needs_fakeip_matchers = |section: &crate::store::RoutingSection| {
+        section.enabled
+            && section.disable_fakeip
+            && !matches!(
+                section.action.trim().to_ascii_lowercase().as_str(),
+                "dns" | "direct" | "bypass" | "block" | "reject" | "hosts"
+            )
+    };
+    let condition_ids: HashSet<&str> = store
+        .sections
+        .iter()
+        .filter(|section| needs_fakeip_matchers(section))
+        .flat_map(|section| section.condition_refs.iter().map(String::as_str))
+        .collect();
+
+    let conditions = store
+        .conditions
+        .iter()
+        .filter(|condition| condition_ids.contains(condition.id.as_str()))
+        .map(|condition| crate::store::TrafficCondition {
+            id: condition.id.clone(),
+            enabled: condition.enabled,
+            domains: if condition.domains.is_empty() {
+                Vec::new()
+            } else {
+                vec![String::new()]
+            },
+            user_domains: if condition.user_domains.is_empty() {
+                Vec::new()
+            } else {
+                vec![String::new()]
+            },
+            community_lists: if condition.community_lists.is_empty() {
+                Vec::new()
+            } else {
+                vec![String::new()]
+            },
+            remote_domain_lists: if condition.remote_domain_lists.is_empty() {
+                Vec::new()
+            } else {
+                vec![String::new()]
+            },
+            ..Default::default()
+        })
+        .collect();
+
+    let sections = store
+        .sections
+        .iter()
+        .map(|section| {
+            let include_matchers = needs_fakeip_matchers(section);
+            crate::store::RoutingSection {
+                id: section.id.clone(),
+                enabled: section.enabled,
+                label: section.label.clone(),
+                action: section.action.clone(),
+                connection_type: section.connection_type.clone(),
+                match_all: section.match_all,
+                disable_fakeip: section.disable_fakeip,
+                domains: if include_matchers && !section.domains.is_empty() {
+                    vec![String::new()]
+                } else {
+                    Vec::new()
+                },
+                community_lists: if include_matchers && !section.community_lists.is_empty() {
+                    vec![String::new()]
+                } else {
+                    Vec::new()
+                },
+                rule_set_urls: if include_matchers && !section.rule_set_urls.is_empty() {
+                    vec![String::new()]
+                } else {
+                    Vec::new()
+                },
+                condition_refs: if include_matchers {
+                    section.condition_refs.clone()
+                } else {
+                    Vec::new()
+                },
+                active_selected_tag: section.active_selected_tag.clone(),
+                ..Default::default()
+            }
+        })
+        .collect();
+    let outbound_sources = store
+        .outbound_sources
+        .iter()
+        .map(|source| crate::store::OutboundSource {
+            id: source.id.clone(),
+            enabled: source.enabled,
+            name: source.name.clone(),
+            source_type: source.source_type.clone(),
+            proxy_links: if source.proxy_links.is_empty() {
+                Vec::new()
+            } else {
+                vec![String::new()]
+            },
+            cached_nodes: if source.cached_nodes.is_empty() {
+                Vec::new()
+            } else {
+                vec![Default::default()]
+            },
+            ..Default::default()
+        })
+        .collect();
+
+    #[cfg(feature = "server-inbounds")]
+    let servers = store
+        .servers
+        .iter()
+        .map(|server| crate::store::InboundServer {
+            enabled: server.enabled,
+            ..Default::default()
+        })
+        .collect();
+    #[cfg(not(feature = "server-inbounds"))]
+    let servers = Vec::new();
+
+    let balancers_count = store.balancers.len();
+    let snapshot = RouterStoreData {
+        settings,
+        sections,
+        conditions,
+        outbound_sources,
+        servers,
+        ..RouterStoreData::empty_base()
+    };
+    (snapshot, balancers_count)
+}
+
+#[derive(Debug, Clone, Default)]
+struct DoctorLiveSnapshot {
+    core_running: bool,
+    core_pid: Option<u32>,
+    core_edition: String,
+    core_binary_ok: bool,
+    core_binary_error: String,
+    applied_config_digest: String,
+    config_drift: bool,
+    desired_config_digest: String,
+    last_store_recovery_warning: Option<String>,
+    wan_healthy: bool,
+    wan_fail_streak: u32,
+    wan_probe_ms: u64,
+    nft_table_active: bool,
+    dns_healthy: bool,
+    dns_fail_streak: u32,
+    dns_upstream_errors: u64,
+    fakeip_v4_used: u64,
+    fakeip_v4_cap: u64,
+    fakeip_evictions: u64,
+    core_pressure_level: String,
+    core_fd_open: u64,
+    core_fd_limit: u64,
+    udp_nat_evictions: u64,
+    core_inbound_cap_drops: u64,
+    recent_flight_failures: usize,
+    core_rss_bytes: u64,
+    core_reload_count: u64,
+    dns_probe_ms: u64,
+    udp_nat_active: u64,
+    watchdog_state: String,
+    watchdog_restarts_10m: u32,
+    blackboxes_count: usize,
+    incidents_count: usize,
+    honeypot_hits_count: usize,
+}
+
+impl From<&crate::store::LiveTelemetry> for DoctorLiveSnapshot {
+    fn from(live: &crate::store::LiveTelemetry) -> Self {
+        Self {
+            core_running: live.core_running,
+            core_pid: live.core_pid,
+            core_edition: live.core_edition.clone(),
+            core_binary_ok: live.core_binary_ok,
+            core_binary_error: live.core_binary_error.clone(),
+            applied_config_digest: live.applied_config_digest.clone(),
+            config_drift: live.config_drift,
+            desired_config_digest: live.desired_config_digest.clone(),
+            last_store_recovery_warning: live.last_store_recovery_warning.clone(),
+            wan_healthy: live.wan_healthy,
+            wan_fail_streak: live.wan_fail_streak,
+            wan_probe_ms: live.wan_probe_ms,
+            nft_table_active: live.nft_table_active,
+            dns_healthy: live.dns_healthy,
+            dns_fail_streak: live.dns_fail_streak,
+            dns_upstream_errors: live.dns_upstream_errors,
+            fakeip_v4_used: live.fakeip_v4_used,
+            fakeip_v4_cap: live.fakeip_v4_cap,
+            fakeip_evictions: live.fakeip_evictions,
+            core_pressure_level: live.core_pressure_level.clone(),
+            core_fd_open: live.core_fd_open,
+            core_fd_limit: live.core_fd_limit,
+            udp_nat_evictions: live.udp_nat_evictions,
+            core_inbound_cap_drops: live.core_inbound_cap_drops,
+            recent_flight_failures: live.recent_flight_failures,
+            core_rss_bytes: live.core_rss_bytes,
+            core_reload_count: live.core_reload_count,
+            dns_probe_ms: live.dns_probe_ms,
+            udp_nat_active: live.udp_nat_active,
+            watchdog_state: live.watchdog_state.clone(),
+            watchdog_restarts_10m: live.watchdog_restarts_10m,
+            blackboxes_count: live.blackboxes.len(),
+            incidents_count: live.incidents.len(),
+            honeypot_hits_count: live.honeypot_hits.len(),
+        }
+    }
+}
+
 async fn build_doctor_report(
     state: &Arc<AppState>,
     resolved_bin_path: Option<&str>,
@@ -589,8 +1001,14 @@ async fn build_doctor_report(
     flight_val: Option<Value>,
     failover_val: Option<Value>,
 ) -> DoctorReport {
-    let d = Box::new(state.data.read().await.clone());
-    let live = Box::new(state.live.read().await.clone());
+    let (d, balancers_count) = {
+        let store = state.data.read().await;
+        build_doctor_store_snapshot(&store)
+    };
+    let live = {
+        let live = state.live.read().await;
+        DoctorLiveSnapshot::from(&*live)
+    };
     let pctx = PlatformDoctorContext::detect_live();
     let (odhcpd_present, dhcp_raw, fw4_guard_ok) = if cfg!(windows) || pctx.platform.is_entware() {
         (
@@ -620,9 +1038,12 @@ async fn build_doctor_report(
             };
         (present, raw, guard_ok)
     };
-    assemble_doctor_report_with_platform(
+    let legacy_notrack_active =
+        !pctx.platform.is_entware() && net_stack::legacy_bypass_notrack_active().await;
+    assemble_doctor_report_with_platform_snapshot(
         state,
         &d,
+        balancers_count,
         &live,
         resolved_bin_path,
         health_val,
@@ -632,6 +1053,7 @@ async fn build_doctor_report(
         odhcpd_present,
         &dhcp_raw,
         fw4_guard_ok,
+        legacy_notrack_active,
         &pctx,
     )
 }
@@ -720,6 +1142,89 @@ fn read_inbound_only_wireguard_endpoint_tags(config_path: &str) -> Vec<String> {
     inbound_only_wireguard_endpoint_tags(&config)
 }
 
+/// Selector/URLTest group tag -> member tags from the compiled core config.
+/// Used to tell selector-pool members apart from standalone outbounds so dead
+/// unselected pool members aggregate instead of flooding the report.
+fn read_selector_group_membership(config_path: &str) -> BTreeMap<String, Vec<String>> {
+    let Ok(raw) = std::fs::read_to_string(config_path) else {
+        return BTreeMap::new();
+    };
+    let Ok(config) = serde_json::from_str::<Value>(&raw) else {
+        return BTreeMap::new();
+    };
+    let Some(outbounds) = config.get("outbounds").and_then(Value::as_array) else {
+        return BTreeMap::new();
+    };
+    let mut groups = BTreeMap::new();
+    for ob in outbounds {
+        let kind = ob.get("type").and_then(Value::as_str).unwrap_or("");
+        if !kind.eq_ignore_ascii_case("selector") && !kind.eq_ignore_ascii_case("urltest") {
+            continue;
+        }
+        let Some(tag) = ob.get("tag").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(members) = ob.get("outbounds").and_then(Value::as_array) else {
+            continue;
+        };
+        let list: Vec<String> = members
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect();
+        if !list.is_empty() {
+            groups.insert(tag.to_string(), list);
+        }
+    }
+    groups
+}
+
+/// Tags currently selected by selector/URLTest groups: each group's `selected`
+/// chain is followed to its leaf (at most 8 hops, matching the runtime), plus
+/// the store-level `active_selected_tag` of every section.
+fn collect_active_outbound_tags(
+    health_val: Option<&Value>,
+    d: &RouterStoreData,
+) -> HashSet<String> {
+    let mut selected_by_group: HashMap<String, String> = HashMap::new();
+    if let Some(outbounds) = health_val
+        .and_then(|h| h.get("outbounds"))
+        .and_then(Value::as_array)
+    {
+        for o in outbounds {
+            if let (Some(tag), Some(sel)) = (
+                o.get("tag").and_then(Value::as_str),
+                o.get("selected").and_then(Value::as_str),
+            ) && !tag.is_empty()
+                && !sel.is_empty()
+            {
+                selected_by_group.insert(tag.to_string(), sel.to_string());
+            }
+        }
+    }
+    let resolve_leaf = |start: &str| -> String {
+        let mut cur = start.to_string();
+        for _ in 0..8 {
+            match selected_by_group.get(&cur) {
+                Some(next) if next != &cur => cur = next.clone(),
+                _ => break,
+            }
+        }
+        cur
+    };
+    let mut active: HashSet<String> = HashSet::new();
+    for start in selected_by_group.values() {
+        active.insert(resolve_leaf(start));
+    }
+    for sec in &d.sections {
+        let tag = sec.active_selected_tag.trim();
+        if !tag.is_empty() {
+            active.insert(resolve_leaf(tag));
+        }
+    }
+    active
+}
+
 /// Sum the cumulative counters for upstreams with a recent error. Core's
 /// last-seen timestamp also advances on failed queries.
 fn dns_upstream_error_total(servers: &[Value], now: i64) -> u64 {
@@ -784,8 +1289,48 @@ fn assemble_doctor_report(
         odhcpd_present,
         dhcp_raw,
         fw4_guard_ok,
+        false,
         &pctx,
     )
+}
+
+fn keenetic_hardware_ppe_suspected() -> Option<bool> {
+    #[cfg(target_os = "linux")]
+    {
+        for p in [
+            "/proc/hwnat",
+            "/proc/ppe",
+            "/sys/kernel/debug/hnat/hnat_version",
+            "/sys/kernel/debug/hnat/all_entry",
+        ] {
+            if let Ok(raw) = std::fs::read_to_string(p) {
+                let lc = raw.to_ascii_lowercase();
+                if lc.contains("disable") || lc.contains("ppe=0") || lc.trim() == "0" {
+                    return Some(false);
+                }
+                if lc.contains("enable") || lc.contains("ppe=1") {
+                    return Some(true);
+                }
+            }
+        }
+        if let Ok(mods) = std::fs::read_to_string("/proc/modules") {
+            let has_ppe_mod = mods.lines().any(|line| {
+                let name = line.split_whitespace().next().unwrap_or("");
+                matches!(
+                    name,
+                    "hw_nat" | "mtk_hnat" | "ppe" | "fast_classifier" | "shortcut_fe"
+                )
+            });
+            if has_ppe_mod {
+                return Some(true);
+            }
+        }
+        None
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
 }
 
 #[inline(never)]
@@ -802,6 +1347,44 @@ fn assemble_doctor_report_with_platform(
     odhcpd_present: bool,
     dhcp_raw: &str,
     fw4_guard_ok: bool,
+    legacy_notrack_active: bool,
+    pctx: &PlatformDoctorContext,
+) -> DoctorReport {
+    let live_snapshot = DoctorLiveSnapshot::from(live);
+    assemble_doctor_report_with_platform_snapshot(
+        state,
+        d,
+        d.balancers.len(),
+        &live_snapshot,
+        resolved_bin_path,
+        health_val,
+        anomalies_val,
+        flight_val,
+        failover_val,
+        odhcpd_present,
+        dhcp_raw,
+        fw4_guard_ok,
+        legacy_notrack_active,
+        pctx,
+    )
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn assemble_doctor_report_with_platform_snapshot(
+    state: &Arc<AppState>,
+    d: &RouterStoreData,
+    balancers_count: usize,
+    live: &DoctorLiveSnapshot,
+    resolved_bin_path: Option<&str>,
+    health_val: Option<Value>,
+    anomalies_val: Option<Value>,
+    flight_val: Option<Value>,
+    failover_val: Option<Value>,
+    odhcpd_present: bool,
+    dhcp_raw: &str,
+    fw4_guard_ok: bool,
+    legacy_notrack_active: bool,
     pctx: &PlatformDoctorContext,
 ) -> DoctorReport {
     let inbound_only_wireguard_tags =
@@ -831,11 +1414,51 @@ fn assemble_doctor_report_with_platform(
         .map(|s| (s.id.clone(), s.name.clone()))
         .collect();
     let sources_len = d.outbound_sources.len();
-    let balancers_len = d.balancers.len();
-    let enabled_servers = d.servers.iter().filter(|s| s.enabled).count();
-    let total_servers = d.servers.len();
+    let balancers_len = balancers_count;
+    let (total_servers, enabled_servers) = if crate::store::HAS_SERVER_INBOUNDS {
+        d.preserved_servers_counts()
+    } else {
+        (0, 0)
+    };
     let sys = sys_info::collect_host_info();
-    let checks_total = 16usize;
+    let checks_total = 17usize;
+
+    if crate::store::HAS_SERVER_INBOUNDS
+        && enabled_servers > 0
+        && live.core_running
+        && live.core_edition == "light"
+    {
+        findings.push(DoctorFinding {
+            id: "core_edition_mismatch".to_string(),
+            severity: "warning".to_string(),
+            subsystem: "core".to_string(),
+            title: if en {
+                "tachyon-core Light cannot host inbound servers".to_string()
+            } else {
+                "Установлено ядро tachyon-core Light — серверные инбаунды недоступны".to_string()
+            },
+            detail: if en {
+                format!(
+                    "{enabled_servers} inbound server(s) are enabled in config, but running tachyon-core edition is light."
+                )
+            } else {
+                format!(
+                    "В конфигурации включены входящие серверы ({enabled_servers}), но запущено ядро tachyon-core редакции light. Переключите ядро на full."
+                )
+            },
+            quick_fix_id: "switch_core_full".to_string(),
+            quick_fix_label: if en {
+                "Switch tachyon-core to Full".to_string()
+            } else {
+                "Переключить tachyon-core на Full".to_string()
+            },
+            evidence: json!({
+                "core_edition": live.core_edition,
+                "enabled_servers": enabled_servers,
+            }),
+            ..Default::default()
+        });
+    }
 
     let eff_bin_path = resolved_bin_path
         .filter(|s| !s.is_empty())
@@ -862,7 +1485,7 @@ fn assemble_doctor_report_with_platform(
     }
 
     // 1. Core process liveness
-    if !live.core_running {
+    if !live.core_running && health_val.is_none() {
         findings.push(DoctorFinding {
             id: "core_stopped".to_string(),
             severity: "critical".to_string(),
@@ -886,6 +1509,12 @@ fn assemble_doctor_report_with_platform(
                 "Запустить tachyon-core"
             }
             .to_string(),
+            evidence: json!({
+                "core_running": live.core_running,
+                "core_pid": live.core_pid,
+                "proxy_mode": proxy_mode,
+                "health_reachable": false,
+            }),
             ..Default::default()
         });
     }
@@ -1082,6 +1711,11 @@ fn assemble_doctor_report_with_platform(
                 "Восстановить сетевой стек"
             }
             .to_string(),
+            evidence: json!({
+                "nft_table_active": live.nft_table_active,
+                "proxy_mode": proxy_mode,
+                "firewall_backend": if is_iptables { "iptables" } else { "nftables" },
+            }),
             ..Default::default()
         });
     }
@@ -1413,6 +2047,20 @@ fn assemble_doctor_report_with_platform(
     }
 
     // 8. Outbound dial errors (DialErrorClass), WireGuard stale handshake, failover & anomalies
+    // Dead members of selector pools that nobody has selected must not produce one
+    // warning each: aggregate them per group and keep per-node findings for the
+    // selected/active node and for outbounds outside any pool.
+    let group_membership = read_selector_group_membership(&d.settings.core_config_path);
+    let mut member_to_group: HashMap<&str, &str> = HashMap::new();
+    for (group, members) in &group_membership {
+        for member in members {
+            member_to_group
+                .entry(member.as_str())
+                .or_insert(group.as_str());
+        }
+    }
+    let active_tags = collect_active_outbound_tags(health_val.as_ref(), d);
+    let mut unselected_dead: BTreeMap<&str, Vec<(&str, &str, u64)>> = BTreeMap::new();
     if let Some(out_arr) = health_val
         .as_ref()
         .and_then(|h| h.get("outbounds"))
@@ -1445,6 +2093,17 @@ fn assemble_doctor_report_with_platform(
                 .and_then(Value::as_str)
                 .unwrap_or("");
             if dial_fail >= 3 && dial_fail > dial_ok {
+                let unselected_pool_member = !active_tags.is_empty()
+                    && !active_tags.contains(tag)
+                    && member_to_group.contains_key(tag);
+                if unselected_pool_member {
+                    let group = member_to_group[tag];
+                    unselected_dead
+                        .entry(group)
+                        .or_default()
+                        .push((tag, err_class, dial_fail));
+                    continue;
+                }
                 let suggested_fix = match err_class {
                     "dns_fail" => "flush_core_dns".to_string(),
                     "quic_timeout" => format!("reset_outbound_pool:{tag}"),
@@ -1509,6 +2168,42 @@ fn assemble_doctor_report_with_platform(
         }
     }
 
+    for (group, dead) in &unselected_dead {
+        let tags: Vec<&str> = dead.iter().map(|(tag, _, _)| *tag).collect();
+        let worst = dead.iter().map(|(_, _, fail)| *fail).max().unwrap_or(0);
+        findings.push(DoctorFinding {
+            id: format!("outbound_pool_unselected_{group}"),
+            severity: "warning".to_string(),
+            subsystem: "outbounds".to_string(),
+            title: if en {
+                format!(
+                    "{} unselected nodes of group \"{group}\" are unreachable ({worst} errors peak)",
+                    tags.len()
+                )
+            } else {
+                format!(
+                    "{} не выбранных узлов группы «{group}» недоступны (пик {worst} отказов)",
+                    tags.len()
+                )
+            },
+            detail: if en {
+                format!(
+                    "These pool members are not selected right now; traffic uses another node: {}.",
+                    tags.join(", ")
+                )
+            } else {
+                format!(
+                    "Эти узлы пула сейчас не выбраны, трафик идёт через другой узел: {}.",
+                    tags.join(", ")
+                )
+            },
+            quick_fix_id: String::new(),
+            quick_fix_label: String::new(),
+            evidence: json!({ "group": group, "nodes": tags, "count": tags.len() }),
+            ..Default::default()
+        });
+    }
+
     if has_true_failover_backup(failover_val.as_ref()) {
         findings.push(DoctorFinding {
             id: "failover_on_backup".to_string(),
@@ -1542,7 +2237,7 @@ fn assemble_doctor_report_with_platform(
                 anom_hosts.len(),
                 top_host
             ),
-            detail: "Фиксируются повторяющиеся отказы соединения в 5-минутном окне.".to_string(),
+            detail: format_anomalies_detail(&anom_hosts),
             quick_fix_id: "capture_blackbox".to_string(),
             quick_fix_label: "Снять дамп Blackbox".to_string(),
             evidence: json!({ "count": anom_hosts.len(), "top": anom_hosts.first() }),
@@ -1633,6 +2328,37 @@ fn assemble_doctor_report_with_platform(
                 "Установить защиту Flow Offloading"
             }
             .to_string(),
+            ..Default::default()
+        });
+    }
+
+    // 10b. Legacy `inet tachyon_raw` notrack table (older builds): untracked BYPASS_FWMARK
+    // sockets lose their replies in fw4, so DNS/DoH/rule-sets/proxy dials time out while WAN works.
+    if legacy_notrack_active {
+        findings.push(DoctorFinding {
+            id: "legacy_bypass_notrack_active".to_string(),
+            severity: "critical".to_string(),
+            subsystem: "firewall".to_string(),
+            title: if en {
+                "Legacy tachyon_raw notrack table breaks core outbound connections"
+            } else {
+                "Устаревшая таблица notrack tachyon_raw обрывает исходящие соединения ядра"
+            }
+            .to_string(),
+            detail: if en {
+                "Table inet tachyon_raw removes conntrack from sockets marked 0x40000000 (BYPASS_FWMARK). fw4 drops the replies as invalid: DNS, DoH, rule-set downloads and all proxy dials fail while WAN itself is healthy. The fix deletes the table and rebuilds the network stack."
+            } else {
+                "Таблица inet tachyon_raw снимает conntrack с сокетов с меткой 0x40000000 (BYPASS_FWMARK). Ответные пакеты fw4 отбрасывает как invalid: DNS, DoH, загрузка rule-set и все прокси-соединения ядра падают, хотя WAN работает. Исправление удаляет таблицу и пересобирает сетевой стек."
+            }
+            .to_string(),
+            quick_fix_id: "heal_network_stack".to_string(),
+            quick_fix_label: if en {
+                "Rebuild network stack"
+            } else {
+                "Пересобрать сетевой стек"
+            }
+            .to_string(),
+            root_cause: true,
             ..Default::default()
         });
     }
@@ -1946,17 +2672,18 @@ fn assemble_doctor_report_with_platform(
                 ..Default::default()
             });
         }
-        let has_diag_issues = !live.nft_table_active
-            || !live.dns_healthy
-            || live.recent_flight_failures > 0
-            || live.anomalies_count > 0
-            || findings
-                .iter()
-                .any(|f| f.severity == "critical" || f.id.starts_with("outbound_"));
-        if pctx.platform.is_keenetic() && proxy_mode == "tproxy" && has_diag_issues {
+        let has_tproxy_hook_issues = !live.nft_table_active
+            || findings.iter().any(|f| {
+                f.severity == "critical" && (f.subsystem == "nftables" || f.subsystem == "routing")
+            });
+        if pctx.platform.is_keenetic()
+            && proxy_mode == "tproxy"
+            && has_tproxy_hook_issues
+            && keenetic_hardware_ppe_suspected() != Some(false)
+        {
             findings.push(DoctorFinding {
                 id: "keenetic_tproxy_ppe_hint".to_string(),
-                severity: "warning".to_string(),
+                severity: "info".to_string(),
                 subsystem: "nftables".to_string(),
                 title: if en {
                     "Keenetic TProxy: verify Hardware NAT acceleration (PPE)"
@@ -1965,16 +2692,9 @@ fn assemble_doctor_report_with_platform(
                 }
                 .to_string(),
                 detail: if en {
-                    "Hardware NAT offloading (PPE) on Keenetic can bypass iptables TPROXY hooks for forwarded flows. Disable hardware PPE acceleration in router settings or switch proxy mode to TUN."
+                    "Hardware NAT offloading (PPE) on Keenetic can bypass iptables TPROXY hooks for forwarded flows. If PPE is already disabled (`no ppe`), ignore this notice; otherwise disable hardware PPE acceleration in router settings or switch proxy mode to TUN."
                 } else {
-                    "Аппаратное ускорение NAT (PPE) на роутерах Keenetic может пропускать транзитные потоки мимо правил iptables TPROXY. Проверьте отключение аппаратного PPE в настройках роутера или переключите режим на TUN."
-                }
-                .to_string(),
-                quick_fix_id: "reconcile_firewall".to_string(),
-                quick_fix_label: if en {
-                    "Reconcile firewall"
-                } else {
-                    "Восстановить правила фаервола"
+                    "Аппаратное ускорение NAT (PPE) на роутерах Keenetic может пропускать транзитные потоки мимо правил iptables TPROXY. Если PPE уже отключено (`no ppe`), просто проигнорируйте эту подсказку; иначе отключите аппаратное PPE в настройках роутера или переключите режим на TUN."
                 }
                 .to_string(),
                 ..Default::default()
@@ -2025,7 +2745,10 @@ fn assemble_doctor_report_with_platform(
         });
     }
 
-    let root_causes = apply_causal_suppression(&mut findings);
+    // Resolving that still answers probes (FakeIP/cache) means partially
+    // unreachable DNS upstreams are not a resolver failure: keep their counters
+    // visible but out of the score.
+    let root_causes = apply_causal_suppression(&mut findings, live.dns_healthy);
     let active_findings_count = findings
         .iter()
         .filter(|f| f.suppressed_by.is_none())
@@ -2222,7 +2945,9 @@ fn assemble_doctor_report_with_platform(
     };
     let dns_status = if live.core_running && !live.dns_healthy && live.dns_fail_streak > 0 {
         "err"
-    } else if dns_upstream_warning || (fip_cap > 0 && fip_used * 100 / fip_cap >= 85) {
+    } else if (dns_upstream_warning && !live.dns_healthy)
+        || (fip_cap > 0 && fip_used * 100 / fip_cap >= 85)
+    {
         "warn"
     } else {
         "ok"
@@ -2562,16 +3287,12 @@ fn assemble_doctor_report_with_platform(
         if en {
             format!(
                 "Blackbox: {} · incidents: {} · honeypot: {}",
-                live.blackboxes.len(),
-                live.incidents.len(),
-                live.honeypot_hits.len()
+                live.blackboxes_count, live.incidents_count, live.honeypot_hits_count
             )
         } else {
             format!(
                 "Blackbox: {} · инцидентов: {} · honeypot: {}",
-                live.blackboxes.len(),
-                live.incidents.len(),
-                live.honeypot_hits.len()
+                live.blackboxes_count, live.incidents_count, live.honeypot_hits_count
             )
         },
         "capture_blackbox",
@@ -2735,6 +3456,31 @@ fn assemble_doctor_report_with_platform(
             "Настроить стек IPv6/DNS"
         },
     ));
+    subsystems.push(make_sub(
+        if en {
+            "17. Bypass-mark conntrack"
+        } else {
+            "17. Conntrack метки bypass"
+        },
+        if legacy_notrack_active { "warn" } else { "ok" },
+        if legacy_notrack_active {
+            if en {
+                "Legacy tachyon_raw notrack table is active"
+            } else {
+                "Активна устаревшая таблица notrack tachyon_raw"
+            }
+        } else if en {
+            "No legacy notrack table interfering with core sockets"
+        } else {
+            "Устаревших notrack-таблиц, ломающих сокеты ядра, нет"
+        },
+        "heal_network_stack",
+        if en {
+            "Rebuild network stack"
+        } else {
+            "Пересобрать сетевой стек"
+        },
+    ));
 
     DoctorReport {
         healthy,
@@ -2848,21 +3594,10 @@ fn qf_capture_blackbox<'a>(
 }
 
 #[inline(never)]
-fn qf_commit_tx(
-    state: &Arc<AppState>,
-    data: Box<RouterStoreData>,
-) -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<()>> + Send + '_>> {
-    Box::pin(async move {
-        transaction::commit_transaction(state, *data).await?;
-        Ok(())
-    })
-}
-
-#[inline(never)]
 fn qf_sync_flow_offload(
-    snap: &RouterStoreData,
+    snapshot: &net_stack::FlowOffloadGuardSnapshot,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>> {
-    Box::pin(net_stack::sync_fw4_flow_offload_guard(snap))
+    Box::pin(net_stack::sync_fw4_flow_offload_guard_snapshot(snapshot))
 }
 
 #[inline(never)]
@@ -2965,7 +3700,7 @@ async fn apply_quick_fix_single(
         }
         "heal_network_stack" | "rebuild_rules" | "reset_firewall" | "reconcile_nftables"
         | "reconcile_firewall" => {
-            let snap = Box::new(state.data.read().await.clone());
+            let snap = Box::new(state.data.read().await.network_stack_projection());
             qf_apply_net_stack(&snap).await?;
             state.live.write().await.nft_table_active = net_stack::check_nft_table_active().await;
             if crate::platform::firewall_kind() == crate::platform::FirewallKind::Iptables {
@@ -3021,7 +3756,7 @@ async fn apply_quick_fix_single(
                         .to_string(),
                 );
             }
-            let snap = Box::new(state.data.read().await.clone());
+            let snap = Box::new(state.data.read().await.network_stack_projection());
             if !cfg!(windows) {
                 if !snap.settings.dont_touch_dhcp {
                     let adguard_mode = Command::new("uci")
@@ -3129,7 +3864,7 @@ async fn apply_quick_fix_single(
             }
             let (wan_ok, rtt_ms) =
                 watchdog::probe_wan_health(&watchdog::default_wan_targets()).await;
-            let snap = Box::new(state.data.read().await.clone());
+            let snap = Box::new(state.data.read().await.network_stack_projection());
             if snap.settings.proxy_mode == "tproxy" {
                 let _ = qf_apply_net_stack(&snap).await;
             }
@@ -3262,8 +3997,15 @@ async fn apply_quick_fix_single(
             Ok("Включена секция адаптивной десинхронизации пакетов".to_string())
         }
         "rollback_known_good" | "fix_uci_config" | "restore_lkg" => {
+            let base_revision = state.data.revision();
             let lkg = Box::new(transaction::load_known_good(&state.lkg_path)?);
-            qf_commit_tx(state, lkg).await?;
+            transaction::commit_transaction_boxed_replacement(
+                state,
+                lkg,
+                base_revision,
+                "rollback",
+            )
+            .await?;
             let _ = qf_core_reload(core).await;
             Ok("Выполнен откат к снимку Last Known Good".to_string())
         }
@@ -3283,8 +4025,11 @@ async fn apply_quick_fix_single(
                         .to_string(),
                 );
             }
-            let store_snapshot = Box::new(state.data.read().await.clone());
-            qf_sync_flow_offload(&store_snapshot).await;
+            let flow_snapshot = {
+                let store = state.data.read().await;
+                net_stack::FlowOffloadGuardSnapshot::from_settings(&store.settings)
+            };
+            qf_sync_flow_offload(&flow_snapshot).await;
             Ok("Защитные правила Flow Offloading (10-tachyon-offload.nft) установлены".to_string())
         }
         "disable_flow_offloading" => {
@@ -3643,7 +4388,58 @@ fn read_firewall_flow_offloading() -> (bool, bool) {
         .unwrap_or((false, false))
 }
 
+#[cfg(feature = "ai-doctor")]
+#[derive(Debug, Clone)]
+struct AiDoctorSnapshot {
+    proxy_mode: String,
+    ai_doctor_provider: String,
+    ai_doctor_model: String,
+    active_sections: Vec<String>,
+    core_rss_bytes: u64,
+    nft_table_active: bool,
+    core_running: bool,
+    core_pid: Option<u32>,
+    core_uptime_secs: u64,
+    active_connections: usize,
+    total_up_bytes: u64,
+    total_down_bytes: u64,
+}
+
+#[cfg(feature = "ai-doctor")]
+async fn build_ai_doctor_snapshot(state: &AppState) -> AiDoctorSnapshot {
+    let (proxy_mode, ai_doctor_provider, ai_doctor_model, active_sections) = {
+        let store = state.data.read().await;
+        (
+            store.settings.proxy_mode.clone(),
+            store.settings.ai_doctor_provider.clone(),
+            store.settings.ai_doctor_model.clone(),
+            store
+                .sections
+                .iter()
+                .filter(|section| section.enabled)
+                .map(|section| format!("{} ({})", section.label, section.connection_type))
+                .collect(),
+        )
+    };
+    let live = state.live.read().await;
+    AiDoctorSnapshot {
+        proxy_mode,
+        ai_doctor_provider,
+        ai_doctor_model,
+        active_sections,
+        core_rss_bytes: live.core_rss_bytes,
+        nft_table_active: live.nft_table_active,
+        core_running: live.core_running,
+        core_pid: live.core_pid,
+        core_uptime_secs: live.core_uptime_secs,
+        active_connections: live.active_connections,
+        total_up_bytes: live.total_up_bytes,
+        total_down_bytes: live.total_down_bytes,
+    }
+}
+
 /// AI Doctor v3.0 with optional live `tachyon-core` health and anomaly probing.
+#[cfg(feature = "ai-doctor")]
 pub async fn run_ai_doctor_with_core(
     state: &Arc<AppState>,
     core: Option<&Arc<CoreManager>>,
@@ -3653,8 +4449,7 @@ pub async fn run_ai_doctor_with_core(
         Some(c) => Box::pin(run_local_doctor_with_core(state, c)).await,
         None => run_local_doctor(state).await,
     };
-    let d = Box::new(state.data.read().await.clone());
-    let live = state.live.read().await.clone();
+    let snapshot = build_ai_doctor_snapshot(state).await;
     let sys = sys_info::collect_host_info();
 
     let query_str = user_query.unwrap_or("Проведи полную диагностику маршрутизации и сети роутера");
@@ -3684,19 +4479,14 @@ pub async fn run_ai_doctor_with_core(
         }));
     }
 
-    let mem_mb = live.core_rss_bytes as f64 / (1024.0 * 1024.0);
-    let active_secs: Vec<String> = d
-        .sections
-        .iter()
-        .filter(|s| s.enabled)
-        .map(|s| format!("{} ({})", s.label, s.connection_type))
-        .collect();
+    let mem_mb = snapshot.core_rss_bytes as f64 / (1024.0 * 1024.0);
+    let active_secs = &snapshot.active_sections;
 
     let is_iptables = crate::platform::firewall_kind() == crate::platform::FirewallKind::Iptables;
     let fw_diag = if is_iptables {
         format!(
             "iptables `TACHYON_*`: {}",
-            if live.nft_table_active {
+            if snapshot.nft_table_active {
                 "активны"
             } else {
                 "не активны"
@@ -3705,7 +4495,7 @@ pub async fn run_ai_doctor_with_core(
     } else {
         format!(
             "nftables `inet TachyonTable`: {}",
-            if live.nft_table_active {
+            if snapshot.nft_table_active {
                 "активна"
             } else {
                 "не активна"
@@ -3721,17 +4511,18 @@ pub async fn run_ai_doctor_with_core(
          - **Запрос**: _{}_\n\n\
          #### Анализ и рекомендации\n\
          {}\n",
-        if live.core_running {
+        if snapshot.core_running {
             "РАБОТАЕТ"
         } else {
             "ОСТАНОВЛЕНО"
         },
-        live.core_pid
+        snapshot
+            .core_pid
             .map(|p| p.to_string())
             .unwrap_or_else(|| "—".to_string()),
-        live.core_uptime_secs,
+        snapshot.core_uptime_secs,
         mem_mb,
-        d.settings.proxy_mode,
+        snapshot.proxy_mode,
         fw_diag,
         active_secs.len(),
         if active_secs.is_empty() {
@@ -3739,9 +4530,9 @@ pub async fn run_ai_doctor_with_core(
         } else {
             active_secs.join(", ")
         },
-        live.active_connections,
-        live.total_up_bytes,
-        live.total_down_bytes,
+        snapshot.active_connections,
+        snapshot.total_up_bytes,
+        snapshot.total_down_bytes,
         crypto_gen::redact_string(query_str),
         if report.findings.is_empty() {
             "Критических сбоев не обнаружено. Конфигурация секций, DNS FakeIP (`198.18.0.0/15`) и балансировщиков согласована.".to_string()
@@ -3765,8 +4556,8 @@ pub async fn run_ai_doctor_with_core(
 
     json!({
         "ok": true,
-        "provider": d.settings.ai_doctor_provider,
-        "model": d.settings.ai_doctor_model,
+        "provider": snapshot.ai_doctor_provider,
+        "model": snapshot.ai_doctor_model,
         "healthy": report.healthy,
         "analysis": analysis_text,
         "recommendations": recommendations,
@@ -3780,6 +4571,7 @@ pub async fn run_ai_doctor_with_core(
 }
 
 /// Built-in Knowledge Base RAG search (`/api/agent/v1/docs/search`).
+#[cfg(feature = "ai-doctor")]
 pub fn search_knowledge_docs(query: &str) -> Vec<Value> {
     let docs: [(&str, &str, &str, &str); 22] = [
         (
@@ -4106,6 +4898,7 @@ fn client_matches_entry(
 }
 
 /// Trace packet route across `RouterStoreData` (`route_explain`).
+#[cfg(test)]
 pub fn explain_route(
     store: &RouterStoreData,
     client_ip: &str,
@@ -4115,6 +4908,159 @@ pub fn explain_route(
 ) -> RouteExplainResult {
     let mac_table = load_system_mac_ip_table();
     explain_route_with_mac_table(store, client_ip, target, port, protocol, &mac_table)
+}
+
+/// Build a route-only snapshot so route explanation never holds the global state lock
+/// while reading rule-set files. Only fields consumed by the route matcher are copied; runtime
+/// telemetry, subscriptions, credentials, history and unrelated UI state are deliberately omitted.
+pub(crate) fn route_explain_snapshot(store: &RouterStoreData) -> RouterStoreData {
+    let settings = crate::store::GlobalSettings {
+        lang: store.settings.lang.clone(),
+        routing_strategy: store.settings.routing_strategy.clone(),
+        default_tunnel_section: store.settings.default_tunnel_section.clone(),
+        dns_strategy: store.settings.dns_strategy.clone(),
+        entware_dns_mode: store.settings.entware_dns_mode.clone(),
+        entware_dns_port: store.settings.entware_dns_port,
+        excluded_ips: store.settings.excluded_ips.clone(),
+        fakeip_enabled: store.settings.fakeip_enabled,
+        fakeip_inet4_range: store.settings.fakeip_inet4_range.clone(),
+        fakeip_inet6_range: store.settings.fakeip_inet6_range.clone(),
+        emergency_direct_bypass: store.settings.emergency_direct_bypass,
+        ..crate::store::GlobalSettings::projection_base()
+    };
+
+    let sections = store
+        .sections
+        .iter()
+        .map(|section| crate::store::RoutingSection {
+            id: section.id.clone(),
+            enabled: section.enabled,
+            label: section.label.clone(),
+            connection_type: section.connection_type.clone(),
+            action: section.action.clone(),
+            condition_refs: section.condition_refs.clone(),
+            match_all: section.match_all,
+            outbound_source_refs: section.outbound_source_refs.clone(),
+            balancer_refs: section.balancer_refs.clone(),
+            community_lists: section.community_lists.clone(),
+            community_subnets: section.community_subnets,
+            rule_set_urls: section.rule_set_urls.clone(),
+            rule_set_with_subnets: section.rule_set_with_subnets.clone(),
+            domain_ip_lists: section.domain_ip_lists.clone(),
+            domains: section.domains.clone(),
+            user_domains: section.user_domains.clone(),
+            exclude_domains: section.exclude_domains.clone(),
+            user_subnets: section.user_subnets.clone(),
+            exclude_subnets: section.exclude_subnets.clone(),
+            geoip_codes: section.geoip_codes.clone(),
+            geoip_mode: section.geoip_mode.clone(),
+            geosite_codes: section.geosite_codes.clone(),
+            source_ip_cidr: section.source_ip_cidr.clone(),
+            fully_routed_ips: section.fully_routed_ips.clone(),
+            excluded_ips: section.excluded_ips.clone(),
+            ports: section.ports.clone(),
+            source_ports: section.source_ports.clone(),
+            exclude_ports: section.exclude_ports.clone(),
+            protocol: section.protocol.clone(),
+            dscp: section.dscp.clone(),
+            fail_policy: section.fail_policy.clone(),
+            ..Default::default()
+        })
+        .collect();
+
+    let conditions = store
+        .conditions
+        .iter()
+        .map(|condition| crate::store::TrafficCondition {
+            id: condition.id.clone(),
+            enabled: condition.enabled,
+            name: condition.name.clone(),
+            condition_type: condition.condition_type.clone(),
+            children: condition.children.clone(),
+            community_lists: condition.community_lists.clone(),
+            community_subnets: condition.community_subnets,
+            domains: condition.domains.clone(),
+            user_domains: condition.user_domains.clone(),
+            exclude_domains: condition.exclude_domains.clone(),
+            user_subnets: condition.user_subnets.clone(),
+            client_ips: condition.client_ips.clone(),
+            exclude_client_ips: condition.exclude_client_ips.clone(),
+            ports: condition.ports.clone(),
+            l4_proto: condition.l4_proto.clone(),
+            geosite_codes: condition.geosite_codes.clone(),
+            rule_set: condition.rule_set.clone(),
+            rule_set_with_subnets: condition.rule_set_with_subnets.clone(),
+            domain_ip_lists: condition.domain_ip_lists.clone(),
+            source_macs: condition.source_macs.clone(),
+            invert: condition.invert,
+            ..Default::default()
+        })
+        .collect();
+
+    let balancers = store
+        .balancers
+        .iter()
+        .map(|balancer| crate::store::BalancerConfig {
+            id: balancer.id.clone(),
+            ..Default::default()
+        })
+        .collect();
+
+    #[cfg(feature = "parental")]
+    let profiles = store
+        .profiles
+        .iter()
+        .map(|profile| crate::store::ParentalProfile {
+            id: profile.id.clone(),
+            enabled: profile.enabled,
+            label: profile.label.clone(),
+            device_ips: profile.device_ips.clone(),
+            blocked_domains: profile.blocked_domains.clone(),
+            ..Default::default()
+        })
+        .collect();
+
+    #[cfg(not(feature = "parental"))]
+    let profiles = Vec::new();
+
+    RouterStoreData {
+        settings,
+        sections,
+        conditions,
+        balancers,
+        profiles,
+        // Default imports legacy router files and applies migrations; a route projection must be inert.
+        ..RouterStoreData::empty_base()
+    }
+}
+
+/// Capture only route-matching inputs while holding the canonical store read lock.
+/// The returned projection is detached before rule-set, ARP, IPv6 or Core I/O begins.
+pub(crate) async fn route_explain_snapshot_from_state(
+    state: &crate::store::AppState,
+) -> RouterStoreData {
+    let store = state.data.read().await;
+    route_explain_snapshot(&store)
+}
+
+/// Explain a route from live state without cloning the full store.
+///
+/// Read system ARP/lease inputs first, then copy only route-relevant fields under the
+/// store lock. Drop the guard before route analysis: rule-set matching performs filesystem I/O.
+#[cfg(feature = "mcp")]
+// The production MCP dispatcher calls this path; the unit-test binary does not
+// exercise the HTTP/MCP entrypoint, so this helper is intentionally test-unused.
+#[cfg(feature = "mcp")]
+pub(crate) async fn explain_route_from_state(
+    state: &AppState,
+    client_ip: &str,
+    target: &str,
+    port: u16,
+    protocol: &str,
+) -> RouteExplainResult {
+    let mac_table = load_system_mac_ip_table_async().await;
+    let snapshot = route_explain_snapshot_from_state(state).await;
+    explain_route_with_mac_table(&snapshot, client_ip, target, port, protocol, &mac_table)
 }
 
 fn domain_matches_excluded_token(target_lower: &str, raw_rule: &str) -> bool {
@@ -4146,7 +5092,10 @@ fn domain_matches_excluded_token(target_lower: &str, raw_rule: &str) -> bool {
             .trim()
             .trim_start_matches("*.")
             .trim_start_matches('.');
-        !dom.is_empty() && (target_lower == dom || target_lower.ends_with(&format!(".{dom}")))
+        let norm_dom = crate::config_gen::normalize_domain_ascii(dom);
+        let norm_target = crate::config_gen::normalize_domain_ascii(target_lower);
+        !norm_dom.is_empty()
+            && (norm_target == norm_dom || norm_target.ends_with(&format!(".{norm_dom}")))
     }
 }
 
@@ -4165,7 +5114,10 @@ pub fn normalize_route_target(raw: &str, default_port: u16) -> (String, u16) {
         "socks5://",
         "socks://",
     ] {
-        if s.len() >= scheme.len() && s[..scheme.len()].eq_ignore_ascii_case(scheme) {
+        if s.as_bytes()
+            .get(..scheme.len())
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(scheme.as_bytes()))
+        {
             s = &s[scheme.len()..];
             break;
         }
@@ -4333,7 +5285,7 @@ fn explain_route_with_mac_table(
     } else {
         norm_target
     };
-    let target_lower = effective_target.to_ascii_lowercase();
+    let target_lower = crate::config_gen::normalize_domain_ascii(&effective_target);
     let proto_lower = protocol.trim().to_ascii_lowercase();
     let resolved_client_mac = mac_table.resolve_client_mac(client_ip);
     let is_local_ip = is_private_or_local_target_ip(&effective_target, &store.settings);
@@ -4414,6 +5366,7 @@ fn explain_route_with_mac_table(
     }
 
     // Check parental profiles first
+    #[cfg(feature = "parental")]
     for prof in store.profiles.iter().filter(|p| p.enabled) {
         if prof.device_ips.iter().any(|ip| {
             client_matches_entry(ip, client_ip, resolved_client_mac.as_deref(), mac_table)
@@ -4458,6 +5411,88 @@ fn explain_route_with_mac_table(
         }
     }
 
+    // DNS sections emit domain-only `direct` routing rules before all other section rules.
+    // Check them first so that a domain in a DNS section is not incorrectly attributed to a
+    // later proxy catch-all section whose IP-based rule-set might match the resolved address.
+    for sec in store.sections.iter().filter(|s| s.enabled) {
+        if sec.action != "dns" && sec.connection_type != "dns" {
+            continue;
+        }
+        if effective_target.parse::<std::net::IpAddr>().is_ok() {
+            continue;
+        }
+        // Collect domains from inline fields and condition_refs (non-inverted only).
+        let mut dns_sec_domains: Vec<&str> = Vec::new();
+        for d in sec.user_domains.iter().chain(sec.domains.iter()) {
+            let t = d.trim();
+            if !t.is_empty() {
+                dns_sec_domains.push(t);
+            }
+        }
+        for cref in &sec.condition_refs {
+            if let Some(cond) = store.conditions.iter().find(|c| c.id == *cref) {
+                if !cond.enabled || cond.invert {
+                    continue;
+                }
+                for d in cond.user_domains.iter().chain(cond.domains.iter()) {
+                    let t = d.trim();
+                    if !t.is_empty() {
+                        dns_sec_domains.push(t);
+                    }
+                }
+            }
+        }
+        let matched_dns_sec = dns_sec_domains.iter().any(|d| {
+            let raw = d.trim_start_matches("full:");
+            target_lower == raw.to_ascii_lowercase()
+                || target_lower.ends_with(&format!(".{}", raw.to_ascii_lowercase()))
+        });
+        if matched_dns_sec {
+            let reason = if en {
+                format!(
+                    "Domain '{effective_target}' is in DNS section \"{}\"; routed direct with custom DNS resolver",
+                    sec.label
+                )
+            } else {
+                format!(
+                    "Домен '{effective_target}' находится в DNS-секции «{}»; маршрут direct с кастомным резолвером",
+                    sec.label
+                )
+            };
+            steps.push(if en {
+                format!(
+                    "3. Domain matched DNS section \"{}\" -> DIRECT (custom DNS)",
+                    sec.label
+                )
+            } else {
+                format!(
+                    "3. Домен совпал с DNS-секцией «{}» → НАПРЯМУЮ (кастомный DNS)",
+                    sec.label
+                )
+            });
+            return RouteExplainResult {
+                client_ip: client_ip.to_string(),
+                target: effective_target,
+                port: eff_port,
+                protocol: proto_lower,
+                matched_section_id: sec.id.clone(),
+                matched_section_label: sec.label.clone(),
+                matched_section: sec.label.clone(),
+                matched_condition_id: "dns_section_domain".to_string(),
+                matched_reason: reason,
+                resolved_outbound: "direct".to_string(),
+                selected_outbound: "direct".to_string(),
+                dns_strategy: format!("custom DNS via section \"{}\"", sec.label),
+                connection_type: "direct".to_string(),
+                trace_steps: steps.clone(),
+                steps,
+            };
+        }
+    }
+
+    // Запоминаем первое условие, чьи списки прочитать не удалось: без этого
+    // финальный fallback не имеет права утверждать определённый «direct».
+    let mut undetermined_reason: Option<String> = None;
     for sec in store.sections.iter().filter(|s| s.enabled) {
         if sec.action == "dns" || sec.connection_type == "dns" {
             continue;
@@ -4543,48 +5578,54 @@ fn explain_route_with_mac_table(
             let Some(cond) = store.conditions.iter().find(|c| &c.id == cref && c.enabled) else {
                 continue;
             };
-            if let Some(reason) =
-                match_condition_against_target_with_table(cond, &store.conditions, &match_ctx)
-            {
-                steps.push(if en {
-                    format!(
-                        "3. Matched condition \"{}\" ({reason}) in section \"{}\"",
-                        cond.name, sec.label
-                    )
-                } else {
-                    format!(
-                        "3. Совпадение с условием «{}» ({reason}) в секции «{}»",
-                        cond.name, sec.label
-                    )
-                });
-                steps.push(if en {
-                    format!(
-                        "4. Outbound handler: {resolved_out} ({})",
-                        sec.connection_type
-                    )
-                } else {
-                    format!(
-                        "4. Выходной обработчик: {resolved_out} ({})",
-                        sec.connection_type
-                    )
-                });
-                return RouteExplainResult {
-                    client_ip: client_ip.to_string(),
-                    target: effective_target,
-                    port: eff_port,
-                    protocol: proto_lower,
-                    matched_section_id: sec.id.clone(),
-                    matched_section_label: sec.label.clone(),
-                    matched_section: sec.label.clone(),
-                    matched_condition_id: cond.id.clone(),
-                    matched_reason: reason,
-                    resolved_outbound: resolved_out.clone(),
-                    selected_outbound: resolved_out,
-                    dns_strategy,
-                    connection_type: sec.connection_type.clone(),
-                    trace_steps: steps.clone(),
-                    steps,
-                };
+            match match_condition_against_target_with_table(cond, &store.conditions, &match_ctx) {
+                Some(ConditionMatch::Undetermined(reason)) => {
+                    if undetermined_reason.is_none() {
+                        undetermined_reason = Some(reason);
+                    }
+                }
+                Some(ConditionMatch::Matched(reason)) => {
+                    steps.push(if en {
+                        format!(
+                            "3. Matched condition \"{}\" ({reason}) in section \"{}\"",
+                            cond.name, sec.label
+                        )
+                    } else {
+                        format!(
+                            "3. Совпадение с условием «{}» ({reason}) в секции «{}»",
+                            cond.name, sec.label
+                        )
+                    });
+                    steps.push(if en {
+                        format!(
+                            "4. Outbound handler: {resolved_out} ({})",
+                            sec.connection_type
+                        )
+                    } else {
+                        format!(
+                            "4. Выходной обработчик: {resolved_out} ({})",
+                            sec.connection_type
+                        )
+                    });
+                    return RouteExplainResult {
+                        client_ip: client_ip.to_string(),
+                        target: effective_target,
+                        port: eff_port,
+                        protocol: proto_lower,
+                        matched_section_id: sec.id.clone(),
+                        matched_section_label: sec.label.clone(),
+                        matched_section: sec.label.clone(),
+                        matched_condition_id: cond.id.clone(),
+                        matched_reason: reason,
+                        resolved_outbound: resolved_out.clone(),
+                        selected_outbound: resolved_out,
+                        dns_strategy,
+                        connection_type: sec.connection_type.clone(),
+                        trace_steps: steps.clone(),
+                        steps,
+                    };
+                }
+                None => {}
             }
         }
 
@@ -4671,45 +5712,52 @@ fn explain_route_with_mac_table(
             l4_proto: inline_l4_proto,
             ..Default::default()
         };
-        if let Some(reason) =
-            match_condition_against_target_with_table(&inline_cond, &store.conditions, &match_ctx)
+        match match_condition_against_target_with_table(&inline_cond, &store.conditions, &match_ctx)
         {
-            steps.push(if en {
-                format!("3. Matched section \"{}\" rules ({reason})", sec.label)
-            } else {
-                format!(
-                    "3. Совпадение с правилами секции «{}» ({reason})",
-                    sec.label
-                )
-            });
-            steps.push(if en {
-                format!(
-                    "4. Outbound handler: {resolved_out} ({})",
-                    sec.connection_type
-                )
-            } else {
-                format!(
-                    "4. Выходной обработчик: {resolved_out} ({})",
-                    sec.connection_type
-                )
-            });
-            return RouteExplainResult {
-                client_ip: client_ip.to_string(),
-                target: effective_target,
-                port: eff_port,
-                protocol: proto_lower,
-                matched_section_id: sec.id.clone(),
-                matched_section_label: sec.label.clone(),
-                matched_section: sec.label.clone(),
-                matched_condition_id: sec.id.clone(),
-                matched_reason: reason,
-                resolved_outbound: resolved_out.clone(),
-                selected_outbound: resolved_out,
-                dns_strategy,
-                connection_type: sec.connection_type.clone(),
-                trace_steps: steps.clone(),
-                steps,
-            };
+            Some(ConditionMatch::Undetermined(reason)) => {
+                if undetermined_reason.is_none() {
+                    undetermined_reason = Some(reason);
+                }
+            }
+            Some(ConditionMatch::Matched(reason)) => {
+                steps.push(if en {
+                    format!("3. Matched section \"{}\" rules ({reason})", sec.label)
+                } else {
+                    format!(
+                        "3. Совпадение с правилами секции «{}» ({reason})",
+                        sec.label
+                    )
+                });
+                steps.push(if en {
+                    format!(
+                        "4. Outbound handler: {resolved_out} ({})",
+                        sec.connection_type
+                    )
+                } else {
+                    format!(
+                        "4. Выходной обработчик: {resolved_out} ({})",
+                        sec.connection_type
+                    )
+                });
+                return RouteExplainResult {
+                    client_ip: client_ip.to_string(),
+                    target: effective_target,
+                    port: eff_port,
+                    protocol: proto_lower,
+                    matched_section_id: sec.id.clone(),
+                    matched_section_label: sec.label.clone(),
+                    matched_section: sec.label.clone(),
+                    matched_condition_id: sec.id.clone(),
+                    matched_reason: reason,
+                    resolved_outbound: resolved_out.clone(),
+                    selected_outbound: resolved_out,
+                    dns_strategy,
+                    connection_type: sec.connection_type.clone(),
+                    trace_steps: steps.clone(),
+                    steps,
+                };
+            }
+            None => {}
         }
 
         let is_empty_catch_all =
@@ -4878,6 +5926,34 @@ fn explain_route_with_mac_table(
         }
     }
 
+    // Какие-то условия ссылаются на списки, содержимое которых прочитать не удалось:
+    // утверждать определённый Direct в этом случае нельзя.
+    if let Some(reason) = undetermined_reason {
+        steps.push(format!("3. {reason}"));
+        let sec_label = if en {
+            "Undetermined (Unknown)"
+        } else {
+            "Неопределено (Unknown)"
+        };
+        return RouteExplainResult {
+            client_ip: client_ip.to_string(),
+            target: effective_target,
+            port: eff_port,
+            protocol: proto_lower,
+            matched_section_id: "unknown".to_string(),
+            matched_section_label: sec_label.to_string(),
+            matched_section: sec_label.to_string(),
+            matched_condition_id: "unknown".to_string(),
+            matched_reason: reason,
+            resolved_outbound: "direct".to_string(),
+            selected_outbound: "direct".to_string(),
+            dns_strategy: "system (77.88.8.8)".to_string(),
+            connection_type: "direct".to_string(),
+            trace_steps: steps.clone(),
+            steps,
+        };
+    }
+
     steps.push(if en {
         "3. No section rules matched -> fallback route (route.final = direct)".to_string()
     } else {
@@ -5042,7 +6118,7 @@ fn match_list_tag_against_domain(tag_lower: &str, target_lower: &str) -> bool {
             "cloudflare-dns.com",
             "one.one.one.one",
         ]),
-        "russia_inside" | "ru" | "category-gov-ru" => {
+        "ru" | "category-gov-ru" | "ru_whitelist" | "ru_only_inside" | "ru_domains" => {
             has(&[
                 "ya.ru",
                 "yandex.ru",
@@ -5096,6 +6172,164 @@ fn check_community_ip_match_in_dirs(
     false
 }
 
+/// Результат сопоставления одного условия с целью.
+enum ConditionMatch {
+    /// Условие совпало (строка — причина для трассировки).
+    Matched(String),
+    /// Содержимое одного из списков условия прочитать не удалось — исход неопределённый.
+    Undetermined(String),
+}
+
+/// Результат проверки содержимого списка правил по файлам на диске.
+enum ListContent {
+    /// Содержимое прочитано, цель найдена.
+    Matched,
+    /// Содержимое прочитано, совпадений нет.
+    NotMatched,
+    /// Содержимое прочитать не удалось (файл отсутствует либо бинарный формат без парсера).
+    Unavailable,
+}
+
+/// Candidate files for a rule-set token: an explicit path wins outright, otherwise the
+/// bare name is looked up in the known ruleset directories (`.lst` text and JSON rulesets).
+fn rule_set_content_files(clean: &str, dirs: &[std::path::PathBuf]) -> Vec<std::path::PathBuf> {
+    if crate::config_gen::is_remote_ruleset_url(clean) {
+        return Vec::new();
+    }
+    if clean.contains('/') || clean.contains('\\') {
+        return vec![std::path::PathBuf::from(clean)];
+    }
+    let mut stems: Vec<String> = Vec::new();
+    for base in [clean, clean.strip_prefix("trs-").unwrap_or(clean)] {
+        for stem in [base.to_string(), format!("community-{base}")] {
+            if !stem.is_empty() && !stems.contains(&stem) {
+                stems.push(stem);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for dir in dirs {
+        for stem in &stems {
+            for name in [
+                format!("{stem}.lst"),
+                format!("{stem}-ruleset.json"),
+                format!("{stem}.json"),
+            ] {
+                let p = dir.join(name);
+                if !out.contains(&p) {
+                    out.push(p);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Match a parsed ruleset JSON (`rules` array / `domain` / `domain_suffix` keys) against the target.
+fn json_rules_match_target(v: &serde_json::Value, target_lower: &str, is_ip: bool) -> bool {
+    if is_ip {
+        return false;
+    }
+    if let Some(rules) = v.get("rules").and_then(serde_json::Value::as_array) {
+        return rules
+            .iter()
+            .any(|r| json_rules_match_target(r, target_lower, is_ip));
+    }
+    if let Some(entries) = v.get("domain_suffix").and_then(serde_json::Value::as_array)
+        && entries
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .any(|e| domain_matches_excluded_token(target_lower, e))
+    {
+        return true;
+    }
+    if let Some(entries) = v
+        .get("domain_keyword")
+        .and_then(serde_json::Value::as_array)
+        && entries
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .any(|e| {
+                let kw = e.trim().to_ascii_lowercase();
+                !kw.is_empty() && target_lower.contains(&kw)
+            })
+    {
+        return true;
+    }
+    if let Some(entries) = v.get("domain").and_then(serde_json::Value::as_array) {
+        return entries
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .any(|e| {
+                let d = e.trim().trim_start_matches('.').to_ascii_lowercase();
+                !d.is_empty() && target_lower == d
+            });
+    }
+    false
+}
+
+/// Check the actual content of a rule-set (`.lst` text or `*-ruleset.json`) for the target.
+/// Binary `.trs`/`.srs` have no parser here, so such a list yields [`ListContent::Unavailable`].
+fn check_rule_set_list_content(
+    clean: &str,
+    target_lower: &str,
+    dirs: &[std::path::PathBuf],
+) -> ListContent {
+    let is_ip = target_lower.parse::<std::net::IpAddr>().is_ok();
+    let mut readable = false;
+    let mut unreadable = false;
+    for path in rule_set_content_files(clean, dirs) {
+        if !path.is_file() {
+            continue;
+        }
+        let ext = path
+            .extension()
+            .map(|e| e.to_ascii_lowercase().to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if ext == "trs" || ext == "srs" {
+            // бинарный формат: парсера содержимого в панели нет
+            unreadable = true;
+            continue;
+        }
+        let raw = match std::fs::read_to_string(&path) {
+            Ok(raw) => raw,
+            Err(_) => {
+                unreadable = true;
+                continue;
+            }
+        };
+        if ext == "json" {
+            match serde_json::from_str::<serde_json::Value>(&raw) {
+                Ok(v) => {
+                    readable = true;
+                    if json_rules_match_target(&v, target_lower, is_ip) {
+                        return ListContent::Matched;
+                    }
+                }
+                Err(_) => unreadable = true,
+            }
+            continue;
+        }
+        readable = true;
+        let matched = if is_ip {
+            crate::config_gen::parse_valid_cidr_list(&raw)
+                .iter()
+                .any(|cidr| crate::store::ip_in_cidr(target_lower, cidr))
+        } else {
+            raw.lines()
+                .any(|line| domain_matches_excluded_token(target_lower, line))
+        };
+        if matched {
+            return ListContent::Matched;
+        }
+    }
+    if readable && !unreadable {
+        ListContent::NotMatched
+    } else {
+        ListContent::Unavailable
+    }
+}
+
 fn default_community_subnet_dirs() -> Vec<std::path::PathBuf> {
     let mut dirs: Vec<std::path::PathBuf> = Vec::new();
     for env_key in ["TMP_RULESET_FOLDER", "TACHYON_RULESETS_DIR"] {
@@ -5130,7 +6364,10 @@ fn match_condition_community_lists_in_dirs(
     target_lower: &str,
     dirs: &[std::path::PathBuf],
 ) -> Option<String> {
-    match_condition_community_lists_in_dirs_lang(cond, target_lower, dirs, false)
+    match match_condition_community_lists_in_dirs_lang(cond, target_lower, dirs, false)? {
+        ConditionMatch::Matched(reason) => Some(reason),
+        ConditionMatch::Undetermined(_) => None,
+    }
 }
 
 fn match_condition_community_lists_in_dirs_lang(
@@ -5138,7 +6375,7 @@ fn match_condition_community_lists_in_dirs_lang(
     target_lower: &str,
     dirs: &[std::path::PathBuf],
     en: bool,
-) -> Option<String> {
+) -> Option<ConditionMatch> {
     for list in &cond.community_lists {
         let ll = list.trim().to_ascii_lowercase();
         if !ll.is_empty()
@@ -5146,14 +6383,15 @@ fn match_condition_community_lists_in_dirs_lang(
                 || (cond.community_subnets
                     && check_community_ip_match_in_dirs(target_lower, &ll, dirs)))
         {
-            return Some(if en {
+            return Some(ConditionMatch::Matched(if en {
                 format!("Community list trs-{list} in condition \"{}\"", cond.name)
             } else {
                 format!("Список сообщества trs-{list} в условии «{}»", cond.name)
-            });
+            }));
         }
     }
 
+    let mut unverified: Option<String> = None;
     for rset in cond
         .rule_set
         .iter()
@@ -5161,20 +6399,51 @@ fn match_condition_community_lists_in_dirs_lang(
         .chain(cond.domain_ip_lists.iter())
     {
         let clean = rset.trim();
+        if clean.is_empty() {
+            continue;
+        }
         if crate::config_gen::is_community_list_token(clean) {
             let ll = clean.to_ascii_lowercase();
             if match_list_tag_against_domain(&ll, target_lower)
                 || check_community_ip_match_in_dirs(target_lower, &ll, dirs)
             {
-                return Some(if en {
+                return Some(ConditionMatch::Matched(if en {
                     format!("Rule set {clean} in condition \"{}\"", cond.name)
                 } else {
                     format!("Набор правил {clean} в условии «{}»", cond.name)
-                });
+                }));
+            }
+        }
+        // Сверяем содержимое списка (а не только имя), как это делает ядро.
+        match check_rule_set_list_content(clean, target_lower, dirs) {
+            ListContent::Matched => {
+                return Some(ConditionMatch::Matched(if en {
+                    format!(
+                        "Rule set {clean} matched by list content in condition \"{}\"",
+                        cond.name
+                    )
+                } else {
+                    format!(
+                        "Набор правил {clean} совпал по содержимому списка в условии «{}»",
+                        cond.name
+                    )
+                }));
+            }
+            ListContent::NotMatched => {}
+            ListContent::Unavailable => {
+                if unverified.is_none() {
+                    unverified = Some(clean.to_string());
+                }
             }
         }
     }
-    None
+    unverified.map(|name| {
+        ConditionMatch::Undetermined(if en {
+            format!("Content of list {name} is unavailable — result is undetermined")
+        } else {
+            format!("Содержимое списка {name} недоступно — результат неопределённый")
+        })
+    })
 }
 
 struct RouteMatchTarget<'a> {
@@ -5191,40 +6460,53 @@ fn match_condition_against_target_with_table(
     cond: &crate::store::TrafficCondition,
     all_conditions: &[crate::store::TrafficCondition],
     ctx: &RouteMatchTarget<'_>,
-) -> Option<String> {
+) -> Option<ConditionMatch> {
     match cond.condition_type.as_str() {
         "all" if !cond.children.is_empty() => {
             let mut matched_reasons = Vec::new();
+            let mut undetermined: Option<String> = None;
             for cid in &cond.children {
                 let child = all_conditions.iter().find(|c| c.id == *cid && c.enabled)?;
-                let reason = match_condition_against_target_with_table(child, all_conditions, ctx)?;
-                matched_reasons.push(reason);
-            }
-            return Some(matched_reasons.join(" AND "));
-        }
-        "any" if !cond.children.is_empty() => {
-            for cid in &cond.children {
-                if let Some(child) = all_conditions.iter().find(|c| c.id == *cid && c.enabled)
-                    && let Some(reason) =
-                        match_condition_against_target_with_table(child, all_conditions, ctx)
-                {
-                    return Some(reason);
+                match match_condition_against_target_with_table(child, all_conditions, ctx)? {
+                    ConditionMatch::Matched(reason) => matched_reasons.push(reason),
+                    ConditionMatch::Undetermined(reason) => undetermined = Some(reason),
                 }
             }
-            return None;
+            // Пока хоть один вложенный список не прочитан, совпадение не подтверждено.
+            if let Some(reason) = undetermined {
+                return Some(ConditionMatch::Undetermined(reason));
+            }
+            return Some(ConditionMatch::Matched(matched_reasons.join(" AND ")));
+        }
+        "any" if !cond.children.is_empty() => {
+            let mut undetermined: Option<String> = None;
+            for cid in &cond.children {
+                if let Some(child) = all_conditions.iter().find(|c| c.id == *cid && c.enabled) {
+                    match match_condition_against_target_with_table(child, all_conditions, ctx) {
+                        Some(ConditionMatch::Matched(reason)) => {
+                            return Some(ConditionMatch::Matched(reason));
+                        }
+                        Some(ConditionMatch::Undetermined(reason)) => undetermined = Some(reason),
+                        None => {}
+                    }
+                }
+            }
+            return undetermined.map(ConditionMatch::Undetermined);
         }
         "not" if !cond.children.is_empty() => {
             let cid = &cond.children[0];
-            if let Some(child) = all_conditions.iter().find(|c| c.id == *cid && c.enabled)
-                && match_condition_against_target_with_table(child, all_conditions, ctx).is_none()
-            {
-                return Some(if ctx.en {
+            let child = all_conditions.iter().find(|c| c.id == *cid && c.enabled)?;
+            return match match_condition_against_target_with_table(child, all_conditions, ctx) {
+                Some(ConditionMatch::Matched(_)) => None,
+                Some(ConditionMatch::Undetermined(reason)) => {
+                    Some(ConditionMatch::Undetermined(reason))
+                }
+                None => Some(ConditionMatch::Matched(if ctx.en {
                     format!("Negation of condition \"{}\"", cond.name)
                 } else {
                     format!("Отрицание условия «{}»", cond.name)
-                });
-            }
-            return None;
+                })),
+            };
         }
         _ => {}
     }
@@ -5267,19 +6549,19 @@ fn match_condition_against_target_with_table(
                 && (ctx.target_lower == dl || ctx.target_lower.ends_with(&format!(".{dl}")))
         })
     {
-        return Some(if ctx.en {
+        return Some(ConditionMatch::Matched(if ctx.en {
             format!("Custom domain in condition \"{}\"", cond.name)
         } else {
             format!("Пользовательский домен в условии «{}»", cond.name)
-        });
+        }));
     }
 
     if !cond.ports.is_empty() && cond.ports.iter().any(|p| p.trim() == ctx.port.to_string()) {
-        return Some(if ctx.en {
+        return Some(ConditionMatch::Matched(if ctx.en {
             format!("Port {} in condition \"{}\"", ctx.port, cond.name)
         } else {
             format!("Порт {} в условии «{}»", ctx.port, cond.name)
-        });
+        }));
     }
 
     if !cond.user_subnets.is_empty()
@@ -5290,28 +6572,28 @@ fn match_condition_against_target_with_table(
                     || crate::store::ip_in_cidr(ctx.target_lower, clean))
         })
     {
-        return Some(if ctx.en {
+        return Some(ConditionMatch::Matched(if ctx.en {
             format!("Subnet in condition \"{}\"", cond.name)
         } else {
             format!("Подсеть в условии «{}»", cond.name)
-        });
+        }));
     }
 
     let comm_dirs = default_community_subnet_dirs();
-    if let Some(reason) =
+    if let Some(m) =
         match_condition_community_lists_in_dirs_lang(cond, ctx.target_lower, &comm_dirs, ctx.en)
     {
-        return Some(reason);
+        return Some(m);
     }
 
     for gs in &cond.geosite_codes {
         let gl = gs.trim().to_ascii_lowercase();
         if !gl.is_empty() && match_list_tag_against_domain(&gl, ctx.target_lower) {
-            return Some(if ctx.en {
+            return Some(ConditionMatch::Matched(if ctx.en {
                 format!("Geosite list geosite-{gs} in condition \"{}\"", cond.name)
             } else {
                 format!("Набор geosite-{gs} в условии «{}»", cond.name)
-            });
+            }));
         }
     }
 
@@ -5326,11 +6608,11 @@ fn match_condition_against_target_with_table(
         && cond.domain_ip_lists.is_empty()
         && cond.geosite_codes.is_empty()
     {
-        return Some(if ctx.en {
+        return Some(ConditionMatch::Matched(if ctx.en {
             format!("Device/source in condition \"{}\"", cond.name)
         } else {
             format!("Устройство/источник в условии «{}»", cond.name)
-        });
+        }));
     }
     None
 }
@@ -5379,7 +6661,7 @@ pub async fn run_dns_speed_test() -> Vec<DnsBenchmarkEntry> {
     out
 }
 
-fn build_tls13_client_hello(sni: &str) -> Vec<u8> {
+fn build_tls_client_hello(sni: &str) -> Vec<u8> {
     use rand::RngCore;
     use x25519_dalek::{PublicKey, StaticSecret};
 
@@ -5395,7 +6677,7 @@ fn build_tls13_client_hello(sni: &str) -> Vec<u8> {
 
     let sni_bytes = sni.as_bytes();
     let sni_ext_len = 5 + sni_bytes.len();
-    let mut exts = Vec::with_capacity(128 + sni_bytes.len());
+    let mut exts = Vec::with_capacity(224 + sni_bytes.len());
     // 0x0000: server_name
     exts.extend_from_slice(&[0x00, 0x00]);
     exts.extend_from_slice(&(sni_ext_len as u16).to_be_bytes());
@@ -5403,25 +6685,45 @@ fn build_tls13_client_hello(sni: &str) -> Vec<u8> {
     exts.push(0x00);
     exts.extend_from_slice(&(sni_bytes.len() as u16).to_be_bytes());
     exts.extend_from_slice(sni_bytes);
-    // 0x000a: supported_groups (x25519, secp256r1)
-    exts.extend_from_slice(&[0x00, 0x0a, 0x00, 0x06, 0x00, 0x04, 0x00, 0x1d, 0x00, 0x17]);
-    // 0x000d: signature_algorithms
+    // 0x000b: ec_point_formats (uncompressed) for TLS 1.2 compatibility
+    exts.extend_from_slice(&[0x00, 0x0b, 0x00, 0x02, 0x01, 0x00]);
+    // 0x000a: supported_groups (x25519, secp256r1, secp384r1)
     exts.extend_from_slice(&[
-        0x00, 0x0d, 0x00, 0x0a, 0x00, 0x08, 0x04, 0x03, 0x08, 0x04, 0x08, 0x07, 0x04, 0x01,
+        0x00, 0x0a, 0x00, 0x08, 0x00, 0x06, 0x00, 0x1d, 0x00, 0x17, 0x00, 0x18,
     ]);
-    // 0x002b: supported_versions (TLS 1.3 only: 0x0304)
-    exts.extend_from_slice(&[0x00, 0x2b, 0x00, 0x03, 0x02, 0x03, 0x04]);
+    // 0x0010: ALPN (h2, http/1.1)
+    exts.extend_from_slice(&[
+        0x00, 0x10, 0x00, 0x0e, 0x00, 0x0c, 0x02, b'h', b'2', 0x08, b'h', b't', b't', b'p', b'/',
+        b'1', b'.', b'1',
+    ]);
+    // 0x0017: extended_master_secret + 0xff01: renegotiation_info for TLS 1.2 servers
+    exts.extend_from_slice(&[0x00, 0x17, 0x00, 0x00]);
+    exts.extend_from_slice(&[0xff, 0x01, 0x00, 0x01, 0x00]);
+    // 0x000d: signature_algorithms (ECDSA + RSA-PSS + RSA-PKCS1)
+    exts.extend_from_slice(&[
+        0x00, 0x0d, 0x00, 0x12, 0x00, 0x10, 0x04, 0x03, 0x08, 0x04, 0x04, 0x01, 0x05, 0x03, 0x08,
+        0x05, 0x05, 0x01, 0x08, 0x06, 0x06, 0x01,
+    ]);
+    // 0x002b: supported_versions (TLS 1.3 + TLS 1.2)
+    exts.extend_from_slice(&[0x00, 0x2b, 0x00, 0x05, 0x04, 0x03, 0x04, 0x03, 0x03]);
+    // 0x002d: psk_key_exchange_modes
+    exts.extend_from_slice(&[0x00, 0x2d, 0x00, 0x02, 0x01, 0x01]);
     // 0x0033: key_share (x25519)
     exts.extend_from_slice(&[0x00, 0x33, 0x00, 0x26, 0x00, 0x24, 0x00, 0x1d, 0x00, 0x20]);
     exts.extend_from_slice(pub_bytes);
 
-    let mut body = Vec::with_capacity(80 + exts.len());
+    let mut body = Vec::with_capacity(96 + exts.len());
     body.extend_from_slice(&[0x03, 0x03]);
     body.extend_from_slice(&random);
     body.push(32);
     body.extend_from_slice(&session_id);
-    // Cipher suites: TLS_AES_128_GCM_SHA256, TLS_AES_256_GCM_SHA384, TLS_CHACHA20_POLY1305_SHA256
-    body.extend_from_slice(&[0x00, 0x06, 0x13, 0x01, 0x13, 0x02, 0x13, 0x03]);
+    // TLS 1.3 + TLS 1.2 ECDHE/RSA AES-GCM / ChaCha20 cipher suites
+    let ciphers: &[u8] = &[
+        0x13, 0x01, 0x13, 0x02, 0x13, 0x03, 0xc0, 0x2b, 0xc0, 0x2f, 0xc0, 0x2c, 0xc0, 0x30, 0xcc,
+        0xa9, 0xcc, 0xa8, 0xc0, 0x13, 0xc0, 0x14, 0x00, 0x9c, 0x00, 0x9d, 0x00, 0x2f, 0x00, 0x35,
+    ];
+    body.extend_from_slice(&(ciphers.len() as u16).to_be_bytes());
+    body.extend_from_slice(ciphers);
     body.extend_from_slice(&[0x01, 0x00]); // legacy compression = null
     body.extend_from_slice(&(exts.len() as u16).to_be_bytes());
     body.extend_from_slice(&exts);
@@ -5441,7 +6743,7 @@ fn build_tls13_client_hello(sni: &str) -> Vec<u8> {
     record
 }
 
-/// Inspect a TLS record buffer for a ServerHello with `supported_versions == 0x0304` (TLS 1.3).
+/// Inspect a TLS record buffer for a ServerHello with `supported_versions == 0x0304` (TLS 1.3) or TLS 1.2.
 /// Returns `(got_server_hello, is_tls13)`.
 fn inspect_tls_server_hello(buf: &[u8]) -> (bool, bool) {
     if buf.len() < 44 || buf[0] != 0x16 || buf[5] != 0x02 {
@@ -5495,7 +6797,7 @@ async fn probe_tls_handshake(
         return (false, false, 9999);
     };
     let _ = stream.set_nodelay(true);
-    let hello = build_tls13_client_hello(sni);
+    let hello = build_tls_client_hello(sni);
     if split_chunks <= 1 || hello.len() <= 16 {
         if stream.write_all(&hello).await.is_err() || stream.flush().await.is_err() {
             return (false, false, 9999);
@@ -5875,7 +7177,11 @@ fn build_route_trace_json_with_mac_table(input: &RouteTraceInput<'_>) -> Value {
     let is_block = tr.selected_outbound.eq_ignore_ascii_case("block")
         || tr.connection_type.eq_ignore_ascii_case("block");
     let is_desync = tr.connection_type.eq_ignore_ascii_case("desync") && !is_direct && !is_block;
-    let verdict = if is_local {
+    // Исход неопределён: содержимое какого-то списка прочитать не удалось.
+    let is_undetermined = tr.matched_condition_id == "unknown";
+    let verdict = if is_undetermined {
+        "unknown"
+    } else if is_local {
         "local"
     } else if is_block {
         "block"
@@ -5886,7 +7192,9 @@ fn build_route_trace_json_with_mac_table(input: &RouteTraceInput<'_>) -> Value {
     } else {
         "proxied"
     };
-    let action_str = if is_block {
+    let action_str = if is_undetermined {
+        "unknown"
+    } else if is_block {
         "block"
     } else if is_direct {
         "direct"
@@ -6157,6 +7465,15 @@ fn build_route_trace_json_with_mac_table(input: &RouteTraceInput<'_>) -> Value {
         "selector"
     };
 
+    let runtime_outbound_tag = if tr.matched_section_id.trim().is_empty() {
+        String::new()
+    } else {
+        crate::config_gen::resolve_section_outbound_tags(d)
+            .get(&tr.matched_section_id)
+            .cloned()
+            .unwrap_or_default()
+    };
+
     json!({
         "success": true,
         "verdict": verdict,
@@ -6188,6 +7505,7 @@ fn build_route_trace_json_with_mac_table(input: &RouteTraceInput<'_>) -> Value {
         "outbound_label": tr.selected_outbound,
         "resolved_outbound": tr.resolved_outbound,
         "selected_outbound": tr.selected_outbound,
+        "runtime_outbound_tag": runtime_outbound_tag,
         "dns_strategy": tr.dns_strategy,
         "runtime_dns_strategy": runtime_dns_strategy,
         "ipv6_effective_state": ipv6_state.as_str(),
@@ -6316,6 +7634,604 @@ fn build_route_trace_json_with_mac_table(input: &RouteTraceInput<'_>) -> Value {
     })
 }
 
+fn extract_engine_evidence_text(val: Option<&Value>) -> Option<String> {
+    let val = val?;
+    match val {
+        Value::String(s) => {
+            let t = s.trim();
+            if t.is_empty() {
+                None
+            } else {
+                Some(t.to_string())
+            }
+        }
+        Value::Array(items) => {
+            let parts: Vec<String> = items
+                .iter()
+                .filter_map(|item| extract_engine_evidence_text(Some(item)))
+                .collect();
+            if parts.is_empty() {
+                None
+            } else {
+                Some(parts.join(", "))
+            }
+        }
+        Value::Object(map) if !map.is_empty() => serde_json::to_string(val).ok(),
+        Value::Number(n) => Some(n.to_string()),
+        Value::Bool(b) => Some(b.to_string()),
+        _ => None,
+    }
+}
+
+fn strip_engine_outbound_prefix(outbound: &str) -> String {
+    for prefix in ["desync-sec-", "tailscale-sec-", "sel-", "desync-", "bal-"] {
+        if let Some(rest) = outbound.strip_prefix(prefix)
+            && !rest.is_empty()
+        {
+            return rest.to_string();
+        }
+    }
+    outbound.to_string()
+}
+
+fn find_section_by_engine_outbound<'a>(
+    store: &'a RouterStoreData,
+    outbound: &str,
+) -> Option<&'a crate::store::RoutingSection> {
+    let find_sec_by_id = |id: &str| {
+        store
+            .sections
+            .iter()
+            .find(|s| s.enabled && s.id == id)
+            .or_else(|| store.sections.iter().find(|s| s.id == id))
+    };
+
+    for prefix in ["desync-sec-", "sel-", "tailscale-sec-"] {
+        if let Some(sec_id) = outbound.strip_prefix(prefix)
+            && let Some(sec) = find_sec_by_id(sec_id)
+        {
+            return Some(sec);
+        }
+    }
+
+    if let Some(rest) = outbound.strip_prefix("bal-") {
+        let best_enabled = store
+            .sections
+            .iter()
+            .filter(|s| s.enabled && rest.starts_with(&format!("{}-", s.id)))
+            .max_by_key(|s| s.id.len());
+        if let Some(sec) = best_enabled {
+            return Some(sec);
+        }
+        let best_any = store
+            .sections
+            .iter()
+            .filter(|s| rest.starts_with(&format!("{}-", s.id)))
+            .max_by_key(|s| s.id.len());
+        if let Some(sec) = best_any {
+            return Some(sec);
+        }
+    }
+
+    if let Some(rest) = outbound.strip_prefix("desync-") {
+        if let Some(sec) = find_sec_by_id(rest) {
+            return Some(sec);
+        }
+        if let Some(sec) = store
+            .sections
+            .iter()
+            .find(|s| s.enabled && s.outbound_source_refs.iter().any(|r| r == rest))
+            .or_else(|| {
+                store
+                    .sections
+                    .iter()
+                    .find(|s| s.outbound_source_refs.iter().any(|r| r == rest))
+            })
+        {
+            return Some(sec);
+        }
+    }
+
+    let tag_map = crate::config_gen::resolve_section_outbound_tags(store);
+    if let Some((sec_id, _)) = tag_map.iter().find(|(_, tag)| tag.as_str() == outbound)
+        && let Some(sec) = find_sec_by_id(sec_id)
+    {
+        return Some(sec);
+    }
+
+    if outbound == "adaptive-desync-default"
+        && let Some(sec) = store
+            .sections
+            .iter()
+            .find(|s| s.enabled && s.connection_type.eq_ignore_ascii_case("desync"))
+    {
+        return Some(sec);
+    }
+
+    store
+        .sections
+        .iter()
+        .find(|s| {
+            s.enabled
+                && (s.outbound_source_refs.iter().any(|r| r == outbound)
+                    || resolve_section_explain_outbound(s, store) == outbound)
+        })
+        .or_else(|| {
+            store.sections.iter().find(|s| {
+                s.outbound_source_refs.iter().any(|r| r == outbound)
+                    || resolve_section_explain_outbound(s, store) == outbound
+            })
+        })
+}
+
+fn update_route_trace_stage3(
+    out: &mut Value,
+    matched_section: &str,
+    action_str: &str,
+    rule_type: Option<&str>,
+    rule_val: Option<&str>,
+    details: &str,
+) {
+    let Some(stages) = out.get_mut("stages").and_then(Value::as_object_mut) else {
+        return;
+    };
+    for stage_key in ["3_section_matching", "3_routing_decision"] {
+        if let Some(stage3) = stages.get_mut(stage_key).and_then(Value::as_object_mut) {
+            stage3.insert("matched_section".to_string(), json!(matched_section));
+            stage3.insert("section_label".to_string(), json!(matched_section));
+            stage3.insert("action".to_string(), json!(action_str));
+            if let Some(rt) = rule_type {
+                stage3.insert("rule_type".to_string(), json!(rt));
+            }
+            if let Some(rv) = rule_val {
+                stage3.insert("rule_value".to_string(), json!(rv));
+            }
+            stage3.insert("details".to_string(), json!(details));
+        }
+    }
+}
+
+fn update_route_trace_explanation(
+    out: &mut Value,
+    matched_section: &str,
+    reason_ru: &str,
+    reason_en: &str,
+    selected_outbound: &str,
+) {
+    let client_ip = out
+        .get("client")
+        .or_else(|| out.get("client_ip"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let target = out.get("target").and_then(Value::as_str).unwrap_or("");
+    let port = out.get("port").and_then(Value::as_u64).unwrap_or(0);
+    let proto = out
+        .get("protocol")
+        .or_else(|| out.get("proto"))
+        .and_then(Value::as_str)
+        .unwrap_or("tcp")
+        .to_uppercase();
+    out["explanation"] = json!({
+        "ru": format!(
+            "Трафик от {client_ip} к {target}:{port} ({proto}) попал в секцию '{matched_section}' ({reason_ru}) и направлен через '{selected_outbound}'."
+        ),
+        "en": format!(
+            "Traffic from {client_ip} to {target}:{port} ({proto}) matched section '{matched_section}' ({reason_en}) and routed via '{selected_outbound}'."
+        )
+    });
+}
+
+/// Reconciles the static route trace JSON with the live `tachyon-core` `/tachyon/route-check` response.
+pub fn reconcile_route_trace_with_engine_check(
+    out: &mut Value,
+    store: &RouterStoreData,
+    engine_res: &Value,
+    en: bool,
+) {
+    let Some(engine_outbound) = engine_res
+        .get("outbound")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return;
+    };
+
+    let matched_rule_text = extract_engine_evidence_text(engine_res.get("matched_rule"));
+    let rule_evidence_text = extract_engine_evidence_text(engine_res.get("rule_evidence"));
+    let mut evidence_en = Vec::new();
+    let mut evidence_ru = Vec::new();
+    if let Some(ref mr) = matched_rule_text {
+        evidence_en.push(format!("rule: {mr}"));
+        evidence_ru.push(format!("правило: {mr}"));
+    }
+    if let Some(ref ev) = rule_evidence_text {
+        evidence_en.push(format!("evidence: {ev}"));
+        evidence_ru.push(format!("подтверждение: {ev}"));
+    }
+    let evidence_suffix_en = if evidence_en.is_empty() {
+        String::new()
+    } else {
+        format!(" [{}]", evidence_en.join("; "))
+    };
+    let evidence_suffix_ru = if evidence_ru.is_empty() {
+        String::new()
+    } else {
+        format!(" [{}]", evidence_ru.join("; "))
+    };
+
+    let out_lc = engine_outbound.to_ascii_lowercase();
+    let is_engine_direct = matches!(
+        out_lc.as_str(),
+        "direct" | "direct-out" | "lo-direct-out" | "lan-direct-out"
+    );
+    let is_engine_block = matches!(out_lc.as_str(), "block" | "block-out" | "reject");
+    let matched_sec = if is_engine_direct || is_engine_block {
+        None
+    } else {
+        find_section_by_engine_outbound(store, engine_outbound)
+    };
+
+    let prev_section_id = out
+        .get("matched_section_id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let prev_section = out
+        .get("matched_section")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let prev_outbound = out
+        .get("selected_outbound")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let prev_runtime_tag = out
+        .get("runtime_outbound_tag")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let prev_verdict = out
+        .get("verdict")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let prev_action = out
+        .get("action")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let prev_reason = out
+        .get("matched_reason")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+
+    let changed = if is_engine_direct {
+        !(prev_outbound.eq_ignore_ascii_case("direct")
+            && prev_verdict != "unknown"
+            && prev_section_id != "unknown")
+    } else if is_engine_block {
+        !(prev_outbound.eq_ignore_ascii_case("block") && prev_verdict == "block")
+    } else {
+        let same_out = prev_outbound.eq_ignore_ascii_case(engine_outbound)
+            || (!prev_runtime_tag.is_empty()
+                && prev_runtime_tag.eq_ignore_ascii_case(engine_outbound));
+        let same_sec = matched_sec.is_none_or(|s| s.id == prev_section_id);
+        !(prev_verdict != "unknown"
+            && !prev_outbound.eq_ignore_ascii_case("direct")
+            && !prev_outbound.eq_ignore_ascii_case("block")
+            && same_out
+            && same_sec)
+    };
+
+    out["engine_reconciled"] = json!(changed);
+
+    if !changed {
+        if !evidence_suffix_en.is_empty() {
+            let active_suffix = if en {
+                &evidence_suffix_en
+            } else {
+                &evidence_suffix_ru
+            };
+            let updated_reason = if prev_reason.contains(active_suffix.trim()) {
+                prev_reason.clone()
+            } else {
+                format!("{prev_reason}{active_suffix}")
+            };
+            let reason_ru = format!("{prev_reason}{evidence_suffix_ru}");
+            let reason_en = format!("{prev_reason}{evidence_suffix_en}");
+            out["matched_reason"] = json!(updated_reason);
+            out["reason"] = json!(updated_reason);
+            update_route_trace_stage3(
+                out,
+                &prev_section,
+                &prev_action,
+                None,
+                matched_rule_text.as_deref(),
+                &updated_reason,
+            );
+            update_route_trace_explanation(
+                out,
+                &prev_section,
+                &reason_ru,
+                &reason_en,
+                &prev_outbound,
+            );
+        }
+        return;
+    }
+
+    let (
+        new_section_id,
+        new_section_label,
+        new_selected_outbound,
+        new_resolved_outbound,
+        new_verdict,
+        new_action,
+        new_group_type,
+        srv_proto,
+        srv_addr,
+        srv_port,
+    ) = if is_engine_direct {
+        let label = if en {
+            "Direct Route (Direct)"
+        } else {
+            "Прямой маршрут (Direct)"
+        };
+        (
+            "final".to_string(),
+            label.to_string(),
+            "direct".to_string(),
+            "direct".to_string(),
+            "direct".to_string(),
+            "direct".to_string(),
+            "direct".to_string(),
+            "direct".to_string(),
+            String::new(),
+            0u16,
+        )
+    } else if is_engine_block {
+        let label = if en {
+            "Blocked (Block)"
+        } else {
+            "Блокировка (Block)"
+        };
+        (
+            "block".to_string(),
+            label.to_string(),
+            "block".to_string(),
+            "block".to_string(),
+            "block".to_string(),
+            "block".to_string(),
+            "block".to_string(),
+            "block".to_string(),
+            String::new(),
+            0u16,
+        )
+    } else {
+        let sec_id = matched_sec
+            .map(|s| s.id.clone())
+            .unwrap_or_else(|| strip_engine_outbound_prefix(engine_outbound));
+        let sec_label = matched_sec
+            .map(|s| s.label.trim().to_string())
+            .filter(|l| !l.is_empty())
+            .unwrap_or_else(|| sec_id.clone());
+        let is_desync = out_lc.starts_with("desync-")
+            || out_lc == "adaptive-desync-default"
+            || matched_sec.is_some_and(|s| s.connection_type.eq_ignore_ascii_case("desync"));
+        let resolved_out = extract_engine_evidence_text(
+            engine_res
+                .get("resolved_outbound")
+                .or_else(|| engine_res.get("selected_node")),
+        )
+        .unwrap_or_else(|| engine_outbound.to_string());
+        let sec_src = matched_sec
+            .and_then(|s| s.outbound_source_refs.first())
+            .and_then(|ref_id| store.outbound_sources.iter().find(|o| &o.id == ref_id))
+            .or_else(|| store.outbound_sources.first());
+        let target_str = out.get("target").and_then(Value::as_str).unwrap_or("");
+        let port_num = out.get("port").and_then(Value::as_u64).unwrap_or(443) as u16;
+        let addr = if is_desync {
+            target_str.to_string()
+        } else {
+            sec_src
+                .map(|s| s.server.clone())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "127.0.0.1".to_string())
+        };
+        let port = if is_desync {
+            port_num
+        } else {
+            sec_src.map(|s| s.server_port).unwrap_or(443)
+        };
+        let proto = if is_desync {
+            "desync".to_string()
+        } else {
+            sec_src
+                .map(|s| s.source_type.clone())
+                .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    matched_sec
+                        .map(|s| s.connection_type.clone())
+                        .filter(|s| !s.is_empty())
+                })
+                .unwrap_or_else(|| "proxy".to_string())
+        };
+        (
+            sec_id,
+            sec_label,
+            engine_outbound.to_string(),
+            resolved_out,
+            if is_desync {
+                "desync".to_string()
+            } else {
+                "proxied".to_string()
+            },
+            "proxy".to_string(),
+            "selector".to_string(),
+            proto,
+            addr,
+            port,
+        )
+    };
+
+    let reason_en = format!(
+        "Confirmed by tachyon-core route check: '{new_section_label}' ({new_selected_outbound}){evidence_suffix_en}"
+    );
+    let reason_ru = format!(
+        "Подтверждено проверкой ядра tachyon-core: '{new_section_label}' ({new_selected_outbound}){evidence_suffix_ru}"
+    );
+    let reason_active = if en { &reason_en } else { &reason_ru };
+    let rule_val = matched_rule_text.as_deref().unwrap_or("engine_route_check");
+
+    out["verdict"] = json!(new_verdict);
+    out["action"] = json!(new_action);
+    out["section"] = json!(new_section_label);
+    out["matched_section_id"] = json!(new_section_id);
+    out["matched_section_label"] = json!(new_section_label);
+    out["matched_section"] = json!(new_section_label);
+    out["matched_condition_id"] = json!(rule_val);
+    out["rule_matched"] = json!(rule_val);
+    out["matched_rule"] = json!({
+        "type": "engine_route_check",
+        "value": rule_val,
+        "section": new_section_label,
+        "action": new_action
+    });
+    out["outbound"] = json!(new_selected_outbound);
+    out["outbound_label"] = json!(new_selected_outbound);
+    out["selected_outbound"] = json!(new_selected_outbound);
+    out["resolved_outbound"] = json!(new_resolved_outbound);
+    out["runtime_outbound_tag"] = json!(engine_outbound);
+    out["matched_reason"] = json!(reason_active);
+    out["reason"] = json!(reason_active);
+
+    update_route_trace_stage3(
+        out,
+        &new_section_label,
+        &new_action,
+        Some("engine_route_check"),
+        Some(rule_val),
+        reason_active,
+    );
+
+    let is_ip_target = out.pointer("/query/target_type").and_then(Value::as_str) == Some("ip");
+    if let Some(stage4) = out
+        .pointer_mut("/stages/4_dns_decision")
+        .and_then(Value::as_object_mut)
+        && store.settings.fakeip_enabled
+        && !is_ip_target
+    {
+        let fakeip_active = !is_engine_direct && !is_engine_block;
+        stage4.insert("fakeip_active".to_string(), json!(fakeip_active));
+        stage4.insert(
+            "mode".to_string(),
+            json!(if fakeip_active { "fakeip" } else { "realip" }),
+        );
+    }
+
+    if let Some(stage5) = out
+        .pointer_mut("/stages/5_nftables_interception")
+        .and_then(Value::as_object_mut)
+    {
+        let curr_action = stage5
+            .get("action")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        if !matches!(
+            curr_action.as_str(),
+            "socks" | "nft_inactive" | "iptables_inactive" | "return"
+        ) {
+            let (intercepted, nft_action) = if is_engine_direct {
+                (false, "accept")
+            } else if is_engine_block {
+                (true, "reject")
+            } else if store.settings.proxy_mode == "tun" {
+                (true, "tun")
+            } else {
+                (true, "tproxy")
+            };
+            stage5.insert("intercepted".to_string(), json!(intercepted));
+            stage5.insert("action".to_string(), json!(nft_action));
+        }
+    }
+
+    if let Some(stage7) = out
+        .pointer_mut("/stages/7_engine_outbound")
+        .and_then(Value::as_object_mut)
+    {
+        let stage7_details = if is_engine_direct {
+            if en {
+                "Traffic routed directly via direct".to_string()
+            } else {
+                "Трафик направлен напрямую через direct".to_string()
+            }
+        } else if is_engine_block {
+            if en {
+                "Traffic blocked by core routing rule (block)".to_string()
+            } else {
+                "Трафик заблокирован правилом ядра (block)".to_string()
+            }
+        } else if en {
+            format!(
+                "Traffic routed via {new_selected_outbound} ({})",
+                srv_proto.to_uppercase()
+            )
+        } else {
+            format!(
+                "Трафик отправлен через узел {new_selected_outbound} ({})",
+                srv_proto.to_uppercase()
+            )
+        };
+        stage7.insert("group_tag".to_string(), json!(new_section_label));
+        stage7.insert("group_type".to_string(), json!(new_group_type));
+        stage7.insert("outbound_tag".to_string(), json!(new_selected_outbound));
+        stage7.insert("selected_node".to_string(), json!(new_resolved_outbound));
+        stage7.insert("node_type".to_string(), json!(srv_proto));
+        stage7.insert("server_address".to_string(), json!(srv_addr));
+        stage7.insert("server_port".to_string(), json!(srv_port));
+        stage7.insert("details".to_string(), json!(stage7_details));
+    }
+
+    update_route_trace_explanation(
+        out,
+        &new_section_label,
+        &reason_ru,
+        &reason_en,
+        &new_selected_outbound,
+    );
+
+    if let Some(steps) = out.get_mut("steps").and_then(Value::as_array_mut) {
+        for step in steps {
+            match step.get("stage").and_then(Value::as_str) {
+                Some("rule") => {
+                    step["detail"] = json!(rule_val);
+                }
+                Some("outbound") => {
+                    step["detail"] = json!(new_selected_outbound);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    if let Some(trace_steps) = out.get_mut("trace_steps").and_then(Value::as_array_mut) {
+        let note = if en {
+            format!(
+                "Core route check reconciled decision: {new_section_label} -> {new_selected_outbound}"
+            )
+        } else {
+            format!(
+                "Проверка ядра уточнила маршрут: {new_section_label} -> {new_selected_outbound}"
+            )
+        };
+        trace_steps.push(json!(note));
+    }
+}
+
 /// Explain packet route + live `tachyon-core` `/tachyon/route-check` dual probe (`routed` vs `direct`).
 pub async fn explain_route_with_engine(
     core: &Arc<CoreManager>,
@@ -6358,6 +8274,8 @@ pub async fn explain_route_with_engine(
             || engine_res.get("action").is_some()
             || engine_res.get("ok").is_some())
     {
+        let en = is_en_lang(&store.settings.lang);
+        reconcile_route_trace_with_engine_check(&mut out, store, &engine_res, en);
         out["engine_route_check"] = engine_res;
     }
     out
@@ -6477,12 +8395,13 @@ fn eval_atomic_condition_trace(
                 matched = true;
             }
             if !matched
-                && let Some(reason) = match_condition_community_lists_in_dirs_lang(
-                    cond,
-                    q.search_lower,
-                    q.comm_dirs,
-                    true,
-                )
+                && let Some(ConditionMatch::Matched(reason)) =
+                    match_condition_community_lists_in_dirs_lang(
+                        cond,
+                        q.search_lower,
+                        q.comm_dirs,
+                        true,
+                    )
             {
                 hits.push(reason);
                 matched = true;
@@ -6646,7 +8565,7 @@ pub fn trace_rules_two_mode(store: &RouterStoreData, payload: &Value) -> Value {
     } else {
         norm_search
     };
-    let search_lower = search_clean.to_ascii_lowercase();
+    let search_lower = crate::config_gen::normalize_domain_ascii(&search_clean);
     let is_ip = search_clean.parse::<std::net::IpAddr>().is_ok();
     let source_ip = payload
         .get("source_ip")
@@ -6703,10 +8622,65 @@ pub fn trace_rules_two_mode(store: &RouterStoreData, payload: &Value) -> Value {
 
     let mut exact_sections = Vec::new();
     let mut presence_sections = Vec::new();
+    let mut dns_sections: Vec<Value> = Vec::new();
     let mut winning_section: Value = Value::Null;
 
     for sec in store.sections.iter().filter(|s| s.enabled) {
         if sec.action == "dns" || sec.connection_type == "dns" {
+            // DNS-only sections route DNS queries, not TCP/UDP traffic.
+            // Evaluate them separately so the tracer can show which DNS
+            // server would be used — without confusing them with routing hits.
+            let mut sec_hits = Vec::new();
+            let mut sec_match = false;
+            for cref in &sec.condition_refs {
+                if let Some(ev) = cond_evals.get(cref.as_str())
+                    && (ev.exact || ev.presence)
+                {
+                    sec_match = true;
+                    sec_hits.extend(ev.hits.clone());
+                }
+            }
+            let inline_cond = crate::store::TrafficCondition {
+                id: sec.id.clone(),
+                enabled: true,
+                name: sec.label.clone(),
+                condition_type: "atomic".to_string(),
+                community_lists: sec.community_lists.clone(),
+                community_subnets: sec.community_subnets,
+                rule_set: sec.rule_set_urls.clone(),
+                rule_set_with_subnets: sec.rule_set_with_subnets.clone(),
+                domain_ip_lists: sec.domain_ip_lists.clone(),
+                domains: sec.domains.clone(),
+                user_domains: sec.user_domains.clone(),
+                exclude_domains: sec.exclude_domains.clone(),
+                user_subnets: sec.user_subnets.clone(),
+                exclude_subnets: sec.exclude_subnets.clone(),
+                geoip_codes: sec.geoip_codes.clone(),
+                geosite_codes: sec.geosite_codes.clone(),
+                client_ips: sec.source_ip_cidr.clone(),
+                ports: sec.ports.clone(),
+                ..Default::default()
+            };
+            let inline_eval = eval_atomic_condition_trace(&inline_cond, &q);
+            if inline_eval.exact || inline_eval.presence {
+                sec_match = true;
+                sec_hits.extend(inline_eval.hits);
+            }
+            if sec.match_all {
+                sec_match = true;
+                sec_hits.push("match_all".to_string());
+            }
+            if sec_match {
+                let dns_server_label = resolve_section_explain_outbound(sec, store);
+                dns_sections.push(json!({
+                    "id": sec.id,
+                    "name": sec.label,
+                    "action": "dns",
+                    "dns_server": dns_server_label,
+                    "hits": sec_hits,
+                    "note": "DNS-only section: affects DNS resolution, not traffic routing"
+                }));
+            }
             continue;
         }
         let sec_excluded_client = (!source_ip.is_empty() || resolved_mac.is_some())
@@ -6834,6 +8808,8 @@ pub fn trace_rules_two_mode(store: &RouterStoreData, payload: &Value) -> Value {
         "presence_conditions": presence_conditions,
         "exact_sections": exact_sections,
         "presence_sections": presence_sections,
+        // DNS-only sections that match the query (affect DNS resolution, not routing)
+        "dns_sections": dns_sections,
     })
 }
 
@@ -6898,7 +8874,7 @@ pub async fn run_network_tool(tool: &str, target: &str) -> Value {
 
     match tokio::time::timeout(
         Duration::from_secs(8),
-        Command::new(bin).args(&args).output(),
+        Command::new(bin).kill_on_drop(true).args(&args).output(),
     )
     .await
     {
@@ -6951,11 +8927,98 @@ pub(crate) fn build_ipv6_leak_summary(
     })
 }
 
+struct LeakCheckSnapshot {
+    store: RouterStoreData,
+    proxy_ipv6: String,
+    core_running: bool,
+    nft_table_active: bool,
+}
+
+fn build_leak_check_store_snapshot(store: &RouterStoreData) -> (RouterStoreData, String) {
+    let settings = crate::store::GlobalSettings {
+        lang: store.settings.lang.clone(),
+        entware_dns_mode: store.settings.entware_dns_mode.clone(),
+        entware_dns_port: store.settings.entware_dns_port,
+        fakeip_enabled: store.settings.fakeip_enabled,
+        fakeip_inet4_range: store.settings.fakeip_inet4_range.clone(),
+        fakeip_inet6_range: store.settings.fakeip_inet6_range.clone(),
+        dns_type: store.settings.dns_type.clone(),
+        dns_strategy: store.settings.dns_strategy.clone(),
+        dns_servers: store.settings.dns_servers.clone(),
+        bootstrap_dns_servers: store.settings.bootstrap_dns_servers.clone(),
+        webrtc_leak_protect: store.settings.webrtc_leak_protect,
+        block_doh: store.settings.block_doh,
+        ipv6_mode: store.settings.ipv6_mode.clone(),
+        ipv6_leak_guard: store.settings.ipv6_leak_guard,
+        enable_ipv6: store.settings.enable_ipv6,
+        ..crate::store::GlobalSettings::projection_base()
+    };
+    let proxy_ipv6 = store
+        .outbound_sources
+        .iter()
+        .filter(|source| source.enabled)
+        .find_map(|source| {
+            let host = if !source.server.trim().is_empty() {
+                crate::config_gen::extract_host_only(&source.server)
+            } else {
+                source
+                    .cached_nodes
+                    .first()
+                    .map(|node| crate::config_gen::extract_host_only(&node.server))
+                    .unwrap_or_default()
+            };
+            host.parse::<std::net::Ipv6Addr>()
+                .ok()
+                .map(|ip| ip.to_string())
+        })
+        .unwrap_or_default();
+
+    let snapshot = RouterStoreData {
+        settings,
+        ..RouterStoreData::empty_base()
+    };
+    #[cfg(feature = "tg-bot")]
+    let snapshot = RouterStoreData {
+        telegram: crate::store::TgBotConfig {
+            enabled: store.telegram.enabled,
+            language: store.telegram.language.clone(),
+            notify_dns_leak: store.telegram.notify_dns_leak,
+            quiet_hours_enabled: store.telegram.quiet_hours_enabled,
+            quiet_hours_start: store.telegram.quiet_hours_start.clone(),
+            quiet_hours_end: store.telegram.quiet_hours_end.clone(),
+            ..Default::default()
+        },
+        ..snapshot
+    };
+    (snapshot, proxy_ipv6)
+}
+
+async fn build_leak_check_snapshot(state: &AppState) -> LeakCheckSnapshot {
+    let (store, proxy_ipv6) = {
+        let store = state.data.read().await;
+        build_leak_check_store_snapshot(&store)
+    };
+    let (core_running, nft_table_active) = {
+        let live = state.live.read().await;
+        (live.core_running, live.nft_table_active)
+    };
+    LeakCheckSnapshot {
+        store,
+        proxy_ipv6,
+        core_running,
+        nft_table_active,
+    }
+}
+
 /// DNS Leak, IPv4/IPv6, WebRTC STUN & FakeIP pipeline verification (`POST /api/diagnostics/leak-check`),
 /// delegating directly to `tachyon-core` `POST /tachyon/leak`.
 pub async fn run_leak_check(state: &Arc<AppState>, core: Option<&Arc<CoreManager>>) -> Value {
-    let d = Box::new(state.data.read().await.clone());
-    let live = state.live.read().await.clone();
+    let LeakCheckSnapshot {
+        store: d,
+        proxy_ipv6: proxy_ipv6_candidate,
+        core_running,
+        nft_table_active,
+    } = build_leak_check_snapshot(state).await;
     let (_lan_v6, wan_v6, _prefixes_v6) =
         tokio::task::spawn_blocking(crate::sys_info::detect_router_ipv6_ips)
             .await
@@ -6991,70 +9054,54 @@ pub async fn run_leak_check(state: &Arc<AppState>, core: Option<&Arc<CoreManager
     };
 
     let direct_ipv6 = wan_v6.clone();
-    let proxy_ipv6 = if ipv6_state.is_active() && live.core_running {
-        d.outbound_sources
-            .iter()
-            .filter(|s| s.enabled)
-            .find_map(|s| {
-                let host = if !s.server.trim().is_empty() {
-                    crate::config_gen::extract_host_only(&s.server)
-                } else {
-                    s.cached_nodes
-                        .first()
-                        .map(|n| crate::config_gen::extract_host_only(&n.server))
-                        .unwrap_or_default()
-                };
-                host.parse::<std::net::Ipv6Addr>()
-                    .ok()
-                    .map(|ip| ip.to_string())
-            })
-            .unwrap_or_default()
+    let proxy_ipv6 = if ipv6_state.is_active() && core_running {
+        proxy_ipv6_candidate
     } else {
         String::new()
     };
-    let ipv6_leak = build_ipv6_leak_summary(
-        &d,
-        ipv6_state,
-        &direct_ipv6,
-        &proxy_ipv6,
-        live.nft_table_active,
-    );
+    let ipv6_leak =
+        build_ipv6_leak_summary(&d, ipv6_state, &direct_ipv6, &proxy_ipv6, nft_table_active);
     let ipv6_leaked = ipv6_leak
         .get("ipv6_leaked")
         .and_then(Value::as_bool)
         .unwrap_or(false);
 
     let en = is_en_lang(&d.settings.lang);
-    let tg_en = is_en_lang(&d.telegram.language);
-    let is_iptables = crate::platform::firewall_kind() == crate::platform::FirewallKind::Iptables;
-    if ipv6_leaked {
-        crate::tg_bot::notify_if_enabled(
-            &d,
-            "dns_leak",
-            if is_iptables {
-                if tg_en {
-                    "IPv6 direct routing leak risk detected while iptables chains are inactive"
+    #[cfg(feature = "tg-bot")]
+    {
+        let tg_en = is_en_lang(&d.telegram.language);
+        let is_iptables =
+            crate::platform::firewall_kind() == crate::platform::FirewallKind::Iptables;
+        if ipv6_leaked {
+            crate::tg_bot::notify_if_enabled(
+                &d,
+                "dns_leak",
+                if is_iptables {
+                    if tg_en {
+                        "IPv6 direct routing leak risk detected while iptables chains are inactive"
+                    } else {
+                        "Обнаружен риск прямой маршрутизации IPv6 при неактивных цепочках iptables"
+                    }
+                } else if tg_en {
+                    "IPv6 direct routing leak risk detected while nftables table is inactive"
                 } else {
-                    "Обнаружен риск прямой маршрутизации IPv6 при неактивных цепочках iptables"
-                }
-            } else if tg_en {
-                "IPv6 direct routing leak risk detected while nftables table is inactive"
+                    "Обнаружен риск прямой маршрутизации IPv6 при неактивной таблице nftables"
+                },
+            );
+        } else if core_running && !dns_port_open {
+            let alert_msg = if tg_en {
+                format!("Core local DNS resolver {dns_probe_addr} is unreachable — DNS leak risk")
             } else {
-                "Обнаружен риск прямой маршрутизации IPv6 при неактивной таблице nftables"
-            },
-        );
-    } else if live.core_running && !dns_port_open {
-        let alert_msg = if tg_en {
-            format!("Core local DNS resolver {dns_probe_addr} is unreachable — DNS leak risk")
-        } else {
-            format!(
-                "Локальный DNS-резолвер ядра {dns_probe_addr} не отвечает — возможна утечка DNS"
-            )
-        };
-        crate::tg_bot::notify_if_enabled(&d, "dns_leak", &alert_msg);
+                format!(
+                    "Локальный DNS-резолвер ядра {dns_probe_addr} не отвечает — возможна утечка DNS"
+                )
+            };
+            crate::tg_bot::notify_if_enabled(&d, "dns_leak", &alert_msg);
+        }
     }
+    let is_iptables = crate::platform::firewall_kind() == crate::platform::FirewallKind::Iptables;
 
-    let verdict = if !live.core_running {
+    let verdict = if !core_running {
         if en {
             "Core is stopped — router system DNS is active".to_string()
         } else {
@@ -7120,14 +9167,14 @@ pub async fn run_leak_check(state: &Arc<AppState>, core: Option<&Arc<CoreManager
 
     json!({
         "ok": true,
-        "core_running": live.core_running,
-        "nft_table_active": live.nft_table_active,
+        "core_running": core_running,
+        "nft_table_active": nft_table_active,
         "fakeip_enabled": d.settings.fakeip_enabled,
         "fakeip_range": fakeip_v4,
         "fakeip_inet4_range": fakeip_v4,
         "fakeip_inet6_range": fakeip_v6,
         "dns_listener": "127.0.0.42:53",
-        "dns_listener_reachable": dns_port_open || live.core_running,
+        "dns_listener_reachable": dns_port_open || core_running,
         "dns_type": d.settings.dns_type,
         "dns_strategy": eff_dns,
         "dns_servers": d.settings.dns_servers,
@@ -7147,6 +9194,7 @@ pub async fn run_leak_check(state: &Arc<AppState>, core: Option<&Arc<CoreManager
 }
 
 /// Read active Linux kernel conntrack entries (`/proc/net/nf_conntrack`) for Monitoring.
+#[allow(dead_code)]
 pub fn read_router_conntrack(limit: usize) -> Vec<Value> {
     let raw = std::fs::read_to_string("/proc/net/nf_conntrack")
         .or_else(|_| std::fs::read_to_string("/proc/net/ip_conntrack"))
@@ -7197,7 +9245,7 @@ pub fn read_router_conntrack(limit: usize) -> Vec<Value> {
             "client_port": sport,
             "target_host": dst,
             "target_port": dport,
-            "chain": "kernel-conntrack",
+            "chain": "direct-out",
             "rule": "nf_conntrack",
             "upload": bytes / 2,
             "download": bytes / 2,
@@ -7206,19 +9254,29 @@ pub fn read_router_conntrack(limit: usize) -> Vec<Value> {
     out
 }
 
-/// Assemble a fully redacted Support Bundle JSON snapshot for sharing or AI Doctor analysis.
-pub async fn build_support_bundle(state: &Arc<AppState>) -> Value {
-    let raw_store = {
+async fn assemble_support_bundle(state: &Arc<AppState>, doctor: DoctorReport) -> Value {
+    let mut raw_store = {
         let d = state.data.read().await;
         serde_json::to_value(&*d).unwrap_or_else(|_| json!({}))
     };
-    let redacted_store = crypto_gen::redact_json_value(&raw_store);
-    let doctor = run_local_doctor(state).await;
+    if let Some(sources) = raw_store
+        .get_mut("outbound_sources")
+        .and_then(Value::as_array_mut)
+    {
+        for src in sources {
+            if let Some(obj) = src.as_object_mut()
+                && let Some(nodes) = obj.remove("cached_nodes")
+                && let Some(arr) = nodes.as_array()
+            {
+                obj.insert("cached_nodes_count".to_string(), json!(arr.len()));
+            }
+        }
+    }
     let sys = sys_info::collect_host_info();
     let live = state.live.read().await;
 
-    json!({
-        "bundle_version": "2.0.0",
+    let mut bundle = json!({
+        "bundle_version": crate::store::TACHYON_VERSION,
         "generated_at": unix_now_secs(),
         "system": sys,
         "doctor": doctor,
@@ -7233,22 +9291,58 @@ pub async fn build_support_bundle(state: &Arc<AppState>) -> Value {
             "events": live.events,
             "recent_logs": live.recent_logs,
         },
-        "config_redacted": redacted_store,
-    })
+        "config_redacted": raw_store,
+    });
+    crypto_gen::redact_json_value_in_place(&mut bundle);
+    bundle
+}
+
+/// Assemble a fully redacted Support Bundle JSON snapshot for sharing or AI Doctor analysis.
+#[cfg_attr(not(feature = "tg-bot"), allow(dead_code))]
+pub async fn build_support_bundle(state: &Arc<AppState>) -> Value {
+    let doctor = Box::pin(run_local_doctor(state)).await;
+    Box::pin(assemble_support_bundle(state, doctor)).await
+}
+
+/// Assemble a Support Bundle querying live `tachyon-core` state via `CoreManager`.
+#[cfg_attr(not(feature = "mcp"), allow(dead_code))]
+pub async fn build_support_bundle_with_core(
+    state: &Arc<AppState>,
+    core: &Arc<CoreManager>,
+) -> Value {
+    let doctor = Box::pin(run_local_doctor_with_core(state, core)).await;
+    Box::pin(assemble_support_bundle(state, doctor)).await
 }
 
 pub async fn build_nodes_status_report(state: &Arc<AppState>, core: &Arc<CoreManager>) -> Value {
-    let (store_snapshot, events, recent_logs, core_running) = {
+    let (outbound_sources, events, recent_logs, core_running) = {
         let d = state.data.read().await;
         let live = state.live.read().await;
         (
-            d.clone(),
+            d.outbound_sources.clone(),
             live.events.clone(),
             live.recent_logs.clone(),
             live.core_running,
         )
     };
-    let all_built = crate::config_gen::build_all_source_outbounds(&store_snapshot);
+    build_nodes_status_report_from_snapshot(
+        &outbound_sources,
+        &events,
+        &recent_logs,
+        core_running,
+        core,
+    )
+    .await
+}
+
+async fn build_nodes_status_report_from_snapshot(
+    outbound_sources: &[crate::store::OutboundSource],
+    events: &[crate::store::EventRecord],
+    recent_logs: &[String],
+    core_running: bool,
+    core: &Arc<CoreManager>,
+) -> Value {
+    let all_built = crate::config_gen::build_all_source_outbounds_from_sources(outbound_sources);
     let proxies_map = core
         .clash_request("GET", "/proxies", None)
         .await
@@ -7270,7 +9364,7 @@ pub async fn build_nodes_status_report(state: &Arc<AppState>, core: &Arc<CoreMan
         .unwrap_or_default();
 
     let mut items = Vec::new();
-    for src in store_snapshot.outbound_sources.iter().filter(|s| s.enabled) {
+    for src in outbound_sources.iter().filter(|s| s.enabled) {
         let mut nodes_out = Vec::new();
         for (tag, _, visible) in all_built.get(&src.id).map(Vec::as_slice).unwrap_or(&[]) {
             let tag = tag.clone();
@@ -7397,7 +9491,7 @@ pub(crate) async fn run_dns_selftest_against(
         let res = tokio::net::UdpSocket::bind("127.0.0.1:0").await;
         match res {
             Ok(sock) => {
-                if let Some(pkt) = build_dns_query_packet(target_domain, 1) {
+                if let Some(pkt) = crate::dns_packet::build_dns_query_packet(target_domain, 1) {
                     let send_ok =
                         tokio::time::timeout(Duration::from_millis(900), sock.send_to(&pkt, addr))
                             .await
@@ -7498,16 +9592,16 @@ pub async fn build_diag_report(
     core: &Arc<CoreManager>,
     redacted: bool,
 ) -> Value {
-    let (raw_store, config_plan, platform_info) = {
+    let (raw_store, config_plan, platform_info, outbound_sources) = {
         let d = state.data.read().await;
         (
             serde_json::to_value(&*d).unwrap_or_else(|_| json!({})),
             crate::transaction::analyze_config_plan(&d),
             crate::ubus_bridge::build_platform_info_json(&d),
+            d.outbound_sources.clone(),
         )
     };
     let doctor = run_local_doctor_with_core(state, core).await;
-    let nodes_status = build_nodes_status_report(state, core).await;
     let (
         core_running,
         core_pid,
@@ -7528,12 +9622,20 @@ pub async fn build_diag_report(
             live.recent_logs.clone(),
         )
     };
+    let nodes_status = build_nodes_status_report_from_snapshot(
+        &outbound_sources,
+        &events,
+        &recent_logs,
+        core_running,
+        core,
+    )
+    .await;
 
-    let report = json!({
+    let mut report = json!({
         "generated_at": unix_now_secs(),
         "redacted": redacted,
         "versions": {
-            "tachyon": env!("CARGO_PKG_VERSION"),
+            "tachyon": crate::store::TACHYON_VERSION,
             "tachyon_core": core_version,
         },
         "platform": platform_info,
@@ -7548,162 +9650,12 @@ pub async fn build_diag_report(
             "events": events,
             "recent_logs": recent_logs,
         },
-        "config": if redacted {
-            crypto_gen::redact_json_value(&raw_store)
-        } else {
-            raw_store
-        },
+        "config": raw_store,
     });
     if redacted {
-        crypto_gen::redact_json_value(&report)
-    } else {
-        report
+        crypto_gen::redact_json_value_in_place(&mut report);
     }
-}
-
-fn skip_dns_name(buf: &[u8], mut pos: usize) -> Option<usize> {
-    for _ in 0..128 {
-        let &len = buf.get(pos)?;
-        if len == 0 {
-            return Some(pos + 1);
-        }
-        if (len & 0xC0) == 0xC0 {
-            buf.get(pos + 1)?;
-            return Some(pos + 2);
-        }
-        if (len & 0xC0) != 0 {
-            return None;
-        }
-        pos = pos.checked_add(1 + (len as usize))?;
-        if pos > buf.len() {
-            return None;
-        }
-    }
-    None
-}
-
-fn ipv4_in_cidr(ip: std::net::Ipv4Addr, cidr: &str) -> bool {
-    let trimmed = cidr.trim();
-    if let Some((ip_part, prefix_part)) = trimmed.split_once('/')
-        && let (Ok(net), Ok(prefix)) = (
-            ip_part.trim().parse::<std::net::Ipv4Addr>(),
-            prefix_part.trim().parse::<u32>(),
-        )
-        && prefix <= 32
-    {
-        let mask = if prefix == 0 {
-            0u32
-        } else {
-            u32::MAX << (32 - prefix)
-        };
-        return (u32::from(ip) & mask) == (u32::from(net) & mask);
-    }
-    let o = ip.octets();
-    o[0] == 198 && (o[1] == 18 || o[1] == 19)
-}
-
-fn ipv6_in_cidr(ip: std::net::Ipv6Addr, cidr: &str) -> bool {
-    if let Some((net, prefix)) = crate::store::parse_ipv6_cidr(cidr) {
-        let mask = if prefix == 0 {
-            0u128
-        } else {
-            u128::MAX << (128 - u32::from(prefix))
-        };
-        return (u128::from(ip) & mask) == (net & mask);
-    }
-    false
-}
-
-pub(crate) fn parse_dns_fakeip_response(
-    buf: &[u8],
-    expected_v4_cidr: &str,
-    expected_v6_cidr: &str,
-) -> (bool, String, u8) {
-    if buf.len() < 12 {
-        return (false, String::new(), 255);
-    }
-    let rcode = buf[3] & 0x0f;
-    let qdcount = u16::from_be_bytes([buf[4], buf[5]]) as usize;
-    let ancount = u16::from_be_bytes([buf[6], buf[7]]) as usize;
-    if ancount == 0 {
-        return (false, String::new(), rcode);
-    }
-
-    let mut pos = 12usize;
-    for _ in 0..qdcount.min(32) {
-        let Some(next) = skip_dns_name(buf, pos) else {
-            return (false, String::new(), rcode);
-        };
-        let Some(after_q) = next.checked_add(4) else {
-            return (false, String::new(), rcode);
-        };
-        if after_q > buf.len() {
-            return (false, String::new(), rcode);
-        }
-        pos = after_q;
-    }
-
-    for _ in 0..ancount.min(32) {
-        let Some(after_name) = skip_dns_name(buf, pos) else {
-            return (false, String::new(), rcode);
-        };
-        let Some(hdr_end) = after_name.checked_add(10) else {
-            return (false, String::new(), rcode);
-        };
-        let Some(hdr) = buf.get(after_name..hdr_end) else {
-            return (false, String::new(), rcode);
-        };
-        let rtype = u16::from_be_bytes([hdr[0], hdr[1]]);
-        let rdlength = u16::from_be_bytes([hdr[8], hdr[9]]) as usize;
-        let Some(rdata_end) = hdr_end.checked_add(rdlength) else {
-            return (false, String::new(), rcode);
-        };
-        let Some(rdata) = buf.get(hdr_end..rdata_end) else {
-            return (false, String::new(), rcode);
-        };
-        if rtype == 1 && rdata.len() == 4 {
-            let ip = std::net::Ipv4Addr::new(rdata[0], rdata[1], rdata[2], rdata[3]);
-            return (ipv4_in_cidr(ip, expected_v4_cidr), ip.to_string(), rcode);
-        }
-        if rtype == 28 && rdata.len() == 16 {
-            let mut octets = [0u8; 16];
-            octets.copy_from_slice(rdata);
-            let ip = std::net::Ipv6Addr::from(octets);
-            return (ipv6_in_cidr(ip, expected_v6_cidr), ip.to_string(), rcode);
-        }
-        pos = rdata_end;
-    }
-
-    (false, String::new(), rcode)
-}
-
-#[cfg(test)]
-pub(crate) fn parse_dns_a_response(buf: &[u8]) -> (bool, String) {
-    let (ok, ip, _) = parse_dns_fakeip_response(buf, "198.18.0.0/15", "fc00::/18");
-    (ok, ip)
-}
-
-pub(crate) fn build_dns_query_packet(domain: &str, qtype: u16) -> Option<Vec<u8>> {
-    let clean = domain.trim().trim_end_matches('.');
-    if clean.is_empty() || clean.len() > 253 {
-        return None;
-    }
-    let mut pkt = Vec::with_capacity(clean.len() + 18);
-    pkt.extend_from_slice(&[
-        0x54, 0x43, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    ]);
-    for label in clean.split('.') {
-        let bytes = label.as_bytes();
-        if bytes.is_empty() || bytes.len() > 63 {
-            return None;
-        }
-        pkt.push(bytes.len() as u8);
-        pkt.extend_from_slice(bytes);
-    }
-    pkt.push(0x00);
-    pkt.extend_from_slice(&qtype.to_be_bytes());
-    pkt.extend_from_slice(&[0x00, 0x01]);
-    Some(pkt)
+    report
 }
 
 pub(crate) fn local_dns_probe_addr_for(
@@ -7738,7 +9690,8 @@ pub(crate) const FAKEIP_PROBE_DOMAIN: &str = "probe.example.com";
 
 async fn send_dns_probe(addr: std::net::SocketAddr, qtype_low: u8) -> Option<Vec<u8>> {
     let sock = tokio::net::UdpSocket::bind("127.0.0.1:0").await.ok()?;
-    let query = build_dns_query_packet(FAKEIP_PROBE_DOMAIN, u16::from(qtype_low))?;
+    let query =
+        crate::dns_packet::build_dns_query_packet(FAKEIP_PROBE_DOMAIN, u16::from(qtype_low))?;
     tokio::time::timeout(Duration::from_millis(800), sock.send_to(&query, addr))
         .await
         .ok()?
@@ -7772,14 +9725,14 @@ pub async fn probe_local_fakeip_dns_at(
     };
 
     let (v4_ok, v4_ip) = if let Some(resp) = send_dns_probe(dns_addr, 0x01).await {
-        let (ok, ip, _) = parse_dns_fakeip_response(&resp, v4_cidr, v6_cidr);
+        let (ok, ip, _) = crate::dns_packet::parse_dns_fakeip_response(&resp, v4_cidr, v6_cidr);
         (ok, ip)
     } else {
         (false, String::new())
     };
 
     let (v6_ok, v6_ip, aaaa_suppressed) = if let Some(resp) = send_dns_probe(dns_addr, 0x1c).await {
-        let (ok, ip, rcode) = parse_dns_fakeip_response(&resp, v4_cidr, v6_cidr);
+        let (ok, ip, rcode) = crate::dns_packet::parse_dns_fakeip_response(&resp, v4_cidr, v6_cidr);
         let suppressed = !ipv6_active && rcode == 0 && ip.is_empty();
         (ipv6_active && ok, ip, suppressed)
     } else {
@@ -8201,28 +10154,47 @@ pub(crate) fn format_fakeip_probe_payload(input: FakeIpProbePayloadInput<'_>) ->
     }
 }
 
-/// Resolve effective directory for `.trs`/`.srs` rule lists without wearing NAND flash in `lite_mode`.
-pub fn effective_rulesets_dir(settings: &crate::store::GlobalSettings) -> std::path::PathBuf {
-    let raw = settings.rulesets_dir.trim();
-    if settings.lite_mode && (raw.is_empty() || raw.starts_with("/etc/tachyon")) {
-        return crate::store::runtime_state_dir().join("rulesets");
+/// Keep only settings and section flags used by FakeIP Probe and selective-TProxy detection.
+fn build_fakeip_probe_store_snapshot(store: &RouterStoreData) -> RouterStoreData {
+    let settings = crate::store::GlobalSettings {
+        core_config_path: store.settings.core_config_path.clone(),
+        entware_dns_mode: store.settings.entware_dns_mode.clone(),
+        entware_dns_port: store.settings.entware_dns_port,
+        fakeip_enabled: store.settings.fakeip_enabled,
+        fakeip_inet4_range: store.settings.fakeip_inet4_range.clone(),
+        fakeip_inet6_range: store.settings.fakeip_inet6_range.clone(),
+        ipv6_mode: store.settings.ipv6_mode.clone(),
+        ipv6_leak_guard: store.settings.ipv6_leak_guard,
+        enable_ipv6: store.settings.enable_ipv6,
+        selective_tproxy: store.settings.selective_tproxy,
+        proxy_mode: store.settings.proxy_mode.clone(),
+        routing_strategy: store.settings.routing_strategy.clone(),
+        ..crate::store::GlobalSettings::projection_base()
+    };
+    let sections = store
+        .sections
+        .iter()
+        .map(|section| crate::store::RoutingSection {
+            enabled: section.enabled,
+            match_all: section.match_all,
+            action: section.action.clone(),
+            connection_type: section.connection_type.clone(),
+            ..Default::default()
+        })
+        .collect();
+    RouterStoreData {
+        settings,
+        sections,
+        ..RouterStoreData::empty_base()
     }
-    if raw.is_empty() {
-        std::path::PathBuf::from("/etc/tachyon/rulesets")
-    } else {
-        std::path::PathBuf::from(raw)
-    }
-}
-
-/// Periodic background tick for scheduled `.trs`/`.srs` rule-list updates.
-/// Checks `list_update_enabled` and `update_interval`, downloading into `effective_rulesets_dir`.
-pub async fn tick_list_updates_if_due(core: &Arc<CoreManager>) -> bool {
-    crate::updater::run_list_updates_if_due(core).await
 }
 
 /// Self-contained FakeIP & public exit IP probe for frontend diagnostics.
 pub async fn run_fakeip_probe(state: &Arc<AppState>, via_proxy: bool) -> Value {
-    let d = Box::new(state.data.read().await.clone());
+    let d = {
+        let store = state.data.read().await;
+        build_fakeip_probe_store_snapshot(&store)
+    };
     let (_lan_v6, wan_v6, _) = tokio::task::spawn_blocking(crate::sys_info::detect_router_ipv6_ips)
         .await
         .unwrap_or_default();
@@ -8301,10 +10273,1293 @@ pub async fn run_fakeip_probe(state: &Arc<AppState>, via_proxy: bool) -> Value {
     }
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SpeedtestStatusSnapshot {
+    pub running: bool,
+    pub done: bool,
+    pub cancelled: bool,
+    pub size_mb: u64,
+    pub total_bytes: u64,
+    pub downloaded_bytes: u64,
+    pub elapsed_ms: u64,
+    pub mbps: f64,
+    pub mode: String,
+    pub section: String,
+    pub mirror: String,
+    pub error: String,
+}
+
+static SPEEDTEST_STATE: std::sync::OnceLock<std::sync::Mutex<SpeedtestStatusSnapshot>> =
+    std::sync::OnceLock::new();
+static SPEEDTEST_CANCEL: std::sync::OnceLock<
+    std::sync::Mutex<Option<Arc<std::sync::atomic::AtomicBool>>>,
+> = std::sync::OnceLock::new();
+
+fn speedtest_state() -> &'static std::sync::Mutex<SpeedtestStatusSnapshot> {
+    SPEEDTEST_STATE.get_or_init(|| std::sync::Mutex::new(SpeedtestStatusSnapshot::default()))
+}
+
+fn speedtest_cancel_slot() -> &'static std::sync::Mutex<Option<Arc<std::sync::atomic::AtomicBool>>>
+{
+    SPEEDTEST_CANCEL.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+pub fn get_speedtest_status() -> Value {
+    let snap = speedtest_state()
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    serde_json::to_value(snap).unwrap_or_else(|_| json!({}))
+}
+
+pub fn cancel_speedtest_job() -> Value {
+    if let Ok(guard) = speedtest_cancel_slot().lock()
+        && let Some(flag) = guard.as_ref()
+    {
+        flag.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+    if let Ok(mut st) = speedtest_state().lock()
+        && st.running
+    {
+        st.cancelled = true;
+    }
+    json!({ "ok": true })
+}
+
+pub fn speedtest_mirror_url(mirror: &str, bytes: u64) -> String {
+    match mirror.trim().to_ascii_lowercase().as_str() {
+        "hetzner" => "https://fsn1-speed.hetzner.com/100MB.bin".to_string(),
+        "cachefly" => "https://cachefly.cachefly.net/100mb.test".to_string(),
+        "cloudflare" => format!("https://speed.cloudflare.com/__down?bytes={bytes}"),
+        _ => "https://speedtest.selectel.ru/100MB".to_string(),
+    }
+}
+
+fn format_speedtest_curl_error(code: i32, mirror: &str, stderr_tail: &str) -> String {
+    let base = match code {
+        6 => format!("Ошибка DNS при подключении к зеркалу {mirror} (curl 6)"),
+        7 => format!("Отказ соединения при подключении к зеркалу {mirror} (curl 7)"),
+        28 => format!(
+            "Таймаут подключения или потока от зеркала {mirror} (curl 28) — попробуйте Selectel, CacheFly или другой канал"
+        ),
+        35 | 56 | 52 | 18 => {
+            format!("Соединение прервано на маршруте к зеркалу {mirror} (curl {code})")
+        }
+        _ => format!("Зеркало {mirror} вернуло ошибку (curl {code})"),
+    };
+    let clean_tail = stderr_tail.trim();
+    if clean_tail.is_empty() {
+        base
+    } else {
+        format!("{base}: {clean_tail}")
+    }
+}
+
+pub async fn start_speedtest_job(
+    state: &Arc<AppState>,
+    size_mb: u64,
+    section: &str,
+    mirror: &str,
+) -> Value {
+    let clamped_mb = match size_mb {
+        0..=15 => 10,
+        16..=35 => 25,
+        36..=75 => 50,
+        _ => 100,
+    };
+    let total_bytes = clamped_mb * 1024 * 1024;
+    let sec_trimmed = section.trim().to_string();
+    let is_direct = sec_trimmed.is_empty() || sec_trimmed.eq_ignore_ascii_case("direct");
+    let is_core = sec_trimmed.eq_ignore_ascii_case("core");
+    let mirror_name = if mirror.trim().is_empty() {
+        if is_direct { "selectel" } else { "cachefly" }
+    } else {
+        mirror.trim()
+    }
+    .to_ascii_lowercase();
+
+    let (proxy_port, mode_label) = if is_direct {
+        (None, "direct".to_string())
+    } else {
+        let d = state.data.read().await;
+        let sec_port = if !is_core {
+            d.sections
+                .iter()
+                .find(|s| s.id == sec_trimmed || s.label.eq_ignore_ascii_case(&sec_trimmed))
+                .filter(|s| s.enabled && s.mixed_proxy_enabled && s.mixed_proxy_port > 0)
+                .map(|s| s.mixed_proxy_port)
+        } else {
+            None
+        };
+        let fallback_port = read_fakeip_probe_proxy_port(&d.settings.core_config_path);
+        (
+            Some(sec_port.unwrap_or(fallback_port)),
+            if is_core {
+                "core".to_string()
+            } else {
+                "proxy".to_string()
+            },
+        )
+    };
+
+    // Cancel any previous running job
+    let _ = cancel_speedtest_job();
+
+    let cancel_flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    if let Ok(mut slot) = speedtest_cancel_slot().lock() {
+        *slot = Some(Arc::clone(&cancel_flag));
+    }
+    if let Ok(mut st) = speedtest_state().lock() {
+        *st = SpeedtestStatusSnapshot {
+            running: true,
+            done: false,
+            cancelled: false,
+            size_mb: clamped_mb,
+            total_bytes,
+            downloaded_bytes: 0,
+            elapsed_ms: 0,
+            mbps: 0.0,
+            mode: mode_label.clone(),
+            section: sec_trimmed.clone(),
+            mirror: mirror_name.clone(),
+            error: String::new(),
+        };
+    }
+
+    let url = speedtest_mirror_url(&mirror_name, total_bytes);
+    let is_cloudflare = mirror_name == "cloudflare";
+    tokio::spawn(async move {
+        use tokio::io::AsyncReadExt as _;
+
+        let started = Instant::now();
+        let mut cmd = Command::new("curl");
+        cmd.args([
+            "-fsSL",
+            "--http1.1",
+            "--connect-timeout",
+            "8",
+            "--max-time",
+            "120",
+            "--speed-time",
+            "12",
+            "--speed-limit",
+            "1024",
+        ]);
+        if !is_cloudflare && total_bytes < 100 * 1024 * 1024 {
+            cmd.args(["--range", &format!("0-{}", total_bytes.saturating_sub(1))]);
+        }
+        if let Some(p) = proxy_port {
+            cmd.args(["-x", &format!("http://127.0.0.1:{p}")]);
+        } else {
+            cmd.args(["--noproxy", "*"]);
+            #[cfg(unix)]
+            {
+                use std::os::unix::process::CommandExt as _;
+                cmd.as_std_mut().gid(net_stack::DIRECT_PROBE_SKGID);
+            }
+        }
+        cmd.arg(&url);
+        cmd.stdout(std::process::Stdio::piped());
+        cmd.stderr(std::process::Stdio::piped());
+        cmd.kill_on_drop(true);
+
+        let mut child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(e) => {
+                if !cancel_flag.load(std::sync::atomic::Ordering::SeqCst)
+                    && let Ok(mut st) = speedtest_state().lock()
+                {
+                    st.running = false;
+                    st.done = true;
+                    st.error = format!("Ошибка запуска curl: {e}");
+                }
+                return;
+            }
+        };
+
+        let mut stdout = child.stdout.take();
+        let mut stderr = child.stderr.take();
+        let mut buf = vec![0u8; 32 * 1024];
+        let mut downloaded = 0u64;
+        let mut err_msg = String::new();
+
+        if let Some(ref mut reader) = stdout {
+            loop {
+                if cancel_flag.load(std::sync::atomic::Ordering::SeqCst) {
+                    let _ = child.kill().await;
+                    break;
+                }
+                match tokio::time::timeout(Duration::from_secs(15), reader.read(&mut buf)).await {
+                    Ok(Ok(0)) => break,
+                    Ok(Ok(n)) => {
+                        downloaded = downloaded.saturating_add(n as u64).min(total_bytes);
+                        let elapsed_ms = started.elapsed().as_millis().max(1) as u64;
+                        let mbps = (downloaded as f64 * 8.0) / (elapsed_ms as f64 * 1000.0);
+                        if !cancel_flag.load(std::sync::atomic::Ordering::SeqCst)
+                            && let Ok(mut st) = speedtest_state().lock()
+                        {
+                            st.downloaded_bytes = downloaded;
+                            st.elapsed_ms = elapsed_ms;
+                            st.mbps = (mbps * 100.0).round() / 100.0;
+                        }
+                        if downloaded >= total_bytes {
+                            let _ = child.kill().await;
+                            break;
+                        }
+                    }
+                    Ok(Err(e)) => {
+                        err_msg = format!("Ошибка чтения потока: {e}");
+                        break;
+                    }
+                    Err(_) => {
+                        err_msg = format!(
+                            "Таймаут чтения потока от зеркала {mirror_name} — попробуйте другое зеркало или другой канал"
+                        );
+                        let _ = child.kill().await;
+                        break;
+                    }
+                }
+            }
+        }
+
+        let mut stderr_tail = String::new();
+        if let Some(ref mut err_reader) = stderr {
+            let mut ebuf = vec![0u8; 512];
+            if let Ok(Ok(n)) =
+                tokio::time::timeout(Duration::from_millis(120), err_reader.read(&mut ebuf)).await
+            {
+                stderr_tail = String::from_utf8_lossy(&ebuf[..n])
+                    .lines()
+                    .find(|l| !l.trim().is_empty())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+            }
+        }
+
+        let cancelled = cancel_flag.load(std::sync::atomic::Ordering::SeqCst);
+        let status = tokio::time::timeout(Duration::from_secs(2), child.wait())
+            .await
+            .ok()
+            .and_then(|r| r.ok());
+        if !cancelled && err_msg.is_empty() && downloaded == 0 {
+            err_msg = match status.and_then(|s| s.code()) {
+                Some(code) if code != 0 => {
+                    format_speedtest_curl_error(code, &mirror_name, &stderr_tail)
+                }
+                _ => "Не удалось получить данные от зеркала".to_string(),
+            };
+        }
+        let elapsed_ms = started.elapsed().as_millis().max(1) as u64;
+        let mbps = (downloaded as f64 * 8.0) / (elapsed_ms as f64 * 1000.0);
+        if let Ok(mut st) = speedtest_state().lock() {
+            // Only overwrite if this job is still the active speedtest job
+            let is_still_ours = speedtest_cancel_slot()
+                .lock()
+                .ok()
+                .and_then(|g| g.as_ref().map(|arc| Arc::ptr_eq(arc, &cancel_flag)))
+                .unwrap_or(true);
+            if is_still_ours || !cancelled {
+                st.running = false;
+                st.done = true;
+                st.cancelled = cancelled;
+                st.downloaded_bytes = downloaded;
+                st.elapsed_ms = elapsed_ms;
+                st.mbps = (mbps * 100.0).round() / 100.0;
+                st.error = if cancelled { String::new() } else { err_msg };
+            }
+        }
+    });
+
+    get_speedtest_status()
+}
+
+pub const MTU_SCAN_SIZES: &[u16] = &[1460, 1452, 1440, 1420, 1400, 1380, 1360, 1320, 1280];
+
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+fn icmp_checksum(data: &[u8]) -> u16 {
+    let mut sum: u32 = 0;
+    let mut i = 0;
+    while i + 1 < data.len() {
+        sum += u32::from(u16::from_be_bytes([data[i], data[i + 1]]));
+        i += 2;
+    }
+    if i < data.len() {
+        sum += u32::from(data[i]) << 8;
+    }
+    while (sum >> 16) != 0 {
+        sum = (sum & 0xffff) + (sum >> 16);
+    }
+    !(sum as u16)
+}
+
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+fn build_icmp_echo_packet(ident: u16, seq: u16, payload_bytes: u16) -> Vec<u8> {
+    let pay_len = usize::from(payload_bytes).clamp(8, 1500);
+    let mut pkt = vec![0u8; 8 + pay_len];
+    pkt[0] = 8; // Echo Request
+    pkt[1] = 0; // Code 0
+    pkt[4..6].copy_from_slice(&ident.to_be_bytes());
+    pkt[6..8].copy_from_slice(&seq.to_be_bytes());
+    for (idx, b) in pkt[8..].iter_mut().enumerate() {
+        *b = (idx & 0xff) as u8;
+    }
+    let csum = icmp_checksum(&pkt);
+    pkt[2..4].copy_from_slice(&csum.to_be_bytes());
+    pkt
+}
+
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum IcmpProbeReply {
+    EchoReply,
+    FragNeeded,
+    Other,
+}
+
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+fn parse_icmp_echo_reply(
+    buf: &[u8],
+    has_ip_hdr: bool,
+    expected_id: Option<u16>,
+    expected_seq: u16,
+) -> IcmpProbeReply {
+    let icmp = if has_ip_hdr {
+        if buf.len() < 20 {
+            return IcmpProbeReply::Other;
+        }
+        let ihl = usize::from(buf[0] & 0x0f) * 4;
+        if ihl < 20 || buf.len() < ihl + 8 {
+            return IcmpProbeReply::Other;
+        }
+        &buf[ihl..]
+    } else {
+        if buf.len() < 8 {
+            return IcmpProbeReply::Other;
+        }
+        buf
+    };
+    let icmp_type = icmp[0];
+    let icmp_code = icmp[1];
+    if icmp_type == 3 && icmp_code == 4 {
+        return IcmpProbeReply::FragNeeded;
+    }
+    if icmp_type == 0 && icmp_code == 0 {
+        let rx_id = u16::from_be_bytes([icmp[4], icmp[5]]);
+        let rx_seq = u16::from_be_bytes([icmp[6], icmp[7]]);
+        if rx_seq == expected_seq && expected_id.is_none_or(|eid| eid == rx_id) {
+            return IcmpProbeReply::EchoReply;
+        }
+    }
+    IcmpProbeReply::Other
+}
+
+#[cfg(target_os = "linux")]
+fn probe_icmp_mtu_linux(
+    target_ip: std::net::Ipv4Addr,
+    payload_bytes: u16,
+    seq: u16,
+    timeout_ms: u64,
+) -> std::io::Result<Option<u32>> {
+    const AF_INET: i32 = 2;
+    const SOCK_RAW: i32 = 3;
+    const SOCK_DGRAM: i32 = 2;
+    const IPPROTO_IP: i32 = 0;
+    const IPPROTO_ICMP: i32 = 1;
+    const IP_MTU_DISCOVER: i32 = 10;
+    const IP_PMTUDISC_DO: i32 = 2;
+    const POLLIN: i16 = 1;
+    #[cfg(any(
+        target_arch = "mips",
+        target_arch = "mips32r6",
+        target_arch = "mips64",
+        target_arch = "mips64r6"
+    ))]
+    const EMSGSIZE_VAL: i32 = 97;
+    #[cfg(not(any(
+        target_arch = "mips",
+        target_arch = "mips32r6",
+        target_arch = "mips64",
+        target_arch = "mips64r6"
+    )))]
+    const EMSGSIZE_VAL: i32 = 90;
+
+    #[repr(C)]
+    struct SockAddrIn {
+        sin_family: u16,
+        sin_port: u16,
+        sin_addr: u32,
+        sin_zero: [u8; 8],
+    }
+
+    #[repr(C)]
+    struct PollFd {
+        fd: i32,
+        events: i16,
+        revents: i16,
+    }
+
+    unsafe extern "C" {
+        fn socket(domain: i32, ty: i32, protocol: i32) -> i32;
+        fn setsockopt(
+            sockfd: i32,
+            level: i32,
+            optname: i32,
+            optval: *const core::ffi::c_void,
+            optlen: u32,
+        ) -> i32;
+        fn sendto(
+            sockfd: i32,
+            buf: *const core::ffi::c_void,
+            len: usize,
+            flags: i32,
+            dest_addr: *const SockAddrIn,
+            addrlen: u32,
+        ) -> isize;
+        fn recvfrom(
+            sockfd: i32,
+            buf: *mut core::ffi::c_void,
+            len: usize,
+            flags: i32,
+            src_addr: *mut SockAddrIn,
+            addrlen: *mut u32,
+        ) -> isize;
+        fn poll(fds: *mut PollFd, nfds: usize, timeout: i32) -> i32;
+        fn close(fd: i32) -> i32;
+    }
+
+    struct RawFdGuard(i32);
+    impl std::os::fd::AsRawFd for RawFdGuard {
+        fn as_raw_fd(&self) -> std::os::fd::RawFd {
+            self.0
+        }
+    }
+    impl Drop for RawFdGuard {
+        fn drop(&mut self) {
+            if self.0 >= 0 {
+                unsafe {
+                    let _ = close(self.0);
+                }
+            }
+        }
+    }
+
+    let (fd, has_ip_hdr) = {
+        let raw_fd = unsafe { socket(AF_INET, SOCK_RAW, IPPROTO_ICMP) };
+        if raw_fd >= 0 {
+            (raw_fd, true)
+        } else {
+            let dgram_fd = unsafe { socket(AF_INET, SOCK_DGRAM, IPPROTO_ICMP) };
+            if dgram_fd < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            (dgram_fd, false)
+        }
+    };
+    let guard = RawFdGuard(fd);
+    let _ = net_stack::set_bypass_fwmark(&guard);
+
+    let pmtud = IP_PMTUDISC_DO;
+    let rc = unsafe {
+        setsockopt(
+            fd,
+            IPPROTO_IP,
+            IP_MTU_DISCOVER,
+            (&raw const pmtud).cast::<core::ffi::c_void>(),
+            core::mem::size_of::<i32>() as u32,
+        )
+    };
+    if rc < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+
+    let ident = ((std::process::id() & 0xffff) as u16) ^ 0x5a3c;
+    let pkt = build_icmp_echo_packet(ident, seq, payload_bytes);
+    let dst = SockAddrIn {
+        sin_family: AF_INET as u16,
+        sin_port: 0,
+        sin_addr: u32::from_ne_bytes(target_ip.octets()),
+        sin_zero: [0; 8],
+    };
+
+    let started = Instant::now();
+    let sent = unsafe {
+        sendto(
+            fd,
+            pkt.as_ptr().cast::<core::ffi::c_void>(),
+            pkt.len(),
+            0,
+            &raw const dst,
+            core::mem::size_of::<SockAddrIn>() as u32,
+        )
+    };
+    if sent < 0 {
+        let err = std::io::Error::last_os_error();
+        if err.raw_os_error() == Some(EMSGSIZE_VAL) {
+            return Ok(None);
+        }
+        return Err(err);
+    }
+
+    let deadline = Instant::now() + Duration::from_millis(timeout_ms.clamp(200, 3000));
+    let mut rx_buf = [0u8; 2048];
+    let expected_id = if has_ip_hdr { Some(ident) } else { None };
+    loop {
+        let rem_ms = deadline
+            .saturating_duration_since(Instant::now())
+            .as_millis();
+        if rem_ms == 0 {
+            return Ok(None);
+        }
+        let mut pfd = PollFd {
+            fd,
+            events: POLLIN,
+            revents: 0,
+        };
+        let prc = unsafe { poll(&raw mut pfd, 1, rem_ms.min(1000) as i32) };
+        if prc <= 0 {
+            if prc == 0 {
+                return Ok(None);
+            }
+            let err = std::io::Error::last_os_error();
+            if err.kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(err);
+        }
+        let mut src_len = core::mem::size_of::<SockAddrIn>() as u32;
+        let mut src = SockAddrIn {
+            sin_family: 0,
+            sin_port: 0,
+            sin_addr: 0,
+            sin_zero: [0; 8],
+        };
+        let rcv = unsafe {
+            recvfrom(
+                fd,
+                rx_buf.as_mut_ptr().cast::<core::ffi::c_void>(),
+                rx_buf.len(),
+                0,
+                &raw mut src,
+                &raw mut src_len,
+            )
+        };
+        if rcv <= 0 {
+            continue;
+        }
+        if src.sin_addr != dst.sin_addr {
+            continue;
+        }
+        match parse_icmp_echo_reply(&rx_buf[..rcv as usize], has_ip_hdr, expected_id, seq) {
+            IcmpProbeReply::EchoReply => {
+                return Ok(Some(started.elapsed().as_millis().max(1) as u32));
+            }
+            IcmpProbeReply::FragNeeded => return Ok(None),
+            IcmpProbeReply::Other => continue,
+        }
+    }
+}
+
+pub async fn run_mtu_auto_scan(target_host: Option<&str>) -> Value {
+    let raw_target = target_host
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("1.1.1.1");
+    let target: String = raw_target
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':'))
+        .collect();
+    let target = if target.is_empty() {
+        "1.1.1.1".to_string()
+    } else {
+        target
+    };
+
+    let resolved_v4: Option<std::net::Ipv4Addr> =
+        if let Ok(ip4) = target.parse::<std::net::Ipv4Addr>() {
+            Some(ip4)
+        } else if let Ok(Ok(addrs)) = tokio::time::timeout(
+            Duration::from_secs(2),
+            tokio::net::lookup_host((target.as_str(), 0)),
+        )
+        .await
+        {
+            addrs
+                .into_iter()
+                .find_map(|sa| match sa.ip().to_canonical() {
+                    std::net::IpAddr::V4(v4) => Some(v4),
+                    _ => None,
+                })
+        } else {
+            None
+        };
+
+    let mut results: Vec<Value> = Vec::with_capacity(MTU_SCAN_SIZES.len());
+    let mut best_mtu: Option<u16> = None;
+    #[allow(unused_mut)]
+    let mut probe_method = "ping";
+
+    for (idx, &mtu) in MTU_SCAN_SIZES.iter().enumerate() {
+        let payload = mtu.saturating_sub(28);
+        let started = Instant::now();
+        let mut ok = false;
+        let mut rtt_ms = 0u32;
+        #[allow(unused_mut)]
+        let mut need_ping_fallback = true;
+
+        #[cfg(target_os = "linux")]
+        if let Some(ip4) = resolved_v4 {
+            let seq = (idx as u16) + 1;
+            let native_res =
+                tokio::task::spawn_blocking(move || probe_icmp_mtu_linux(ip4, payload, seq, 1000))
+                    .await;
+            if let Ok(Ok(opt_rtt)) = native_res {
+                need_ping_fallback = false;
+                probe_method = "icmp_df_raw";
+                if let Some(ms) = opt_rtt {
+                    ok = true;
+                    rtt_ms = ms;
+                }
+            }
+        }
+
+        if need_ping_fallback {
+            let _ = resolved_v4;
+            let _ = idx;
+            let mut cmd = Command::new("ping");
+            #[cfg(target_os = "windows")]
+            cmd.args([
+                "-n",
+                "1",
+                "-w",
+                "1000",
+                "-f",
+                "-l",
+                &payload.to_string(),
+                &target,
+            ]);
+            #[cfg(not(target_os = "windows"))]
+            cmd.args([
+                "-c",
+                "1",
+                "-W",
+                "1",
+                "-M",
+                "do",
+                "-s",
+                &payload.to_string(),
+                &target,
+            ]);
+            cmd.kill_on_drop(true);
+            let output = tokio::time::timeout(Duration::from_secs(2), cmd.output())
+                .await
+                .ok()
+                .and_then(|r| r.ok());
+            let elapsed_ms = started.elapsed().as_millis().min(2000) as u32;
+            let stderr_unsupported = output.as_ref().is_some_and(|o| {
+                let err = String::from_utf8_lossy(&o.stderr).to_ascii_lowercase();
+                err.contains("unrecognized") || err.contains("invalid") || err.contains("busybox")
+            });
+            if !stderr_unsupported {
+                ok = output.as_ref().is_some_and(|o| o.status.success());
+                rtt_ms = output
+                    .as_ref()
+                    .and_then(|o| extract_ping_rtt_ms(&String::from_utf8_lossy(&o.stdout)))
+                    .unwrap_or(if ok { elapsed_ms } else { 0 });
+            }
+        }
+
+        if ok && best_mtu.is_none() {
+            best_mtu = Some(mtu);
+        }
+        results.push(json!({
+            "mtu": mtu,
+            "payload_bytes": payload,
+            "ok": ok,
+            "latency_ms": rtt_ms,
+        }));
+    }
+
+    let all_failed = best_mtu.is_none();
+    let recommended_mtu = best_mtu.unwrap_or(1280);
+    let recommended_wg_mtu = recommended_mtu.saturating_sub(60).max(1280);
+    json!({
+        "ok": true,
+        "all_failed": all_failed,
+        "probe_method": probe_method,
+        "target": target,
+        "recommended_mtu": recommended_mtu,
+        "recommended_wg_mtu": recommended_wg_mtu,
+        "results": results,
+    })
+}
+
+fn extract_ping_rtt_ms(stdout: &str) -> Option<u32> {
+    for tok in stdout.split_whitespace() {
+        if let Some(val) = tok
+            .strip_prefix("time=")
+            .or_else(|| tok.strip_prefix("time<"))
+        {
+            let num = val.trim_end_matches("ms");
+            if let Ok(f) = num.parse::<f64>() {
+                return Some(f.round().max(1.0) as u32);
+            }
+        }
+    }
+    None
+}
+
+pub async fn build_desync_scoreboard(core: &Arc<CoreManager>) -> Value {
+    let (domains_res, addrs_res, health_res) = tokio::join!(
+        Box::pin(core.clash_request("GET", "/tachyon/desync/domains", None)),
+        Box::pin(core.clash_request("GET", "/tachyon/addresses", None)),
+        Box::pin(core.clash_request("GET", "/tachyon/health", None)),
+    );
+    #[cfg(feature = "fuzzer")]
+    let fuzzer = crate::fuzzer::get_status();
+    #[cfg(not(feature = "fuzzer"))]
+    let fuzzer = json!({
+        "running": false,
+        "available": false,
+        "edition_blocked": true,
+    });
+
+    let mut rows: Vec<Value> = Vec::new();
+    if let Ok(dom_val) = &domains_res
+        && let Some(items) = dom_val
+            .get("domains")
+            .or_else(|| dom_val.get("items"))
+            .and_then(Value::as_array)
+            .or_else(|| dom_val.as_array())
+    {
+        for item in items {
+            let host = item
+                .get("domain")
+                .or_else(|| item.get("host"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            if host.is_empty() {
+                continue;
+            }
+            let recipe = item
+                .get("strategy")
+                .or_else(|| item.get("recipe"))
+                .or_else(|| item.get("preset"))
+                .and_then(Value::as_str)
+                .unwrap_or("auto")
+                .to_string();
+            let wins = item
+                .get("wins")
+                .or_else(|| item.get("successes"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let fails = item
+                .get("fails")
+                .or_else(|| item.get("failures"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let rtt_ms = item
+                .get("rtt_ms")
+                .or_else(|| item.get("latency_ms"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let pinned = item.get("pinned").and_then(Value::as_bool).unwrap_or(false);
+            rows.push(json!({
+                "source": "adaptive",
+                "target": host,
+                "recipe": recipe,
+                "wins": wins,
+                "fails": fails,
+                "latency_ms": rtt_ms,
+                "pinned": pinned,
+                "healthy": fails == 0 || wins >= fails,
+            }));
+        }
+    }
+
+    if let Ok(addr_val) = &addrs_res
+        && let Some(items) = addr_val
+            .get("addresses")
+            .or_else(|| addr_val.get("items"))
+            .and_then(Value::as_array)
+            .or_else(|| addr_val.as_array())
+    {
+        for item in items {
+            let addr = item
+                .get("addr")
+                .or_else(|| item.get("address"))
+                .or_else(|| item.get("ip"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            if addr.is_empty() {
+                continue;
+            }
+            let fails = item
+                .get("failures")
+                .or_else(|| item.get("fail_count"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let quarantined = item
+                .get("quarantined")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            rows.push(json!({
+                "source": "address_health",
+                "target": addr,
+                "recipe": if quarantined { "quarantine" } else { "healthy" },
+                "wins": item.get("successes").and_then(Value::as_u64).unwrap_or(0),
+                "fails": fails,
+                "latency_ms": item.get("rtt_ms").and_then(Value::as_u64).unwrap_or(0),
+                "pinned": false,
+                "healthy": !quarantined,
+            }));
+        }
+    }
+
+    if let Some(f_rows) = fuzzer.get("results").and_then(Value::as_array) {
+        for r in f_rows.iter().take(24) {
+            let name = r
+                .get("name")
+                .or_else(|| r.get("preset"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            if name.is_empty() {
+                continue;
+            }
+            let ok = r.get("success").and_then(Value::as_bool).unwrap_or(false);
+            rows.push(json!({
+                "source": "fuzzer",
+                "target": fuzzer.get("target").and_then(Value::as_str).unwrap_or("probe"),
+                "recipe": name,
+                "wins": u64::from(ok),
+                "fails": u64::from(!ok),
+                "latency_ms": r.get("avg_ttfb_ms").or_else(|| r.get("latency_ms")).and_then(Value::as_u64).unwrap_or(0),
+                "pinned": false,
+                "healthy": ok,
+            }));
+        }
+    }
+
+    json!({
+        "ok": true,
+        "rows": rows,
+        "adaptive_domains": domains_res.ok().unwrap_or_else(|| json!({})),
+        "address_health": addrs_res.ok().unwrap_or_else(|| json!({})),
+        "core_health": health_res.ok().unwrap_or_else(|| json!({})),
+        "fuzzer_summary": {
+            "running": fuzzer.get("running").and_then(Value::as_bool).unwrap_or(false),
+            "best_strategy": fuzzer.get("best_strategy").cloned().unwrap_or(Value::Null),
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::store::{RoutingSection, TrafficCondition};
+
+    #[cfg(feature = "ai-doctor")]
+    #[tokio::test]
+    async fn ai_doctor_snapshot_copies_only_report_inputs() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-ai-doctor-snapshot-{}_{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = crate::store::AppState::load_or_create(dir.join("store.json"))
+            .expect("load AI Doctor test state");
+        {
+            let mut store = state.data.write().await;
+            store.settings.proxy_mode = "tproxy".to_string();
+            store.settings.ai_doctor_provider = "openai".to_string();
+            store.settings.ai_doctor_model = "test-model".to_string();
+            store.sections = vec![
+                crate::store::RoutingSection {
+                    id: "media".to_string(),
+                    enabled: true,
+                    label: "Media".to_string(),
+                    connection_type: "proxy".to_string(),
+                    ..Default::default()
+                },
+                crate::store::RoutingSection {
+                    id: "disabled".to_string(),
+                    enabled: false,
+                    label: "Disabled".to_string(),
+                    connection_type: "direct".to_string(),
+                    ..Default::default()
+                },
+            ];
+        }
+        {
+            let mut live = state.live.write().await;
+            live.core_rss_bytes = 12 * 1024 * 1024;
+            live.nft_table_active = true;
+            live.core_running = true;
+            live.core_pid = Some(4321);
+            live.core_uptime_secs = 60;
+            live.active_connections = 7;
+            live.total_up_bytes = 8;
+            live.total_down_bytes = 9;
+            live.recent_logs.push("unrelated log".to_string());
+            live.throughput_history.push((1, 2, 3));
+        }
+
+        let snapshot = build_ai_doctor_snapshot(&state).await;
+        assert_eq!(snapshot.proxy_mode, "tproxy");
+        assert_eq!(snapshot.ai_doctor_provider, "openai");
+        assert_eq!(snapshot.ai_doctor_model, "test-model");
+        assert_eq!(snapshot.active_sections, vec!["Media (proxy)"]);
+        assert_eq!(snapshot.core_rss_bytes, 12 * 1024 * 1024);
+        assert!(snapshot.nft_table_active);
+        assert!(snapshot.core_running);
+        assert_eq!(snapshot.core_pid, Some(4321));
+        assert_eq!(snapshot.core_uptime_secs, 60);
+        assert_eq!(snapshot.active_connections, 7);
+        assert_eq!(snapshot.total_up_bytes, 8);
+        assert_eq!(snapshot.total_down_bytes, 9);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fakeip_probe_snapshot_preserves_probe_and_selective_tproxy_semantics() {
+        let mut store = RouterStoreData::empty_base();
+        store.settings.core_config_path = "/tmp/core-config.json".to_string();
+        store.settings.entware_dns_mode = "override".to_string();
+        store.settings.entware_dns_port = 1053;
+        store.settings.fakeip_enabled = true;
+        store.settings.fakeip_inet4_range = "198.18.0.0/15".to_string();
+        store.settings.fakeip_inet6_range = "fc00::/18".to_string();
+        store.settings.ipv6_mode = "auto".to_string();
+        store.settings.ipv6_leak_guard = true;
+        store.settings.enable_ipv6 = true;
+        store.settings.selective_tproxy = true;
+        store.settings.proxy_mode = "tproxy".to_string();
+        store.settings.routing_strategy = "rule".to_string();
+        store.settings.ai_doctor_api_key = "must-not-be-copied".to_string();
+        store.sections.clear();
+        store.sections.push(crate::store::RoutingSection {
+            id: "catch-all".to_string(),
+            enabled: true,
+            match_all: true,
+            action: "proxy".to_string(),
+            connection_type: "proxy".to_string(),
+            domains: vec!["large-unused-domain-list".to_string()],
+            ..Default::default()
+        });
+
+        let snapshot = build_fakeip_probe_store_snapshot(&store);
+        assert_eq!(snapshot.settings.core_config_path, "/tmp/core-config.json");
+        assert_eq!(snapshot.settings.entware_dns_mode, "override");
+        assert_eq!(snapshot.settings.entware_dns_port, 1053);
+        assert_eq!(snapshot.settings.fakeip_inet4_range, "198.18.0.0/15");
+        assert_eq!(snapshot.settings.fakeip_inet6_range, "fc00::/18");
+        assert!(snapshot.settings.ai_doctor_api_key.is_empty());
+        assert!(snapshot.settings.admin_pass_hash.is_empty());
+        assert!(snapshot.settings.session_secret.is_empty());
+        assert!(snapshot.settings.clash_api_secret.is_empty());
+        assert!(snapshot.settings.agent_api_token.is_empty());
+        assert!(snapshot.settings.server_subscription_token.is_empty());
+        assert!(snapshot.settings.source_network_interfaces.is_empty());
+        assert_eq!(snapshot.sections.len(), 1);
+        assert_eq!(snapshot.sections[0].action, "proxy");
+        assert_eq!(snapshot.sections[0].connection_type, "proxy");
+        assert!(snapshot.sections[0].domains.is_empty());
+        assert!(snapshot.outbound_sources.is_empty());
+        assert_eq!(
+            crate::net_stack::selective_tproxy_active(&snapshot),
+            crate::net_stack::selective_tproxy_active(&store)
+        );
+
+        store.sections[0].action = "direct".to_string();
+        store.sections[0].connection_type = "direct".to_string();
+        let direct_snapshot = build_fakeip_probe_store_snapshot(&store);
+        assert_eq!(
+            crate::net_stack::selective_tproxy_active(&direct_snapshot),
+            crate::net_stack::selective_tproxy_active(&store)
+        );
+        assert!(crate::net_stack::selective_tproxy_active(&direct_snapshot));
+    }
+
+    #[test]
+    fn leak_check_store_snapshot_preserves_probe_inputs_and_ipv6_source_selection() {
+        let mut store = RouterStoreData::empty_base();
+        store.settings.lang = "en".to_string();
+        store.settings.entware_dns_mode = "override".to_string();
+        store.settings.entware_dns_port = 1053;
+        store.settings.fakeip_enabled = true;
+        store.settings.fakeip_inet4_range = "198.18.0.0/15".to_string();
+        store.settings.fakeip_inet6_range = "fc00::/18".to_string();
+        store.settings.dns_type = "doh".to_string();
+        store.settings.dns_strategy = "prefer_ipv4".to_string();
+        store.settings.dns_servers = vec!["https://1.1.1.1/dns-query".to_string()];
+        store.settings.bootstrap_dns_servers = vec!["1.1.1.1".to_string()];
+        store.settings.webrtc_leak_protect = true;
+        store.settings.block_doh = true;
+        store.settings.ipv6_mode = "auto".to_string();
+        store.settings.ipv6_leak_guard = true;
+        store.settings.enable_ipv6 = true;
+        store.settings.ai_doctor_api_key = "must-not-be-copied".to_string();
+        store.outbound_sources = vec![
+            crate::store::OutboundSource {
+                id: "first".to_string(),
+                enabled: true,
+                server: String::new(),
+                cached_nodes: vec![
+                    crate::store::ParsedProxyNode {
+                        server: "2001:db8::10".to_string(),
+                        tag: "first-ipv6".to_string(),
+                        ..Default::default()
+                    },
+                    crate::store::ParsedProxyNode {
+                        server: "2001:db8::11".to_string(),
+                        tag: "unused-node".to_string(),
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            },
+            crate::store::OutboundSource {
+                id: "second".to_string(),
+                enabled: true,
+                server: "2001:db8::20".to_string(),
+                ..Default::default()
+            },
+        ];
+        #[cfg(feature = "tg-bot")]
+        {
+            store.telegram.enabled = true;
+            store.telegram.language = "en".to_string();
+            store.telegram.notify_dns_leak = false;
+            store.telegram.quiet_hours_enabled = true;
+            store.telegram.quiet_hours_start = "22:00".to_string();
+            store.telegram.quiet_hours_end = "07:00".to_string();
+        }
+
+        let (snapshot, proxy_ipv6) = build_leak_check_store_snapshot(&store);
+        assert_eq!(proxy_ipv6, "2001:db8::10");
+        assert_eq!(snapshot.settings.lang, "en");
+        assert_eq!(snapshot.settings.entware_dns_mode, "override");
+        assert_eq!(snapshot.settings.entware_dns_port, 1053);
+        assert_eq!(snapshot.settings.dns_type, "doh");
+        assert_eq!(snapshot.settings.dns_strategy, "prefer_ipv4");
+        assert_eq!(
+            snapshot.settings.dns_servers,
+            vec!["https://1.1.1.1/dns-query"]
+        );
+        assert_eq!(snapshot.settings.bootstrap_dns_servers, vec!["1.1.1.1"]);
+        assert!(snapshot.settings.webrtc_leak_protect);
+        assert!(snapshot.settings.block_doh);
+        assert!(snapshot.settings.ai_doctor_api_key.is_empty());
+        assert!(snapshot.settings.admin_pass_hash.is_empty());
+        assert!(snapshot.settings.session_secret.is_empty());
+        assert!(snapshot.settings.clash_api_secret.is_empty());
+        assert!(snapshot.settings.agent_api_token.is_empty());
+        assert!(snapshot.settings.server_subscription_token.is_empty());
+        assert!(snapshot.settings.source_network_interfaces.is_empty());
+        assert!(snapshot.outbound_sources.is_empty());
+        #[cfg(feature = "tg-bot")]
+        {
+            assert!(snapshot.telegram.enabled);
+            assert_eq!(snapshot.telegram.language, "en");
+            assert!(!snapshot.telegram.notify_dns_leak);
+            assert!(snapshot.telegram.quiet_hours_enabled);
+            assert_eq!(snapshot.telegram.quiet_hours_start, "22:00");
+            assert_eq!(snapshot.telegram.quiet_hours_end, "07:00");
+        }
+    }
+
+    #[test]
+    fn doctor_store_snapshot_preserves_report_semantics_without_heavy_config_data() {
+        let mut store = RouterStoreData::empty_base();
+        store.settings.lang = "en".to_string();
+        store.settings.core_config_path = "/tmp/core-config.json".to_string();
+        store.settings.core_bin_path = "/usr/bin/tachyon-core".to_string();
+        store.settings.proxy_mode = "tun".to_string();
+        store.settings.fakeip_enabled = true;
+        store.settings.fakeip_inet4_range = "198.18.0.0/15".to_string();
+        store.settings.fakeip_inet6_range = "fc00::/18".to_string();
+        store.settings.dns_strategy = "prefer_ipv4".to_string();
+        store.settings.bootstrap_dns_servers = vec!["1.1.1.1".to_string()];
+        store.settings.ai_doctor_api_key = "must-not-be-copied".to_string();
+        store.sections = vec![
+            crate::store::RoutingSection {
+                id: "media".to_string(),
+                enabled: true,
+                label: "Media".to_string(),
+                action: "proxy".to_string(),
+                disable_fakeip: true,
+                condition_refs: vec!["cond-used".to_string()],
+                domains: vec!["domain:example.com".to_string()],
+                community_lists: vec!["youtube".to_string()],
+                rule_set_urls: vec!["https://example.com/rules".to_string()],
+                active_selected_tag: "node-A".to_string(),
+                ..Default::default()
+            },
+            crate::store::RoutingSection {
+                id: "direct".to_string(),
+                enabled: true,
+                label: "Direct".to_string(),
+                action: "direct".to_string(),
+                disable_fakeip: false,
+                domains: vec!["must-not-be-copied".to_string()],
+                active_selected_tag: "node-B".to_string(),
+                ..Default::default()
+            },
+        ];
+        store.conditions = vec![
+            crate::store::TrafficCondition {
+                id: "cond-used".to_string(),
+                enabled: true,
+                domains: vec!["domain:example.net".to_string()],
+                remote_domain_lists: vec!["https://example.net/list".to_string()],
+                ..Default::default()
+            },
+            crate::store::TrafficCondition {
+                id: "cond-unused".to_string(),
+                enabled: true,
+                domains: vec!["must-not-be-copied".to_string()],
+                ..Default::default()
+            },
+        ];
+        store.outbound_sources = vec![
+            crate::store::OutboundSource {
+                id: "empty-sub".to_string(),
+                enabled: true,
+                name: "Empty subscription".to_string(),
+                source_type: "subscription".to_string(),
+                ..Default::default()
+            },
+            crate::store::OutboundSource {
+                id: "cached-sub".to_string(),
+                enabled: true,
+                name: "Cached subscription".to_string(),
+                source_type: "subscription".to_string(),
+                cached_nodes: vec![Default::default()],
+                proxy_links: vec!["vless://secret".to_string()],
+                ..Default::default()
+            },
+        ];
+        store.balancers.push(
+            serde_json::from_value(json!({ "id": "bal-1", "enabled": true }))
+                .expect("balancer fixture"),
+        );
+
+        let original_server_counts = store.preserved_servers_counts();
+        let (snapshot, balancers_count) = build_doctor_store_snapshot(&store);
+        assert_eq!(balancers_count, 1);
+        assert_eq!(snapshot.preserved_servers_counts(), original_server_counts);
+        assert_eq!(snapshot.sections.len(), 2);
+        assert_eq!(snapshot.sections[0].active_selected_tag, "node-A");
+        assert_eq!(snapshot.sections[1].active_selected_tag, "node-B");
+        assert_eq!(snapshot.sections[0].domains, vec![String::new()]);
+        assert!(snapshot.sections[1].domains.is_empty());
+        let used_condition = snapshot
+            .conditions
+            .iter()
+            .find(|condition| condition.id == "cond-used")
+            .expect("referenced condition copied");
+        assert_eq!(used_condition.domains, vec![String::new()]);
+        assert_eq!(used_condition.remote_domain_lists, vec![String::new()]);
+        assert!(
+            snapshot
+                .conditions
+                .iter()
+                .all(|condition| condition.id != "cond-unused")
+        );
+        assert_eq!(snapshot.sections[0].condition_refs, vec!["cond-used"]);
+        assert_eq!(snapshot.outbound_sources.len(), 2);
+        assert!(snapshot.outbound_sources[0].cached_nodes.is_empty());
+        assert!(snapshot.outbound_sources[0].proxy_links.is_empty());
+        assert_eq!(snapshot.outbound_sources[1].cached_nodes.len(), 1);
+        assert!(snapshot.outbound_sources[1].cached_nodes[0].tag.is_empty());
+        assert_eq!(
+            snapshot.outbound_sources[1].proxy_links,
+            vec![String::new()]
+        );
+        assert_eq!(snapshot.settings.lang, "en");
+        assert_eq!(snapshot.settings.core_config_path, "/tmp/core-config.json");
+        assert_eq!(snapshot.settings.bootstrap_dns_servers, vec![String::new()]);
+        assert!(snapshot.settings.ai_doctor_api_key.is_empty());
+        assert!(snapshot.settings.admin_pass_hash.is_empty());
+        assert!(snapshot.settings.session_secret.is_empty());
+        assert!(snapshot.settings.clash_api_secret.is_empty());
+        assert!(snapshot.settings.agent_api_token.is_empty());
+        assert!(snapshot.settings.server_subscription_token.is_empty());
+        assert!(snapshot.settings.source_network_interfaces.is_empty());
+    }
+
+    #[test]
+    fn doctor_store_snapshot_preserves_selective_tproxy_semantics() {
+        let mut store = RouterStoreData::empty_base();
+        store.settings.selective_tproxy = true;
+        store.settings.proxy_mode = "tproxy".to_string();
+        store.settings.fakeip_enabled = true;
+        store.settings.routing_strategy = "rule".to_string();
+        store.sections.push(crate::store::RoutingSection {
+            enabled: true,
+            match_all: true,
+            action: "proxy".to_string(),
+            connection_type: "proxy".to_string(),
+            ..Default::default()
+        });
+
+        let snapshot = build_doctor_store_snapshot(&store).0;
+        assert_eq!(
+            crate::net_stack::selective_tproxy_active(&snapshot),
+            crate::net_stack::selective_tproxy_active(&store)
+        );
+        assert!(!crate::net_stack::selective_tproxy_active(&snapshot));
+
+        store.sections.clear();
+        store.settings.smart_detect = true;
+        let snapshot = build_doctor_store_snapshot(&store).0;
+        assert_eq!(
+            crate::net_stack::selective_tproxy_active(&snapshot),
+            crate::net_stack::selective_tproxy_active(&store)
+        );
+        assert!(!crate::net_stack::selective_tproxy_active(&snapshot));
+    }
+
+    #[test]
+    fn doctor_live_snapshot_copies_only_report_inputs_and_preserves_counts() {
+        let mut live = crate::store::LiveTelemetry {
+            core_running: true,
+            core_pid: Some(4321),
+            core_edition: "full".to_string(),
+            core_binary_ok: true,
+            config_drift: true,
+            desired_config_digest: "desired".to_string(),
+            applied_config_digest: "applied".to_string(),
+            ..Default::default()
+        };
+        live.recent_logs.push("large unrelated log".to_string());
+        live.throughput_history.push((1, 2, 3));
+        live.blackboxes
+            .push(crate::store::BlackboxSummary::default());
+        live.incidents.push(crate::store::IncidentRecord::default());
+        live.honeypot_hits.push(crate::store::HoneypotHit {
+            timestamp: 1,
+            ip: "192.0.2.1".to_string(),
+            path: "/test".to_string(),
+            reason: "test".to_string(),
+            banned: false,
+        });
+
+        let snapshot = DoctorLiveSnapshot::from(&live);
+        assert!(snapshot.core_running);
+        assert_eq!(snapshot.core_pid, Some(4321));
+        assert_eq!(snapshot.core_edition, "full");
+        assert!(snapshot.core_binary_ok);
+        assert!(snapshot.config_drift);
+        assert_eq!(snapshot.desired_config_digest, "desired");
+        assert_eq!(snapshot.applied_config_digest, "applied");
+        assert_eq!(snapshot.blackboxes_count, 1);
+        assert_eq!(snapshot.incidents_count, 1);
+        assert_eq!(snapshot.honeypot_hits_count, 1);
+    }
 
     #[test]
     fn inbound_only_wireguard_endpoint_is_not_classified_as_outbound() {
@@ -8628,6 +11883,191 @@ mod tests {
     }
 
     #[test]
+    fn dns_upstream_errors_do_not_drop_score_while_resolving_works() {
+        let now = unix_now_secs();
+        let dir = std::env::temp_dir().join(format!("tachyon_diag_dns_ok_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let state = AppState::load_or_create(dir.join("store.json")).unwrap();
+        let store = RouterStoreData::default();
+        let health = Some(json!({"dns": {"servers": [
+            {"errors_total": 60, "last_error_unix": now - 30, "last_seen_unix": now}
+        ]}}));
+        let report = |live: &crate::store::LiveTelemetry| {
+            assemble_doctor_report(
+                &state,
+                &store,
+                live,
+                None,
+                health.clone(),
+                None,
+                None,
+                None,
+                false,
+                "",
+                true,
+            )
+        };
+
+        // FakeIP/cache still answers probes: upstream counters stay visible but
+        // are suppressed, so the health score does not drop.
+        let resolving = crate::store::LiveTelemetry {
+            core_running: true,
+            dns_healthy: true,
+            wan_healthy: true,
+            ..Default::default()
+        };
+        let ok = report(&resolving);
+        let finding = ok
+            .findings
+            .iter()
+            .find(|f| f.id == "dns_upstream_errors")
+            .expect("upstream finding kept for visibility");
+        assert_eq!(finding.suppressed_by.as_deref(), Some("dns_resolving_ok"));
+        assert!(
+            !ok.findings
+                .iter()
+                .any(|f| f.id == "dns_upstream_errors" && f.suppressed_by.is_none()),
+            "upstream errors must not be active while resolving answers"
+        );
+
+        // Resolver itself is failing: counters become an active finding again.
+        let broken = crate::store::LiveTelemetry {
+            core_running: true,
+            dns_healthy: false,
+            dns_fail_streak: 3,
+            wan_healthy: true,
+            ..Default::default()
+        };
+        let bad = report(&broken);
+        assert!(
+            bad.findings
+                .iter()
+                .any(|f| f.id == "dns_upstream_errors" && f.suppressed_by.is_none()),
+            "upstream errors must stay active when the resolver fails"
+        );
+        assert!(
+            bad.checks_passed < ok.checks_passed,
+            "broken resolving must score lower: {} vs {}",
+            bad.checks_passed,
+            ok.checks_passed
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn unselected_dead_pool_nodes_aggregate_into_single_finding() {
+        let dir = std::env::temp_dir().join(format!("tachyon_diag_pool_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let state = AppState::load_or_create(dir.join("store.json")).unwrap();
+        let mut store = RouterStoreData::default();
+
+        // Compiled config: one selector group with one good and three dead members.
+        let cfg_path = dir.join("config.json");
+        std::fs::write(
+            &cfg_path,
+            serde_json::to_string_pretty(&json!({
+                "outbounds": [
+                    {"type": "selector", "tag": "sel-Main", "outbounds": ["Good", "Dead1", "Dead2", "Dead3"]},
+                    {"type": "direct", "tag": "direct"}
+                ]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        store.settings.core_config_path = cfg_path.to_string_lossy().into_owned();
+
+        let live = crate::store::LiveTelemetry {
+            core_running: true,
+            dns_healthy: true,
+            wan_healthy: true,
+            ..Default::default()
+        };
+        let health = json!({"outbounds": [
+            {"tag": "sel-Main", "type": "Selector", "selected": "Good", "dial_ok": 40, "dial_fail": 0},
+            {"tag": "Good", "dial_ok": 40, "dial_fail": 0},
+            {"tag": "Dead1", "dial_ok": 0, "dial_fail": 12, "last_err_class": "tls_handshake_fail"},
+            {"tag": "Dead2", "dial_ok": 1, "dial_fail": 9, "last_err_class": "connect_timeout"},
+            {"tag": "Dead3", "dial_ok": 0, "dial_fail": 5, "last_err_class": "tls_handshake_fail"},
+            {"tag": "Solo", "dial_ok": 0, "dial_fail": 7, "last_err_class": "tcp_reset"}
+        ]});
+        let report = assemble_doctor_report(
+            &state,
+            &store,
+            &live,
+            None,
+            Some(health),
+            None,
+            None,
+            None,
+            false,
+            "",
+            true,
+        );
+
+        // Unselected pool members must not produce per-node warnings...
+        for dead in ["Dead1", "Dead2", "Dead3"] {
+            assert!(
+                !report
+                    .findings
+                    .iter()
+                    .any(|f| f.id.starts_with("outbound_err_") && f.id.contains(dead)),
+                "unselected pool member {dead} must be aggregated: {:?}",
+                report.findings.iter().map(|f| &f.id).collect::<Vec<_>>()
+            );
+        }
+        // ...but they are still reported as one aggregated line per group.
+        let agg = report
+            .findings
+            .iter()
+            .find(|f| f.id == "outbound_pool_unselected_sel-Main")
+            .expect("aggregated pool finding");
+        assert_eq!(agg.evidence["count"], 3);
+
+        // A failing outbound outside any pool keeps its per-node warning.
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|f| f.id.starts_with("outbound_err_") && f.id.contains("Solo")),
+            "standalone failing outbound must keep a per-node finding"
+        );
+        assert!(
+            !report.findings.iter().any(|f| f.id.contains("Good")),
+            "healthy selected node must not be reported"
+        );
+
+        // If the *selected* node fails, it keeps its per-node warning.
+        let health2 = json!({"outbounds": [
+            {"tag": "sel-Main", "type": "Selector", "selected": "Good", "dial_ok": 0, "dial_fail": 0},
+            {"tag": "Good", "dial_ok": 0, "dial_fail": 11, "last_err_class": "tls_handshake_fail"},
+            {"tag": "Dead2", "dial_ok": 1, "dial_fail": 9, "last_err_class": "connect_timeout"}
+        ]});
+        let report2 = assemble_doctor_report(
+            &state,
+            &store,
+            &live,
+            None,
+            Some(health2),
+            None,
+            None,
+            None,
+            false,
+            "",
+            true,
+        );
+        assert!(
+            report2
+                .findings
+                .iter()
+                .any(|f| f.id.starts_with("outbound_err_") && f.id.contains("Good")),
+            "failing selected node must keep a per-node finding"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn route_trace_json_matches_main_telegram_and_reflects_nft_state() {
         let mut store = RouterStoreData::default();
         store.settings.fakeip_enabled = true;
@@ -8696,6 +12136,30 @@ mod tests {
             inactive["stages"]["5_nftables_interception"]["action"],
             "nft_inactive"
         );
+
+        let projection = store.core_config_projection();
+        let table = MacIpTable::default();
+        let trace_with_store = |d: &RouterStoreData, nft_active| {
+            build_route_trace_json_with_mac_table(&RouteTraceInput {
+                d,
+                client_ip: "192.168.1.100",
+                domain: "t.me",
+                target_or_ip: "",
+                port: 443,
+                protocol: "tcp",
+                nft_active,
+                wan6_available: false,
+                mac_table: &table,
+            })
+        };
+        assert_eq!(
+            trace_with_store(&projection, true),
+            trace_with_store(&store, true)
+        );
+        assert_eq!(
+            trace_with_store(&projection, false),
+            trace_with_store(&store, false)
+        );
     }
 
     #[test]
@@ -8750,7 +12214,7 @@ config zone
             198, 18, 0, 25, // RDATA=198.18.0.25
         ];
         assert_eq!(
-            parse_dns_a_response(fakeip_pkt),
+            crate::dns_packet::parse_dns_a_response(fakeip_pkt),
             (true, "198.18.0.25".to_string())
         );
 
@@ -8759,17 +12223,17 @@ config zone
         let n = normal_pkt.len();
         normal_pkt[n - 4..n].copy_from_slice(&[93, 184, 216, 34]);
         assert_eq!(
-            parse_dns_a_response(&normal_pkt),
+            crate::dns_packet::parse_dns_a_response(&normal_pkt),
             (false, "93.184.216.34".to_string())
         );
 
         // Truncated packets must return safely without panics
         assert_eq!(
-            parse_dns_a_response(&fakeip_pkt[..8]),
+            crate::dns_packet::parse_dns_a_response(&fakeip_pkt[..8]),
             (false, String::new())
         );
         assert_eq!(
-            parse_dns_a_response(&fakeip_pkt[..fakeip_pkt.len() - 2]),
+            crate::dns_packet::parse_dns_a_response(&fakeip_pkt[..fakeip_pkt.len() - 2]),
             (false, String::new())
         );
     }
@@ -8791,7 +12255,7 @@ config zone
             0xfc, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x19, // fc00::19
         ];
         assert_eq!(
-            parse_dns_fakeip_response(aaaa_fakeip, "198.18.0.0/15", "fc00::/18"),
+            crate::dns_packet::parse_dns_fakeip_response(aaaa_fakeip, "198.18.0.0/15", "fc00::/18"),
             (true, "fc00::19".to_string(), 0)
         );
 
@@ -8802,7 +12266,7 @@ config zone
             0x20, 0x01, 0x48, 0x60, 0x48, 0x60, 0, 0, 0, 0, 0, 0, 0, 0, 0x88, 0x88,
         ]);
         assert_eq!(
-            parse_dns_fakeip_response(&aaaa_pub, "198.18.0.0/15", "fc00::/18"),
+            crate::dns_packet::parse_dns_fakeip_response(&aaaa_pub, "198.18.0.0/15", "fc00::/18"),
             (false, "2001:4860:4860::8888".to_string(), 0)
         );
 
@@ -8816,7 +12280,11 @@ config zone
             0x00, 0x1c, 0x00, 0x01, //
         ];
         assert_eq!(
-            parse_dns_fakeip_response(aaaa_noerror, "198.18.0.0/15", "fc00::/18"),
+            crate::dns_packet::parse_dns_fakeip_response(
+                aaaa_noerror,
+                "198.18.0.0/15",
+                "fc00::/18"
+            ),
             (false, String::new(), 0)
         );
     }
@@ -8963,19 +12431,22 @@ IP address       HW type     Flags       HW address            Mask     Device
             ..Default::default()
         };
         assert_eq!(
-            effective_rulesets_dir(&settings),
+            crate::updater::effective_rulesets_dir(&settings),
             std::path::PathBuf::from("/etc/tachyon/rulesets")
         );
         settings.lite_mode = true;
         assert_eq!(
-            effective_rulesets_dir(&settings),
+            crate::updater::effective_rulesets_dir(&settings),
             crate::store::runtime_state_dir().join("rulesets")
         );
 
-        let hello = build_tls13_client_hello("example.com");
-        assert!(hello.len() > 80);
+        let hello = build_tls_client_hello("example.com");
+        assert!(hello.len() > 100);
         assert_eq!(hello[0], 0x16);
         assert_eq!(hello[5], 0x01);
+        // ClientHello advertises both TLS 1.3 (0x0304) and TLS 1.2 (0x0303)
+        assert!(hello.windows(4).any(|w| w == [0x03, 0x04, 0x03, 0x03]));
+        assert!(hello.windows(2).any(|w| w == [0xc0, 0x2f]));
 
         // Synthetic TLS 1.3 ServerHello with supported_versions (0x002b) = 0x0304
         let mut sh = vec![
@@ -8992,6 +12463,20 @@ IP address       HW type     Flags       HW address            Mask     Device
         sh[7] = ((hs_len >> 8) & 0xff) as u8;
         sh[8] = (hs_len & 0xff) as u8;
         assert_eq!(inspect_tls_server_hello(&sh), (true, true));
+
+        // Synthetic TLS 1.2 ServerHello without supported_versions 0x0304
+        let mut sh12 = vec![
+            0x16, 0x03, 0x03, 0x00, 0x2c, 0x02, 0x00, 0x00, 0x28, 0x03, 0x03,
+        ];
+        sh12.extend_from_slice(&[0u8; 32]);
+        sh12.extend_from_slice(&[0x00, 0xc0, 0x2f, 0x00, 0x00, 0x00]);
+        assert_eq!(inspect_tls_server_hello(&sh12), (true, false));
+
+        // TLS Alert is not treated as ServerHello
+        assert_eq!(
+            inspect_tls_server_hello(&[0x15, 0x03, 0x03, 0x00, 0x02, 0x02, 70]),
+            (false, false)
+        );
 
         let mut store = RouterStoreData::default();
         store.sections[0].enabled = true;
@@ -9139,6 +12624,101 @@ IP address       HW type     Flags       HW address            Mask     Device
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn test_rule_set_content_match_reads_list_files() {
+        let uniq = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir =
+            std::env::temp_dir().join(format!("tachyon_diag_trs_{}_{uniq}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("rutracker_lampa.lst"),
+            "# comment\nrutracker.org\nother-tracker.example\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("json_only-ruleset.json"),
+            r#"{"rules":[{"domain_suffix":["json-tracker.example"]}]}"#,
+        )
+        .unwrap();
+
+        let cond = crate::store::TrafficCondition {
+            id: "c_content".to_string(),
+            enabled: true,
+            name: "ContentCheck".to_string(),
+            condition_type: "atomic".to_string(),
+            rule_set: vec![
+                "trs-rutracker_lampa".to_string(),
+                "trs-json_only".to_string(),
+            ],
+            ..Default::default()
+        };
+        let dirs = [dir.clone()];
+
+        // домен из содержимого .lst матчится как суффикс домена
+        let hit = match_condition_community_lists_in_dirs(&cond, "rutracker.org", &dirs);
+        assert!(
+            hit.as_deref()
+                .is_some_and(|r| r.contains("rutracker_lampa")),
+            "{hit:?}"
+        );
+        assert!(
+            match_condition_community_lists_in_dirs(&cond, "new.rutracker.org", &dirs).is_some()
+        );
+        // содержимое *-ruleset.json тоже проверяется
+        assert!(
+            match_condition_community_lists_in_dirs(&cond, "cdn.json-tracker.example", &dirs)
+                .is_some()
+        );
+        // прочитанные списки без совпадений — явное несовпадение, а не неопределённость
+        assert!(match_condition_community_lists_in_dirs(&cond, "example.org", &dirs).is_none());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_route_explain_marks_missing_ruleset_content_undetermined() {
+        let store = RouterStoreData {
+            sections: vec![RoutingSection {
+                id: "sec_proxy_573".to_string(),
+                enabled: true,
+                label: "Proxy 573".to_string(),
+                action: "proxy".to_string(),
+                connection_type: "vless".to_string(),
+                condition_refs: vec!["cond_missing_content".to_string()],
+                ..Default::default()
+            }],
+            conditions: vec![TrafficCondition {
+                id: "cond_missing_content".to_string(),
+                enabled: true,
+                name: "Missing content".to_string(),
+                condition_type: "atomic".to_string(),
+                rule_set: vec!["trs_missing_content_573".to_string()],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+
+        let res = explain_route(&store, "192.168.1.50", "rutracker.org", 443, "tcp");
+        // содержимое списка прочитать нельзя — исход неопределённый, а не определённый Direct
+        assert_eq!(res.matched_condition_id, "unknown");
+        assert_eq!(res.matched_section_id, "unknown");
+        assert!(
+            res.matched_reason.contains("trs_missing_content_573"),
+            "{}",
+            res.matched_reason
+        );
+        assert!(
+            res.matched_reason.contains("неопределённый"),
+            "{}",
+            res.matched_reason
+        );
+        assert!(res.trace_steps.iter().any(|s| s.contains("неопределённый")));
+    }
+
     #[tokio::test]
     async fn test_diagnostics_english_mode_contains_no_cyrillic() {
         let uniq = std::time::SystemTime::now()
@@ -9241,7 +12821,7 @@ IP address       HW type     Flags       HW address            Mask     Device
                 ..Default::default()
             },
         ];
-        let roots = apply_causal_suppression(&mut wan_findings);
+        let roots = apply_causal_suppression(&mut wan_findings, false);
         assert_eq!(roots, vec!["WAN down".to_string()]);
         assert!(wan_findings[0].root_cause);
         assert_eq!(wan_findings[1].suppressed_by.as_deref(), Some("wan_down"));
@@ -9265,7 +12845,7 @@ IP address       HW type     Flags       HW address            Mask     Device
                 ..Default::default()
             },
         ];
-        apply_causal_suppression(&mut clock_findings);
+        apply_causal_suppression(&mut clock_findings, false);
         assert_eq!(
             clock_findings[1].suppressed_by.as_deref(),
             Some("clock_skew")
@@ -9289,7 +12869,7 @@ IP address       HW type     Flags       HW address            Mask     Device
                 ..Default::default()
             },
         ];
-        apply_causal_suppression(&mut core_findings);
+        apply_causal_suppression(&mut core_findings, false);
         assert_eq!(
             core_findings[1].suppressed_by.as_deref(),
             Some("core_stopped")
@@ -9305,9 +12885,12 @@ IP address       HW type     Flags       HW address            Mask     Device
         );
         assert_eq!(quick_fix_risk_tier("switch_to_doh"), "config_change");
 
-        let hits = search_knowledge_docs("FakeIP eviction dns");
-        assert!(!hits.is_empty());
-        assert_eq!(hits[0]["id"], "08_DNS_AND_FAKEIP");
+        #[cfg(feature = "ai-doctor")]
+        {
+            let hits = search_knowledge_docs("FakeIP eviction dns");
+            assert!(!hits.is_empty());
+            assert_eq!(hits[0]["id"], "08_DNS_AND_FAKEIP");
+        }
 
         let inc_path = std::env::temp_dir().join(format!(
             "tachyon-incidents-test-{}.json",
@@ -9691,6 +13274,7 @@ IP address       HW type     Flags       HW address            Mask     Device
             true,
             "",
             false,
+            false,
             &pctx_healthy,
         );
         for forbidden in [
@@ -9709,6 +13293,32 @@ IP address       HW type     Flags       HW address            Mask     Device
                 report_ok.findings
             );
         }
+
+        let mut live_with_noise = live_ok.clone();
+        live_with_noise.recent_flight_failures = 7;
+        live_with_noise.anomalies_count = 4;
+        let report_noise = assemble_doctor_report_with_platform(
+            &state,
+            &store,
+            &live_with_noise,
+            None,
+            None,
+            None,
+            None,
+            None,
+            true,
+            "",
+            false,
+            false,
+            &pctx_healthy,
+        );
+        assert!(
+            !report_noise
+                .findings
+                .iter()
+                .any(|f| f.id == "keenetic_tproxy_ppe_hint"),
+            "keenetic_tproxy_ppe_hint must not trigger solely on flight failures/anomalies when TProxy hooks are active"
+        );
 
         // Now simulate broken Entware environment: FAT32 USB, /opt/tmp runtime, missing ipset, inactive iptables chains
         let live_bad = crate::store::LiveTelemetry {
@@ -9735,7 +13345,8 @@ IP address       HW type     Flags       HW address            Mask     Device
             has_dev_tun: false,
         };
         let report_bad = assemble_doctor_report_with_platform(
-            &state, &store, &live_bad, None, None, None, None, None, true, "", false, &pctx_bad,
+            &state, &store, &live_bad, None, None, None, None, None, true, "", false, false,
+            &pctx_bad,
         );
         for expected in [
             "entware_iptables_missing",
@@ -9857,6 +13468,7 @@ IP address       HW type     Flags       HW address            Mask     Device
             true,
             "",
             false,
+            false,
             &pctx_healthy,
         );
         let dns_finding = report_dns_bad
@@ -9903,6 +13515,14 @@ IP address       HW type     Flags       HW address            Mask     Device
         store.settings.excluded_ips = vec!["192.168.1.250".to_string()];
         store.settings.routing_strategy = "full_tunnel".to_string();
         store.settings.default_tunnel_section = "sec_proxy".to_string();
+        store.conditions = vec![TrafficCondition {
+            id: "cond_domain".to_string(),
+            enabled: true,
+            name: "Conditional domain".to_string(),
+            condition_type: "atomic".to_string(),
+            domains: vec!["conditional.example".to_string()],
+            ..Default::default()
+        }];
         store.sections = vec![
             RoutingSection {
                 id: "sec_bypass".to_string(),
@@ -9912,6 +13532,16 @@ IP address       HW type     Flags       HW address            Mask     Device
                 connection_type: "bypass".to_string(),
                 user_domains: vec!["example.ru".to_string()],
                 outbound_source_refs: vec!["stale-proxy".to_string()],
+                ..Default::default()
+            },
+            RoutingSection {
+                id: "sec_condition".to_string(),
+                enabled: true,
+                label: "Conditional Proxy".to_string(),
+                action: "connection".to_string(),
+                connection_type: "proxy".to_string(),
+                outbound_source_refs: vec!["vless-nl".to_string()],
+                condition_refs: vec!["cond_domain".to_string()],
                 ..Default::default()
             },
             RoutingSection {
@@ -9990,7 +13620,7 @@ IP address       HW type     Flags       HW address            Mask     Device
         assert_eq!(prx.selected_outbound, "vless-nl");
 
         // 5. Full tunnel fallback when match_all is off.
-        store.sections[1].match_all = false;
+        store.sections[2].match_all = false;
         let ft = explain_route(&store, "192.168.1.50", "unknown.example.org", 443, "tcp");
         assert_eq!(ft.matched_section_id, "sec_proxy");
         assert_eq!(ft.matched_condition_id, "full_tunnel");
@@ -10110,6 +13740,19 @@ IP address       HW type     Flags       HW address            Mask     Device
                 "port": "443"
             }),
         );
+        let projected = store.trace_rules_projection();
+        assert_eq!(
+            trace_rules_two_mode(
+                &projected,
+                &json!({
+                    "mode": "exact",
+                    "search": "sub.example.com",
+                    "source_ip": "192.168.1.50",
+                    "port": "443"
+                }),
+            ),
+            exact
+        );
         assert_eq!(exact["winning_section"]["id"], "sec_bypass");
         let exact_secs = exact["exact_sections"].as_array().unwrap();
         assert_eq!(exact_secs[0]["id"], "sec_bypass");
@@ -10176,18 +13819,499 @@ IP address       HW type     Flags       HW address            Mask     Device
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let state = AppState::load_or_create(dir.join("store.json")).unwrap();
+        #[cfg(feature = "tg-bot")]
         {
             let mut w = state.data.write().await;
             w.telegram.bot_token = "123456:SECRET_TELEGRAM_TOKEN".to_string();
         }
         let core = crate::core_mgr::CoreManager::new(Arc::clone(&state));
         let diag = build_diag_report(&state, &core, true).await;
-        let rendered = serde_json::to_string(&diag).unwrap();
-        assert!(!rendered.contains("SECRET_TELEGRAM_TOKEN"));
+        #[cfg(feature = "tg-bot")]
+        {
+            let rendered = serde_json::to_string(&diag).unwrap();
+            assert!(!rendered.contains("SECRET_TELEGRAM_TOKEN"));
+        }
         assert!(diag.get("config_plan").is_some());
         assert!(diag.get("doctor").is_some());
         assert!(diag.get("nodes_status").is_some());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_normalize_route_target_multibyte_utf8_no_panic() {
+        assert_eq!(
+            normalize_route_target("0.рф", 443),
+            ("0.рф".to_string(), 443)
+        );
+        assert_eq!(normalize_route_target("яюэ", 443), ("яюэ".to_string(), 443));
+        assert_eq!(
+            normalize_route_target("https://0.рф/путь", 443),
+            ("0.рф".to_string(), 443)
+        );
+    }
+
+    #[test]
+    fn test_speedtest_and_mtu_helpers() {
+        assert_eq!(
+            speedtest_mirror_url("selectel", 1024),
+            "https://speedtest.selectel.ru/100MB"
+        );
+        assert_eq!(
+            speedtest_mirror_url("cachefly", 1024),
+            "https://cachefly.cachefly.net/100mb.test"
+        );
+        assert_eq!(
+            speedtest_mirror_url("cloudflare", 1024),
+            "https://speed.cloudflare.com/__down?bytes=1024"
+        );
+        assert_eq!(
+            speedtest_mirror_url("hetzner", 1024),
+            "https://fsn1-speed.hetzner.com/100MB.bin"
+        );
+        assert_eq!(
+            speedtest_mirror_url("", 1024),
+            "https://speedtest.selectel.ru/100MB"
+        );
+        assert!(format_speedtest_curl_error(28, "selectel", "").contains("curl 28"));
+
+        let pkt = build_icmp_echo_packet(0x1234, 7, 1400);
+        assert_eq!(pkt.len(), 1408);
+        assert_eq!(pkt[0], 8);
+        assert_eq!(icmp_checksum(&pkt), 0);
+
+        let mut reply_icmp = pkt.clone();
+        reply_icmp[0] = 0; // Echo Reply
+        assert_eq!(
+            parse_icmp_echo_reply(&reply_icmp, false, None, 7),
+            IcmpProbeReply::EchoReply
+        );
+        let mut ip_wrapped = vec![0x45u8; 20];
+        ip_wrapped.extend_from_slice(&reply_icmp);
+        assert_eq!(
+            parse_icmp_echo_reply(&ip_wrapped, true, Some(0x1234), 7),
+            IcmpProbeReply::EchoReply
+        );
+        let frag_needed = [3u8, 4, 0, 0, 0, 0, 5, 160];
+        assert_eq!(
+            parse_icmp_echo_reply(&frag_needed, false, None, 7),
+            IcmpProbeReply::FragNeeded
+        );
+
+        assert_eq!(
+            extract_ping_rtt_ms("64 bytes from 1.1.1.1: icmp_seq=1 ttl=57 time=14.6 ms"),
+            Some(15)
+        );
+        assert_eq!(
+            extract_ping_rtt_ms("Reply from 1.1.1.1: bytes=1400 time<1ms TTL=57"),
+            Some(1)
+        );
+        assert_eq!(MTU_SCAN_SIZES.first().copied(), Some(1460));
+        assert_eq!(MTU_SCAN_SIZES.last().copied(), Some(1280));
+        let st = get_speedtest_status();
+        assert!(st.get("running").is_some());
+    }
+
+    #[test]
+    fn test_match_list_tag_against_domain_excludes_russia_inside_from_ru_direct() {
+        assert!(!match_list_tag_against_domain("russia_inside", "ya.ru"));
+        assert!(!match_list_tag_against_domain(
+            "russia_inside",
+            "gosuslugi.ru"
+        ));
+        assert!(!match_list_tag_against_domain(
+            "russia_inside",
+            "example.su"
+        ));
+
+        for ru_tag in [
+            "ru",
+            "category-gov-ru",
+            "ru_whitelist",
+            "ru_only_inside",
+            "ru_domains",
+        ] {
+            assert!(
+                match_list_tag_against_domain(ru_tag, "ya.ru"),
+                "tag {ru_tag} must match ya.ru"
+            );
+            assert!(
+                match_list_tag_against_domain(ru_tag, "gosuslugi.ru"),
+                "tag {ru_tag} must match gosuslugi.ru"
+            );
+        }
+    }
+
+    #[test]
+    fn test_reconcile_route_trace_with_engine_check_corrects_static_mismatch() {
+        let mut store = RouterStoreData::default();
+        store.settings.lang = "en".to_string();
+        store.settings.fakeip_enabled = true;
+        store.outbound_sources = vec![crate::store::OutboundSource {
+            id: "vless_1".to_string(),
+            enabled: true,
+            source_type: "vless".to_string(),
+            server: "198.51.100.10".to_string(),
+            server_port: 443,
+            ..Default::default()
+        }];
+        store.sections = vec![
+            RoutingSection {
+                id: "dynamic_vpn".to_string(),
+                enabled: true,
+                label: "Dynamic VPN".to_string(),
+                action: "connection".to_string(),
+                connection_type: "vless".to_string(),
+                community_lists: vec!["russia_inside".to_string()],
+                outbound_source_refs: vec!["vless_1".to_string()],
+                ..Default::default()
+            },
+            RoutingSection {
+                id: "sec_bal".to_string(),
+                enabled: true,
+                label: "Balanced Group".to_string(),
+                action: "connection".to_string(),
+                connection_type: "proxy".to_string(),
+                user_domains: vec!["balanced.example".to_string()],
+                balancer_refs: vec!["auto_best".to_string()],
+                outbound_source_refs: vec!["vless_1".to_string()],
+                ..Default::default()
+            },
+            RoutingSection {
+                id: "sec_desync".to_string(),
+                enabled: true,
+                label: "Packet Tune".to_string(),
+                action: "connection".to_string(),
+                connection_type: "desync".to_string(),
+                user_domains: vec!["desync.example".to_string()],
+                ..Default::default()
+            },
+        ];
+
+        // 1. Static falls back to Direct, core routes instagram.com through sel-dynamic_vpn.
+        let mut ig_trace = build_route_trace_json(
+            &store,
+            "192.168.1.50",
+            "instagram.com",
+            "",
+            443,
+            "tcp",
+            true,
+        );
+        assert_eq!(ig_trace["selected_outbound"], "direct");
+        let engine_proxy = json!({
+            "outbound": "sel-dynamic_vpn",
+            "matched_rule": "rule_set=trs-russia_inside",
+            "rule_evidence": "domain_suffix:instagram.com"
+        });
+        reconcile_route_trace_with_engine_check(&mut ig_trace, &store, &engine_proxy, true);
+        assert_eq!(ig_trace["engine_reconciled"], true);
+        assert_eq!(ig_trace["matched_section_id"], "dynamic_vpn");
+        assert_eq!(ig_trace["matched_section"], "Dynamic VPN");
+        assert_eq!(ig_trace["selected_outbound"], "sel-dynamic_vpn");
+        assert_eq!(ig_trace["verdict"], "proxied");
+        assert_eq!(
+            ig_trace["stages"]["7_engine_outbound"]["outbound_tag"],
+            "sel-dynamic_vpn"
+        );
+        assert_eq!(
+            ig_trace["stages"]["7_engine_outbound"]["server_address"],
+            "198.51.100.10"
+        );
+        assert!(
+            ig_trace["matched_reason"]
+                .as_str()
+                .unwrap_or("")
+                .contains("trs-russia_inside")
+        );
+        assert!(
+            ig_trace["stages"]["3_section_matching"]["details"]
+                .as_str()
+                .unwrap_or("")
+                .contains("domain_suffix:instagram.com")
+        );
+        assert!(
+            ig_trace["explanation"]["en"]
+                .as_str()
+                .unwrap_or("")
+                .contains("Dynamic VPN")
+        );
+
+        // 2. Static mistakenly routes ya.ru via proxy, core sends it direct.
+        store.sections[0].match_all = true;
+        let mut ya_trace =
+            build_route_trace_json(&store, "192.168.1.50", "ya.ru", "", 443, "tcp", true);
+        assert_eq!(ya_trace["selected_outbound"], "vless_1");
+        let engine_direct = json!({
+            "outbound": "direct",
+            "matched_rule": "rule_set=trs-ru_whitelist"
+        });
+        reconcile_route_trace_with_engine_check(&mut ya_trace, &store, &engine_direct, true);
+        assert_eq!(ya_trace["engine_reconciled"], true);
+        assert_eq!(ya_trace["matched_section"], "Direct Route (Direct)");
+        assert_eq!(ya_trace["selected_outbound"], "direct");
+        assert_eq!(ya_trace["verdict"], "direct");
+        assert_eq!(
+            ya_trace["stages"]["7_engine_outbound"]["outbound_tag"],
+            "direct"
+        );
+        assert!(
+            ya_trace["matched_reason"]
+                .as_str()
+                .unwrap_or("")
+                .contains("trs-ru_whitelist")
+        );
+
+        // 3. RU locale direct label + bal-/desync-/block tags + no-op when already direct.
+        let mut ru_trace =
+            build_route_trace_json(&store, "192.168.1.50", "ya.ru", "", 443, "tcp", true);
+        reconcile_route_trace_with_engine_check(&mut ru_trace, &store, &engine_direct, false);
+        assert_eq!(ru_trace["matched_section"], "Прямой маршрут (Direct)");
+        assert_eq!(ru_trace["selected_outbound"], "direct");
+
+        // Reconciling already-direct trace with direct keeps engine_reconciled = false.
+        reconcile_route_trace_with_engine_check(&mut ru_trace, &store, &engine_direct, false);
+        assert_eq!(ru_trace["engine_reconciled"], false);
+
+        let engine_bal = json!({ "outbound": "bal-sec_bal-auto_best" });
+        reconcile_route_trace_with_engine_check(&mut ru_trace, &store, &engine_bal, true);
+        assert_eq!(ru_trace["engine_reconciled"], true);
+        assert_eq!(ru_trace["matched_section"], "Balanced Group");
+        assert_eq!(ru_trace["selected_outbound"], "bal-sec_bal-auto_best");
+
+        let engine_desync = json!({ "outbound": "desync-sec-sec_desync" });
+        reconcile_route_trace_with_engine_check(&mut ru_trace, &store, &engine_desync, true);
+        assert_eq!(ru_trace["engine_reconciled"], true);
+        assert_eq!(ru_trace["matched_section"], "Packet Tune");
+        assert_eq!(ru_trace["selected_outbound"], "desync-sec-sec_desync");
+        assert_eq!(ru_trace["verdict"], "desync");
+
+        let engine_block = json!({ "outbound": "block" });
+        reconcile_route_trace_with_engine_check(&mut ru_trace, &store, &engine_block, true);
+        assert_eq!(ru_trace["engine_reconciled"], true);
+        assert_eq!(ru_trace["selected_outbound"], "block");
+        assert_eq!(ru_trace["verdict"], "block");
+    }
+
+    #[test]
+    fn anomalies_detail_and_info_severity_not_promoted_to_root_cause() {
+        let hosts = vec![
+            json!({
+                "host": "androidtvwatsonfe-pa.googleapis.com",
+                "last_outbound": "direct-out",
+                "last_err_class": "timeout",
+                "fail_count": 5,
+                "fail_rate_pct": 100
+            }),
+            json!({
+                "host": "play.googleapis.com",
+                "last_outbound": "direct-out",
+                "last_err_class": "reset",
+                "fail_count": 3,
+                "fail_rate_pct": 75
+            }),
+        ];
+        let detail = format_anomalies_detail(&hosts);
+        assert!(detail.contains("androidtvwatsonfe-pa.googleapis.com"));
+        assert!(detail.contains("outbound: direct-out"));
+        assert!(detail.contains("ошибка: timeout"));
+        assert!(detail.contains("отказов: 5 (100%)"));
+        assert!(detail.contains("проверьте правила маршрутизации"));
+
+        let mut findings = vec![
+            DoctorFinding {
+                id: "dns_upstream_errors".to_string(),
+                severity: "warning".to_string(),
+                subsystem: "dns".to_string(),
+                title: "DNS errors".to_string(),
+                ..Default::default()
+            },
+            DoctorFinding {
+                id: "anomalies_hosts".to_string(),
+                severity: "info".to_string(),
+                subsystem: "outbounds".to_string(),
+                title: "Anomalies".to_string(),
+                ..Default::default()
+            },
+        ];
+        let root_causes = apply_causal_suppression(&mut findings, true);
+        assert!(
+            root_causes.is_empty(),
+            "info findings must not be promoted to root cause: {root_causes:?}"
+        );
+        assert!(!findings[1].root_cause);
+    }
+
+    #[test]
+    fn route_explain_snapshot_preserves_route_results() {
+        let mut store = RouterStoreData::default();
+        store.settings.excluded_ips = vec!["192.168.1.250".to_string()];
+        store.settings.routing_strategy = "full_tunnel".to_string();
+        store.settings.default_tunnel_section = "sec_proxy".to_string();
+        store.sections = vec![
+            RoutingSection {
+                id: "sec_bypass".to_string(),
+                enabled: true,
+                label: "Bypass RU".to_string(),
+                action: "bypass".to_string(),
+                connection_type: "bypass".to_string(),
+                user_domains: vec!["example.ru".to_string()],
+                outbound_source_refs: vec!["stale-proxy".to_string()],
+                ..Default::default()
+            },
+            RoutingSection {
+                id: "sec_proxy".to_string(),
+                enabled: true,
+                label: "Main Proxy".to_string(),
+                action: "connection".to_string(),
+                connection_type: "proxy".to_string(),
+                user_domains: vec!["proxy-only.example".to_string()],
+                outbound_source_refs: vec!["vless-nl".to_string()],
+                match_all: true,
+                ..Default::default()
+            },
+        ];
+
+        let table = MacIpTable::default();
+        let snapshot = route_explain_snapshot(&store);
+        for (client_ip, target, port, protocol) in [
+            ("192.168.1.250", "youtube.com", 443, "tcp"),
+            ("192.168.1.50", "192.168.1.1", 80, "tcp"),
+            ("192.168.1.50", "https://sub.example.ru/test", 443, "tcp"),
+            ("192.168.1.50", "conditional.example", 443, "tcp"),
+            ("192.168.1.50", "example.com", 443, "tcp"),
+        ] {
+            let expected =
+                explain_route_with_mac_table(&store, client_ip, target, port, protocol, &table);
+            let actual =
+                explain_route_with_mac_table(&snapshot, client_ip, target, port, protocol, &table);
+            assert_eq!(
+                serde_json::to_value(actual).unwrap(),
+                serde_json::to_value(expected).unwrap(),
+                "route result changed for target {target}"
+            );
+        }
+
+        store.sections[1].match_all = false;
+        let snapshot = route_explain_snapshot(&store);
+        let expected = explain_route_with_mac_table(
+            &store,
+            "192.168.1.50",
+            "unknown.example.org",
+            443,
+            "tcp",
+            &table,
+        );
+        let actual = explain_route_with_mac_table(
+            &snapshot,
+            "192.168.1.50",
+            "unknown.example.org",
+            443,
+            "tcp",
+            &table,
+        );
+        assert_eq!(
+            serde_json::to_value(actual).unwrap(),
+            serde_json::to_value(expected).unwrap(),
+            "full-tunnel fallback changed"
+        );
+
+        #[cfg(feature = "parental")]
+        {
+            store.profiles = vec![crate::store::ParentalProfile {
+                id: "kids".to_string(),
+                enabled: true,
+                label: "Kids".to_string(),
+                device_ips: vec!["192.168.1.50".to_string()],
+                blocked_domains: vec!["adult.example".to_string()],
+                ..Default::default()
+            }];
+            let snapshot = route_explain_snapshot(&store);
+            let expected = explain_route_with_mac_table(
+                &store,
+                "192.168.1.50",
+                "adult.example",
+                443,
+                "tcp",
+                &table,
+            );
+            let actual = explain_route_with_mac_table(
+                &snapshot,
+                "192.168.1.50",
+                "adult.example",
+                443,
+                "tcp",
+                &table,
+            );
+            assert_eq!(
+                serde_json::to_value(&actual).unwrap(),
+                serde_json::to_value(&expected).unwrap(),
+                "parental profile route changed"
+            );
+            assert_eq!(expected.matched_condition_id, "blocked_domains");
+        }
+    }
+
+    #[test]
+    fn route_explain_snapshot_copies_only_routing_inputs() {
+        let mut store = RouterStoreData {
+            settings: crate::store::GlobalSettings {
+                lang: "en".to_string(),
+                routing_strategy: "full_tunnel".to_string(),
+                admin_pass_hash: "must-not-be-copied".to_string(),
+                ..Default::default()
+            },
+            ..RouterStoreData::empty_base()
+        };
+
+        store.sections.push(crate::store::RoutingSection {
+            id: "vpn".to_string(),
+            enabled: true,
+            label: "VPN".to_string(),
+            action: "proxy".to_string(),
+            connection_type: "proxy".to_string(),
+            match_all: true,
+            fail_policy: "block".to_string(),
+            description: "unrelated UI metadata".to_string(),
+            ..Default::default()
+        });
+
+        store.conditions.push(crate::store::TrafficCondition {
+            id: "youtube".to_string(),
+            enabled: true,
+            name: "YouTube".to_string(),
+            domains: vec!["youtube.com".to_string()],
+            expression: "unrelated expression".to_string(),
+            ..Default::default()
+        });
+
+        let snapshot = route_explain_snapshot(&store);
+
+        assert_eq!(snapshot.settings.lang, "en");
+        assert_eq!(snapshot.settings.routing_strategy, "full_tunnel");
+        assert!(snapshot.settings.admin_user.is_empty());
+        assert!(snapshot.settings.admin_pass_hash.is_empty());
+        assert!(snapshot.settings.admin_pass_salt.is_empty());
+        assert!(snapshot.settings.session_secret.is_empty());
+        assert!(snapshot.settings.clash_api_secret.is_empty());
+        assert!(snapshot.settings.agent_api_token.is_empty());
+        assert!(snapshot.settings.server_subscription_token.is_empty());
+        assert!(snapshot.settings.source_network_interfaces.is_empty());
+        let vpn_section = snapshot
+            .sections
+            .iter()
+            .find(|section| section.id == "vpn")
+            .expect("VPN section copied into route snapshot");
+        assert_eq!(vpn_section.fail_policy, "block");
+        assert!(vpn_section.description.is_empty());
+        let youtube_condition = snapshot
+            .conditions
+            .iter()
+            .find(|condition| condition.id == "youtube")
+            .expect("YouTube condition copied into route snapshot");
+        assert_eq!(youtube_condition.domains, vec!["youtube.com"]);
+        assert!(youtube_condition.expression.is_empty());
+        assert!(snapshot.outbound_sources.is_empty());
+        assert!(snapshot.device_registry.is_empty());
     }
 }

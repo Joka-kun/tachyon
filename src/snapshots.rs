@@ -5,8 +5,8 @@
 //! 100% pure Rust, zero C/FFI crates, zero full-binary heap allocations,
 //! and flash-wear safe via `crypto_gen::write_file_if_changed`.
 
-use std::collections::BTreeMap;
-use std::io::{Read, Write};
+use std::collections::{BTreeMap, HashSet};
+use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
@@ -17,7 +17,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::crypto_gen;
-use crate::store::{AppState, RouterStoreData, unix_now_secs};
+use crate::store::{AppState, MirrorSectionsSeed, RouterStoreData, unix_now_secs};
 use crate::transaction;
 
 pub const PROFILE_FORMAT: &str = "tachyon-profile-v1";
@@ -356,11 +356,15 @@ fn filter_routes_only_store(store: &RouterStoreData) -> RouterStoreData {
         balancers: store.balancers.clone(),
         conditions: store.conditions.clone(),
         servers: store.servers.clone(),
-        ..RouterStoreData::default()
+        ..RouterStoreData::empty_base()
     }
 }
 
-fn collect_active_components(state: &AppState, store: &RouterStoreData) -> Vec<SnapshotComponent> {
+fn collect_active_components(
+    state: &AppState,
+    fptn_enabled: bool,
+    ts_enabled: bool,
+) -> Vec<SnapshotComponent> {
     let mut comps = vec![SnapshotComponent {
         id: "tachyon".to_string(),
         name: "Tachyon".to_string(),
@@ -394,14 +398,6 @@ fn collect_active_components(state: &AppState, store: &RouterStoreData) -> Vec<S
         version: core_ver,
     });
 
-    let fptn_enabled = store
-        .sections
-        .iter()
-        .any(|s| s.enabled && s.connection_type == "fptn")
-        || store
-            .outbound_sources
-            .iter()
-            .any(|s| s.enabled && s.source_type == "fptn");
     if fptn_enabled {
         let fptn_ver = std::fs::read_to_string("/etc/tachyon/fptn-version")
             .ok()
@@ -415,7 +411,6 @@ fn collect_active_components(state: &AppState, store: &RouterStoreData) -> Vec<S
         });
     }
 
-    let ts_enabled = crate::net_stack::is_tailscale_enabled(store);
     if ts_enabled {
         let ts_ver = std::fs::read_to_string("/etc/tachyon/tailscale-version")
             .ok()
@@ -440,16 +435,32 @@ pub async fn build_active_profile(
 ) -> TachyonProfileV1 {
     let now = unix_now_secs();
     let stamp = unix_secs_to_stamp(now);
-    let full_store = state.data.read().await.clone();
-    let components = collect_active_components(state, &full_store);
-    let (store_data, sec_map, certs) = if scope == "routes" {
+    let (store_data, fptn_enabled, ts_enabled) = {
+        let store = state.data.read().await;
+        let fptn_enabled = store
+            .sections
+            .iter()
+            .any(|section| section.enabled && section.connection_type == "fptn")
+            || store
+                .outbound_sources
+                .iter()
+                .any(|source| source.enabled && source.source_type == "fptn");
+        let ts_enabled = crate::net_stack::is_tailscale_enabled(&store);
+        let store_data = if scope == "routes" {
+            filter_routes_only_store(&store)
+        } else {
+            store.clone()
+        };
+        (store_data, fptn_enabled, ts_enabled)
+    };
+    let components = collect_active_components(state, fptn_enabled, ts_enabled);
+    let (sec_map, certs) = if scope == "routes" {
         (
-            filter_routes_only_store(&full_store),
             filter_routes_only_sections(config_sections),
             BTreeMap::new(),
         )
     } else {
-        (full_store, config_sections.clone(), collect_certs(state))
+        (config_sections.clone(), collect_certs(state))
     };
     let (counts, section_names) = compute_counts(&store_data, &sec_map, certs.len());
     TachyonProfileV1 {
@@ -640,6 +651,203 @@ fn load_snapshot_profile_from_disk(path: &Path) -> anyhow::Result<TachyonProfile
     parse_profile_value(val, stem, meta_ts)
 }
 
+/// Metadata-only view used by snapshot listings and retention.
+/// The potentially large store/config/certificate payloads are skipped by Serde.
+#[derive(Deserialize)]
+struct SnapshotProfileHeader {
+    #[serde(default)]
+    format: Option<String>,
+    #[serde(default = "default_engine")]
+    engine: String,
+    #[serde(default = "default_version")]
+    version: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    stamp: String,
+    #[serde(default)]
+    created_at: i64,
+    #[serde(default)]
+    counts: Option<SnapshotCounts>,
+    #[serde(default)]
+    components: Vec<SnapshotComponent>,
+    #[serde(default)]
+    store_data: Option<serde::de::IgnoredAny>,
+    #[serde(default)]
+    config_sections: Option<serde::de::IgnoredAny>,
+}
+
+enum SnapshotProfileHeaderEnvelope {
+    Wrapped { profile: SnapshotProfileHeader },
+    Direct(SnapshotProfileHeader),
+}
+
+// Keep this envelope deserializer streaming. Serde's #[serde(untagged)] derive
+// first buffers the whole value in ContentVisitor, which defeats IgnoredAny for
+// large store/config payloads. Wrapped profiles are parsed with the normal
+// struct deserializer; direct profiles collect only their small metadata fields.
+impl<'de> Deserialize<'de> for SnapshotProfileHeaderEnvelope {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct EnvelopeVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for EnvelopeVisitor {
+            type Value = SnapshotProfileHeaderEnvelope;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a direct snapshot header or a wrapped profile")
+            }
+
+            fn visit_map<M>(self, mut map: M) -> Result<Self::Value, M::Error>
+            where
+                M: serde::de::MapAccess<'de>,
+            {
+                let mut direct_fields = Map::new();
+                let mut duplicate_direct_field: Option<String> = None;
+                let mut saw_profile = false;
+                let mut wrapped_profile: Option<SnapshotProfileHeader> = None;
+
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "profile" => {
+                            if saw_profile {
+                                let _: Option<SnapshotProfileHeader> = map.next_value()?;
+                                return Err(<M::Error as serde::de::Error>::duplicate_field(
+                                    "profile",
+                                ));
+                            }
+                            saw_profile = true;
+                            wrapped_profile = map.next_value::<Option<SnapshotProfileHeader>>()?;
+                        }
+                        "store_data" | "config_sections" => {
+                            if direct_fields.contains_key(&key) {
+                                duplicate_direct_field.get_or_insert_with(|| key.clone());
+                            }
+                            let present =
+                                map.next_value::<Option<serde::de::IgnoredAny>>()?.is_some();
+                            direct_fields.insert(
+                                key,
+                                if present {
+                                    Value::Bool(true)
+                                } else {
+                                    Value::Null
+                                },
+                            );
+                        }
+                        "format" | "engine" | "version" | "name" | "stamp" | "created_at"
+                        | "counts" | "components" => {
+                            if direct_fields.contains_key(&key) {
+                                duplicate_direct_field.get_or_insert_with(|| key.clone());
+                            }
+                            direct_fields.insert(key, map.next_value::<Value>()?);
+                        }
+                        _ => {
+                            let _: serde::de::IgnoredAny = map.next_value()?;
+                        }
+                    }
+                }
+
+                if let Some(profile) = wrapped_profile {
+                    return Ok(SnapshotProfileHeaderEnvelope::Wrapped { profile });
+                }
+
+                if let Some(field) = duplicate_direct_field {
+                    return Err(<M::Error as serde::de::Error>::custom(format!(
+                        "duplicate field `{field}`"
+                    )));
+                }
+
+                let direct = serde_json::from_value(Value::Object(direct_fields))
+                    .map_err(<M::Error as serde::de::Error>::custom)?;
+                Ok(SnapshotProfileHeaderEnvelope::Direct(direct))
+            }
+        }
+
+        serde::Deserializer::deserialize_map(deserializer, EnvelopeVisitor)
+    }
+}
+
+struct SnapshotListMetadata {
+    engine: String,
+    version: String,
+    name: String,
+    stamp: String,
+    created_at: i64,
+    counts: SnapshotCounts,
+    components: Vec<SnapshotComponent>,
+}
+
+fn load_snapshot_list_metadata(path: &Path) -> anyhow::Result<SnapshotListMetadata> {
+    let fallback_ts = std::fs::metadata(path)
+        .ok()
+        .and_then(|meta| meta.modified().ok())
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|duration| duration.as_secs() as i64)
+        .unwrap_or_else(unix_now_secs);
+    let fallback_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("snapshot")
+        .trim_end_matches(".tachyon-profile.json")
+        .trim_end_matches(".json");
+
+    let header_file = std::fs::File::open(path)?;
+    let header = match serde_json::from_reader::<_, SnapshotProfileHeaderEnvelope>(BufReader::new(
+        header_file,
+    ))? {
+        SnapshotProfileHeaderEnvelope::Wrapped { profile } => profile,
+        SnapshotProfileHeaderEnvelope::Direct(profile) => profile,
+    };
+
+    // Current native profiles carry all list metadata and at least one payload field.
+    // For legacy/config_text profiles or incomplete headers, retain the full compatibility parser.
+    if header.format.as_deref() == Some(PROFILE_FORMAT)
+        && (header.store_data.is_some() || header.config_sections.is_some())
+        && let Some(counts) = header.counts
+    {
+        let created_at = if header.created_at > 0 {
+            header.created_at
+        } else {
+            fallback_ts
+        };
+        let name = if header.name.trim().is_empty() {
+            fallback_name.to_string()
+        } else {
+            header.name
+        };
+        let stamp = if header.stamp.trim().is_empty() {
+            unix_secs_to_stamp(created_at)
+        } else {
+            header.stamp
+        };
+
+        return Ok(SnapshotListMetadata {
+            engine: header.engine,
+            version: header.version,
+            name,
+            stamp,
+            created_at,
+            counts,
+            components: header.components,
+        });
+    }
+
+    let legacy_file = std::fs::File::open(path)?;
+    let value: Value = serde_json::from_reader(BufReader::new(legacy_file))?;
+    let profile = parse_profile_value(value, fallback_name, fallback_ts)?;
+    Ok(SnapshotListMetadata {
+        engine: profile.engine,
+        version: profile.version,
+        name: profile.name,
+        stamp: profile.stamp,
+        created_at: profile.created_at,
+        counts: profile.counts,
+        components: profile.components,
+    })
+}
+
 fn prune_excess_snapshots(dir: &Path, max_keep: usize) {
     let keep = max_keep.max(1);
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -664,8 +872,8 @@ fn prune_excess_snapshots(dir: &Path, max_keep: usize) {
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
-        let created = load_snapshot_profile_from_disk(&p)
-            .map(|prof| prof.created_at)
+        let created = load_snapshot_list_metadata(&p)
+            .map(|meta| meta.created_at)
             .unwrap_or(mtime);
         items.push((created, fname.to_string(), p));
     }
@@ -762,31 +970,31 @@ pub fn snapshot_list(state: &AppState) -> Value {
                 continue;
             }
             let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
-            if let Ok(prof) = load_snapshot_profile_from_disk(&path) {
-                let comps = if prof.components.is_empty() {
+            if let Ok(meta) = load_snapshot_list_metadata(&path) {
+                let components = if meta.components.is_empty() {
                     vec![SnapshotComponent {
                         id: "tachyon".to_string(),
                         name: "Tachyon".to_string(),
-                        version: prof.version.clone(),
+                        version: meta.version.clone(),
                     }]
                 } else {
-                    prof.components.clone()
+                    meta.components
                 };
                 rows.push((
-                    prof.created_at,
+                    meta.created_at,
                     fname.to_string(),
                     json!({
                         "file": fname,
                         "id": fname,
-                        "name": prof.name,
-                        "stamp": prof.stamp,
+                        "name": meta.name,
+                        "stamp": meta.stamp,
                         "size": size,
-                        "created_at": prof.created_at,
-                        "timestamp": prof.created_at,
-                        "engine": prof.engine,
-                        "version": prof.version,
-                        "counts": prof.counts,
-                        "components": comps
+                        "created_at": meta.created_at,
+                        "timestamp": meta.created_at,
+                        "engine": meta.engine,
+                        "version": meta.version,
+                        "counts": meta.counts,
+                        "components": components
                     }),
                 ));
             }
@@ -1051,25 +1259,31 @@ pub async fn snapshot_diff(
 pub async fn snapshot_restore(
     state: &std::sync::Arc<AppState>,
     file_arg: &str,
-) -> anyhow::Result<(TachyonProfileV1, Map<String, Value>)> {
+) -> anyhow::Result<TachyonProfileV1> {
     let dir = snapshots_dir(state);
     let path = resolve_snapshot_path(&dir, file_arg)
         .ok_or_else(|| anyhow::anyhow!("Снапшот '{file_arg}' не найден"))?;
+    let base_revision = state.data.revision();
     let mut prof = load_snapshot_profile_from_disk(&path)?;
     if prof.store_data.sections.is_empty() && !prof.config_sections.is_empty() {
         prof.store_data
             .import_from_json_sections(&prof.config_sections);
     }
+    // Capture the newest extension-field seed after loading the snapshot. The
+    // transaction rechecks base_revision, so any intervening Store commit aborts.
+    let sections = crate::ubus_bridge::capture_json_sections_seed(state)
+        .await
+        .with_sections(prof.config_sections.clone());
+    transaction::commit_transaction_replacement_with_mirror_seed(
+        state,
+        prof.store_data.clone(),
+        base_revision,
+        "snapshot",
+        sections,
+    )
+    .await?;
     restore_certs(state, &prof.certs);
-    transaction::commit_transaction_with_source(state, prof.store_data.clone(), "snapshot").await?;
-    let committed = state.data.read().await.clone();
-    let existing_val = Value::Object(prof.config_sections.clone());
-    let sections = match crate::store::sync_store_to_json_sections(&committed, Some(&existing_val))
-    {
-        Value::Object(map) => map,
-        _ => prof.config_sections.clone(),
-    };
-    Ok((prof, sections))
+    Ok(prof)
 }
 
 /// Escape non-ASCII chars as `\uXXXX` so UTF-8 byte offsets and JS UTF-16 `.length` match 1:1
@@ -1591,10 +1805,17 @@ fn apply_profile_to_state_data(
         incoming.store_data.conditions.clone(),
         |c| &c.id,
     );
+    #[cfg(feature = "server-inbounds")]
     merge_vec_by_id(
         &mut next_store.servers,
         incoming.store_data.servers.clone(),
         |s| &s.id,
+    );
+    #[cfg(not(feature = "server-inbounds"))]
+    merge_vec_by_id(
+        &mut next_store.servers,
+        incoming.store_data.servers.clone(),
+        |s| s.get("id").and_then(Value::as_str).unwrap_or(""),
     );
 
     let mut next_sections = current_sections.clone();
@@ -1609,15 +1830,33 @@ fn apply_profile_to_state_data(
 
 pub enum ImportOutcome {
     ResponseOnly(Value),
-    AppliedState {
-        response: Value,
-        new_sections: Map<String, Value>,
-    },
+    AppliedState { response: Value },
+}
+
+async fn offload_import_blocking<T, F>(f: F) -> anyhow::Result<T>
+where
+    T: Send + 'static,
+    F: FnOnce() -> anyhow::Result<T> + Send + 'static,
+{
+    match tokio::time::timeout(
+        std::time::Duration::from_secs(15),
+        tokio::task::spawn_blocking(f),
+    )
+    .await
+    {
+        Ok(Ok(res)) => res,
+        Ok(Err(join_err)) => Err(anyhow::anyhow!(
+            "Фоновая задача импорта прервана: {join_err}"
+        )),
+        Err(_) => Err(anyhow::anyhow!(
+            "Превышен таймаут распаковки/чтения архива снапшота (15s)"
+        )),
+    }
 }
 
 pub async fn snapshot_import(
     state: &std::sync::Arc<AppState>,
-    current_sections: &Map<String, Value>,
+    current_sections: Option<MirrorSectionsSeed>,
     arg: Option<&str>,
 ) -> ImportOutcome {
     let raw_arg = arg.unwrap_or("/tmp/tachyon-snapshot-import.json").trim();
@@ -1675,7 +1914,12 @@ pub async fn snapshot_import(
     }
 
     if let Some(target) = raw_arg.strip_prefix("code-inspect:") {
-        let res = read_import_target_text(target).and_then(|txt| decode_transfer_payload(&txt));
+        let target_owned = target.to_string();
+        let res = offload_import_blocking(move || {
+            let txt = read_import_target_text(&target_owned)?;
+            decode_transfer_payload(&txt)
+        })
+        .await;
         return match res {
             Ok(prof) => ImportOutcome::ResponseOnly(json!({
                 "success": true,
@@ -1700,32 +1944,46 @@ pub async fn snapshot_import(
         } else {
             ("replace", rest)
         };
-        let prof =
-            match read_import_target_text(target).and_then(|txt| decode_transfer_payload(&txt)) {
-                Ok(p) => p,
-                Err(e) => {
-                    return ImportOutcome::ResponseOnly(json!({
-                        "success": false,
-                        "message": format!("{e}")
-                    }));
-                }
-            };
+        let target_owned = target.to_string();
+        let prof = match offload_import_blocking(move || {
+            let txt = read_import_target_text(&target_owned)?;
+            decode_transfer_payload(&txt)
+        })
+        .await
+        {
+            Ok(p) => p,
+            Err(e) => {
+                return ImportOutcome::ResponseOnly(json!({
+                    "success": false,
+                    "message": format!("{e}")
+                }));
+            }
+        };
 
-        // Save automatic pre-transfer snapshot first
-        let _ = snapshot_save(state, current_sections, "pre-transfer").await;
+        // Capture Store and extension fields under one mirror gate. A seeded
+        // transaction cannot publish one revision while this import reads another.
+        let (current_store, captured_sections) =
+            crate::ubus_bridge::capture_store_and_json_sections_seed(state).await;
+        let current_sections = current_sections.unwrap_or(captured_sections);
+        // Save automatic pre-transfer snapshot first.
+        let _ = snapshot_save(state, &current_sections, "pre-transfer").await;
 
-        let current_store = state.data.read().await.clone();
-        let (next_store, next_sections) =
-            apply_profile_to_state_data(&current_store, current_sections, &prof, mode);
-        restore_certs(state, &prof.certs);
-
+        let (mut next_store, next_sections) =
+            apply_profile_to_state_data(&current_store, &current_sections, &prof, mode);
+        next_store.base_revision = current_store.base_revision;
         if let Ok(mut guard) = import_buffer().lock() {
             guard.clear();
             guard.shrink_to_fit();
         }
 
-        if let Err(e) =
-            transaction::commit_transaction_with_source(state, next_store, "import").await
+        let new_sections = current_sections.with_sections(next_sections);
+        if let Err(e) = transaction::commit_transaction_with_source_and_mirror_seed(
+            state,
+            next_store,
+            "import",
+            new_sections,
+        )
+        .await
         {
             return ImportOutcome::ResponseOnly(json!({
                 "success": false,
@@ -1733,6 +1991,7 @@ pub async fn snapshot_import(
             }));
         }
 
+        restore_certs(state, &prof.certs);
         return ImportOutcome::AppliedState {
             response: json!({
                 "success": true,
@@ -1740,20 +1999,21 @@ pub async fn snapshot_import(
                 "scope": prof.scope,
                 "counts": prof.counts
             }),
-            new_sections: next_sections,
         };
     }
 
     // Profile JSON import into the snapshots list (used by "Import Profile" button in settings.ts)
-    let raw_text = match read_import_target_text(raw_arg) {
-        Ok(t) => t,
-        Err(e) => {
-            return ImportOutcome::ResponseOnly(json!({
-                "success": false,
-                "message": format!("Не удалось прочитать профиль: {e}")
-            }));
-        }
-    };
+    let raw_arg_owned = raw_arg.to_string();
+    let raw_text =
+        match offload_import_blocking(move || read_import_target_text(&raw_arg_owned)).await {
+            Ok(t) => t,
+            Err(e) => {
+                return ImportOutcome::ResponseOnly(json!({
+                    "success": false,
+                    "message": format!("Не удалось прочитать профиль: {e}")
+                }));
+            }
+        };
     if let Ok(mut guard) = import_buffer().lock() {
         guard.clear();
         guard.shrink_to_fit();
@@ -1838,11 +2098,10 @@ pub async fn snapshot_import(
     }))
 }
 
-pub async fn reset_settings_to_defaults(
-    state: &std::sync::Arc<AppState>,
-    current_sections: &Map<String, Value>,
-) -> anyhow::Result<(Value, Map<String, Value>)> {
-    let backup = snapshot_save(state, current_sections, "pre-reset").await;
+pub async fn reset_settings_to_defaults(state: &std::sync::Arc<AppState>) -> anyhow::Result<Value> {
+    let base_revision = state.data.revision();
+    let current_sections = crate::ubus_bridge::capture_json_sections_seed(state).await;
+    let backup = snapshot_save(state, &current_sections, "pre-reset").await;
     let backup_file = backup
         .get("file")
         .and_then(Value::as_str)
@@ -1850,19 +2109,22 @@ pub async fn reset_settings_to_defaults(
         .to_string();
 
     let default_store = RouterStoreData::factory_defaults();
-    transaction::commit_transaction_with_source(state, default_store.clone(), "reset").await?;
-
-    let default_sections = match crate::store::sync_store_to_json_sections(&default_store, None) {
-        Value::Object(map) => map,
-        _ => Map::new(),
-    };
+    let default_sections = current_sections.with_sections(Map::new());
+    transaction::commit_transaction_replacement_with_mirror_seed(
+        state,
+        default_store,
+        base_revision,
+        "reset",
+        default_sections,
+    )
+    .await?;
 
     let resp = json!({
         "success": true,
         "backup_file": backup_file,
         "message": "Настройки сброшены к заводским значениям"
     });
-    Ok((resp, default_sections))
+    Ok(resp)
 }
 
 // ---------------------------------------------------------------------------
@@ -1892,7 +2154,7 @@ pub fn resolve_tachyon_daemon_bin_path() -> PathBuf {
     PathBuf::from("/tmp/tachyon-rs/tachyon")
 }
 
-fn sha256_file_streaming(path: &Path) -> anyhow::Result<(String, u64)> {
+pub(crate) fn sha256_file_streaming(path: &Path) -> anyhow::Result<(String, u64)> {
     let mut file = std::fs::File::open(path)?;
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 65_536];
@@ -1908,33 +2170,49 @@ fn sha256_file_streaming(path: &Path) -> anyhow::Result<(String, u64)> {
     Ok((crypto_gen::bytes_to_hex(&hasher.finalize()), total))
 }
 
-fn stream_copy_executable(src: &Path, dst: &Path) -> anyhow::Result<()> {
-    if let Some(parent) = dst.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let tmp = dst.with_extension(format!("tmp.{}", std::process::id()));
-    {
-        let mut reader = std::fs::File::open(src)?;
-        let mut writer = std::fs::File::create(&tmp)?;
+pub(crate) fn binary_matches(
+    path: &Path,
+    expected_sha: &str,
+    expected_size: u64,
+) -> anyhow::Result<bool> {
+    let (actual_sha, actual_size) = sha256_file_streaming(path)?;
+    Ok(actual_size == expected_size && actual_sha == expected_sha)
+}
+
+pub(crate) fn stream_copy_executable(
+    src: &Path,
+    dst: &Path,
+    expected_sha: &str,
+    expected_size: u64,
+) -> anyhow::Result<()> {
+    let mut reader = std::fs::File::open(src)?;
+    crate::platform::write_file_durable_with(dst, |writer| {
+        let mut hasher = Sha256::new();
         let mut buf = [0u8; 65_536];
+        let mut total = 0u64;
         loop {
             let n = reader.read(&mut buf)?;
             if n == 0 {
                 break;
             }
             writer.write_all(&buf[..n])?;
+            hasher.update(&buf[..n]);
+            total += n as u64;
         }
-        writer.sync_all()?;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755));
-    }
-    if std::fs::rename(&tmp, dst).is_err() {
-        std::fs::copy(&tmp, dst)?;
-        let _ = std::fs::remove_file(&tmp);
-    }
+        // Validate the bytes actually staged, not just an earlier read of src.
+        if total != expected_size || crypto_gen::bytes_to_hex(&hasher.finalize()) != expected_sha {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "binary changed during copy",
+            ));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            writer.set_permissions(std::fs::Permissions::from_mode(0o755))?;
+        }
+        Ok(())
+    })?;
     Ok(())
 }
 
@@ -1972,11 +2250,13 @@ pub fn backup_binary(
     let dst_bin = comp_dir.join("binary");
     let meta_path = comp_dir.join("meta.json");
 
+    // Metadata alone cannot prove that a previously saved binary is intact.
     let existing_matches = read_backup_meta(data_dir, norm)
-        .is_some_and(|m| m.sha256 == sha256 && m.size == size && dst_bin.is_file());
+        .is_some_and(|m| m.sha256 == sha256 && m.size == size)
+        && binary_matches(&dst_bin, &sha256, size).unwrap_or(false);
 
     if !existing_matches {
-        stream_copy_executable(src_bin_path, &dst_bin)?;
+        stream_copy_executable(src_bin_path, &dst_bin, &sha256, size)?;
     }
 
     let meta = BinaryBackupMeta {
@@ -2003,13 +2283,529 @@ pub fn rollback_binary(
         .ok_or_else(|| anyhow::anyhow!("Компонент '{component}' не поддерживает откат версии"))?;
     let meta = read_backup_meta(data_dir, norm)
         .ok_or_else(|| anyhow::anyhow!("Резервная копия для '{norm}' не найдена"))?;
+    rollback_binary_from_meta(data_dir, norm, target_bin_path, &meta)?;
+    Ok(meta)
+}
+
+/// Restore only the binary matching the supplied backup identity. Automatic
+/// rollback passes the receipt captured before this update, not mutable metadata.
+pub(crate) fn rollback_binary_from_meta(
+    data_dir: &Path,
+    component: &str,
+    target_bin_path: &Path,
+    meta: &BinaryBackupMeta,
+) -> anyhow::Result<()> {
+    let norm = normalize_backup_component(component)
+        .ok_or_else(|| anyhow::anyhow!("Компонент '{component}' не поддерживает откат версии"))?;
     let src_bin = backups_dir(data_dir).join(norm).join("binary");
-    let (actual_sha, actual_size) = sha256_file_streaming(&src_bin)?;
-    if actual_sha != meta.sha256 || actual_size != meta.size {
+    if !binary_matches(&src_bin, &meta.sha256, meta.size)? {
         anyhow::bail!("Контрольная сумма резервной копии '{norm}' повреждена");
     }
-    stream_copy_executable(&src_bin, target_bin_path)?;
-    Ok(meta)
+    stream_copy_executable(&src_bin, target_bin_path, &meta.sha256, meta.size)
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct TransferTicketSub {
+    pub name: String,
+    pub url: String,
+    #[serde(default)]
+    pub interval_min: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct TransferTicketDns {
+    #[serde(default)]
+    pub upstream: String,
+    #[serde(default)]
+    pub fakeip: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct TransferTicketRouterLan {
+    #[serde(default)]
+    pub ip: String,
+    #[serde(default)]
+    pub port: u16,
+    #[serde(default)]
+    pub ssid: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ClientTransferTicket {
+    pub v: u8,
+    pub source: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub subscriptions: Vec<TransferTicketSub>,
+    #[serde(default)]
+    pub nodes: Vec<String>,
+    #[serde(default)]
+    pub trs_lists: Vec<String>,
+    #[serde(default)]
+    pub custom_domains: Vec<String>,
+    #[serde(default)]
+    pub bypass_domains: Vec<String>,
+    #[serde(default)]
+    pub dns: TransferTicketDns,
+    #[serde(default)]
+    pub router_lan: TransferTicketRouterLan,
+}
+
+fn parse_sub_interval_mins(raw: &str) -> u64 {
+    let s = raw.trim().to_ascii_lowercase();
+    if let Some(h) = s.strip_suffix('h') {
+        return h.trim().parse::<u64>().unwrap_or(6).saturating_mul(60);
+    }
+    if let Some(m) = s.strip_suffix('m') {
+        return m.trim().parse::<u64>().unwrap_or(360);
+    }
+    360
+}
+
+pub fn encode_client_transfer_ticket(ticket: &ClientTransferTicket) -> anyhow::Result<String> {
+    let bytes = serde_json::to_vec(ticket)?;
+    Ok(format!("tachyon://ticket/{}", B64_URL.encode(bytes)))
+}
+
+pub fn decode_client_transfer_ticket(raw: &str) -> anyhow::Result<ClientTransferTicket> {
+    let trimmed = raw.trim();
+    let payload_bytes = if let Some(b64) = trimmed.strip_prefix("tachyon://ticket/") {
+        let token = b64.split(['#', '?']).next().unwrap_or(b64).trim();
+        B64_URL
+            .decode(token)
+            .or_else(|_| B64_STD.decode(token))
+            .map_err(|_| anyhow::anyhow!("Некорректный Base64 в билете переноса"))?
+    } else if trimmed.starts_with('{') {
+        trimmed.as_bytes().to_vec()
+    } else {
+        anyhow::bail!("Ожидается код формата tachyon://ticket/...");
+    };
+    if payload_bytes.len() > MAX_IMPORT_BYTES {
+        anyhow::bail!("Превышен допустимый размер билета переноса");
+    }
+    let ticket: ClientTransferTicket = serde_json::from_slice(&payload_bytes)?;
+    if ticket.v != 1 {
+        anyhow::bail!("Неподдерживаемая версия билета переноса: {}", ticket.v);
+    }
+    Ok(ticket)
+}
+
+pub async fn build_client_transfer_ticket(state: &AppState) -> Value {
+    // Capture only ticket inputs. Cloning RouterStoreData here also copies cached
+    // subscription nodes, parental state, Telegram credentials and device metadata
+    // that are not part of the transfer payload.
+    let (
+        sources,
+        sections,
+        conditions,
+        tg_router_name,
+        server_subscription_title,
+        dns_upstream,
+        fakeip,
+        listen_port,
+    ) = {
+        let store = state.data.read().await;
+        let sources = store
+            .outbound_sources
+            .iter()
+            .filter(|source| source.enabled)
+            .map(|source| {
+                let subscription = (source.source_type == "subscription").then(|| {
+                    (
+                        source.name.clone(),
+                        parse_sub_interval_mins(&source.subscription_update_interval),
+                        source.subscription_urls.clone(),
+                    )
+                });
+                (subscription, source.proxy_links.clone())
+            })
+            .collect::<Vec<_>>();
+        let sections = store
+            .sections
+            .iter()
+            .map(|section| {
+                (
+                    section.action == "bypass" || section.action == "direct",
+                    section.community_lists.clone(),
+                    section.domains.clone(),
+                    section.user_domains.clone(),
+                    section.condition_refs.clone(),
+                )
+            })
+            .collect::<Vec<_>>();
+        let conditions = store
+            .conditions
+            .iter()
+            .filter(|condition| condition.enabled)
+            .map(|condition| {
+                (
+                    condition.id.clone(),
+                    condition.remote_domain_lists.clone(),
+                    condition.community_lists.clone(),
+                    condition.domains.clone(),
+                    condition.user_domains.clone(),
+                )
+            })
+            .collect::<Vec<_>>();
+        (
+            sources,
+            sections,
+            conditions,
+            store.preserved_telegram_router_name(),
+            store.settings.server_subscription_title.trim().to_string(),
+            store
+                .settings
+                .dns_servers
+                .first()
+                .cloned()
+                .unwrap_or_default(),
+            store.settings.fakeip_enabled,
+            store.settings.listen_port,
+        )
+    };
+
+    let mut subscriptions = Vec::new();
+    let mut nodes = Vec::new();
+    for (subscription, proxy_links) in sources {
+        if let Some((name, interval_min, urls)) = subscription {
+            for raw_url in &urls {
+                let url = raw_url.split(" | ").next().unwrap_or(raw_url).trim();
+                if url.starts_with("http://") || url.starts_with("https://") {
+                    subscriptions.push(TransferTicketSub {
+                        name: name.clone(),
+                        url: url.to_string(),
+                        interval_min,
+                    });
+                }
+            }
+        }
+        for link in &proxy_links {
+            let trimmed = link.trim();
+            if !trimmed.is_empty() {
+                nodes.push(trimmed.to_string());
+            }
+        }
+    }
+
+    let mut trs_lists = Vec::new();
+    let mut trs_seen = HashSet::new();
+    let mut custom_domains = Vec::new();
+    let mut custom_seen = HashSet::new();
+    let mut bypass_domains = Vec::new();
+    let mut bypass_seen = HashSet::new();
+
+    let mut bypass_cond_ids = HashSet::new();
+    for (is_bypass, community_lists, domains, user_domains, condition_refs) in &sections {
+        for list_id in community_lists {
+            let clean = list_id
+                .trim()
+                .trim_end_matches(".trs")
+                .trim_end_matches(".srs");
+            let name = clean.rsplit('/').next().unwrap_or(clean).trim().to_string();
+            if !name.is_empty() && trs_seen.insert(name.clone()) {
+                trs_lists.push(name);
+            }
+        }
+        for domain in domains.iter().chain(user_domains.iter()) {
+            let clean = domain.trim().to_string();
+            if clean.is_empty() {
+                continue;
+            }
+            if *is_bypass {
+                if bypass_seen.insert(clean.clone()) {
+                    bypass_domains.push(clean);
+                }
+            } else if custom_seen.insert(clean.clone()) {
+                custom_domains.push(clean);
+            }
+        }
+        if *is_bypass {
+            bypass_cond_ids.extend(condition_refs.iter().map(String::as_str));
+        }
+    }
+
+    for (condition_id, remote_lists, community_lists, domains, user_domains) in &conditions {
+        let is_bypass = bypass_cond_ids.contains(condition_id.as_str());
+        for list_id in remote_lists.iter().chain(community_lists.iter()) {
+            let clean = list_id
+                .trim()
+                .trim_end_matches(".trs")
+                .trim_end_matches(".srs");
+            let name = clean.rsplit('/').next().unwrap_or(clean).trim().to_string();
+            if !name.is_empty() && trs_seen.insert(name.clone()) {
+                trs_lists.push(name);
+            }
+        }
+        for domain in domains.iter().chain(user_domains.iter()) {
+            let clean = domain.trim().to_string();
+            if clean.is_empty() {
+                continue;
+            }
+            if is_bypass {
+                if bypass_seen.insert(clean.clone()) {
+                    bypass_domains.push(clean);
+                }
+            } else if custom_seen.insert(clean.clone()) {
+                custom_domains.push(clean);
+            }
+        }
+    }
+
+    let (lan_ip, _) = crate::sys_info::detect_router_ips();
+    let router_name = if !tg_router_name.is_empty() {
+        tg_router_name
+    } else if !server_subscription_title.is_empty() {
+        server_subscription_title
+    } else {
+        "Tachyon Router".to_string()
+    };
+
+    let ticket = ClientTransferTicket {
+        v: 1,
+        source: "router".to_string(),
+        name: router_name,
+        subscriptions,
+        nodes,
+        trs_lists,
+        custom_domains,
+        bypass_domains,
+        dns: TransferTicketDns {
+            upstream: dns_upstream,
+            fakeip,
+        },
+        router_lan: TransferTicketRouterLan {
+            ip: lan_ip,
+            port: listen_port,
+            ssid: String::new(),
+        },
+    };
+
+    match encode_client_transfer_ticket(&ticket) {
+        Ok(uri) => json!({
+            "success": true,
+            "ticket": uri,
+            "payload": ticket,
+            "counts": {
+                "subscriptions": ticket.subscriptions.len(),
+                "nodes": ticket.nodes.len(),
+                "trs_lists": ticket.trs_lists.len(),
+                "custom_domains": ticket.custom_domains.len(),
+                "bypass_domains": ticket.bypass_domains.len(),
+            }
+        }),
+        Err(e) => json!({
+            "success": false,
+            "error": e.to_string(),
+        }),
+    }
+}
+
+pub async fn import_client_transfer_ticket(
+    state: &std::sync::Arc<AppState>,
+    raw_ticket: &str,
+) -> ImportOutcome {
+    let ticket = match decode_client_transfer_ticket(raw_ticket) {
+        Ok(t) => t,
+        Err(e) => {
+            return ImportOutcome::ResponseOnly(json!({
+                "success": false,
+                "error": e.to_string(),
+            }));
+        }
+    };
+
+    let mut next_store = state.data.read().await.clone();
+    let mut added_subs = 0usize;
+    let mut added_nodes = 0usize;
+
+    for (i, sub) in ticket.subscriptions.iter().enumerate() {
+        let url = sub.url.trim();
+        if url.is_empty() {
+            continue;
+        }
+        let exists = next_store.outbound_sources.iter().any(|s| {
+            s.subscription_urls
+                .iter()
+                .any(|u| u.split(" | ").next().unwrap_or(u).trim() == url)
+        });
+        if !exists {
+            let id = format!(
+                "ticket_sub_{}_{}",
+                unix_now_secs(),
+                i + next_store.outbound_sources.len()
+            );
+            let interval = if sub.interval_min >= 60 {
+                format!("{}h", (sub.interval_min / 60).max(1))
+            } else {
+                format!("{}m", sub.interval_min.max(15))
+            };
+            let name = if sub.name.trim().is_empty() {
+                format!("Ticket Sub {}", i + 1)
+            } else {
+                sub.name.trim().to_string()
+            };
+            next_store
+                .outbound_sources
+                .push(crate::store::OutboundSource {
+                    id,
+                    enabled: true,
+                    name,
+                    source_type: "subscription".to_string(),
+                    subscription_urls: vec![url.to_string()],
+                    subscription_update_enabled: true,
+                    subscription_update_interval: interval,
+                    auto_user_agent: true,
+                    auto_hwid: true,
+                    ..Default::default()
+                });
+            added_subs += 1;
+        }
+    }
+
+    if !ticket.nodes.is_empty() {
+        let links_src_id = "ticket_imported_links".to_string();
+        if let Some(existing) = next_store
+            .outbound_sources
+            .iter_mut()
+            .find(|s| s.id == links_src_id)
+        {
+            for link in &ticket.nodes {
+                let clean = link.trim();
+                if !clean.is_empty() && !existing.proxy_links.iter().any(|p| p.trim() == clean) {
+                    existing.proxy_links.push(clean.to_string());
+                    added_nodes += 1;
+                }
+            }
+        } else {
+            let clean_links: Vec<String> = ticket
+                .nodes
+                .iter()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+            added_nodes = clean_links.len();
+            if !clean_links.is_empty() {
+                next_store
+                    .outbound_sources
+                    .push(crate::store::OutboundSource {
+                        id: links_src_id,
+                        enabled: true,
+                        name: "Импорт из билета".to_string(),
+                        source_type: "proxy_links".to_string(),
+                        proxy_links: clean_links,
+                        ..Default::default()
+                    });
+            }
+        }
+    }
+
+    if !ticket.dns.upstream.trim().is_empty() {
+        let up = ticket.dns.upstream.trim().to_string();
+        if !next_store.settings.dns_servers.contains(&up) {
+            next_store.settings.dns_servers.insert(0, up);
+        }
+    }
+
+    if let Err(e) =
+        transaction::commit_transaction_with_source(state, next_store, "ticket_import").await
+    {
+        return ImportOutcome::ResponseOnly(json!({
+            "success": false,
+            "error": e.to_string(),
+        }));
+    }
+
+    ImportOutcome::AppliedState {
+        response: json!({
+            "success": true,
+            "added_subscriptions": added_subs,
+            "added_nodes": added_nodes,
+        }),
+    }
+}
+
+#[cfg(test)]
+mod snapshot_test_allocator {
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::cell::Cell;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    thread_local! {
+        static TRACK_ALLOCATIONS: Cell<bool> = const { Cell::new(false) };
+    }
+
+    static ALLOCATED_BYTES: AtomicUsize = AtomicUsize::new(0);
+
+    pub struct CountingAllocator;
+
+    // SAFETY: All allocation operations are forwarded unchanged to the system allocator.
+    unsafe impl GlobalAlloc for CountingAllocator {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            // SAFETY: The caller provides a valid layout for a global allocation.
+            let ptr = unsafe { System.alloc(layout) };
+            if !ptr.is_null()
+                && TRACK_ALLOCATIONS
+                    .try_with(|tracking| tracking.get())
+                    .unwrap_or(false)
+            {
+                ALLOCATED_BYTES.fetch_add(layout.size(), Ordering::Relaxed);
+            }
+            ptr
+        }
+
+        unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+            // SAFETY: The caller provides a valid layout for a zeroed global allocation.
+            let ptr = unsafe { System.alloc_zeroed(layout) };
+            if !ptr.is_null()
+                && TRACK_ALLOCATIONS
+                    .try_with(|tracking| tracking.get())
+                    .unwrap_or(false)
+            {
+                ALLOCATED_BYTES.fetch_add(layout.size(), Ordering::Relaxed);
+            }
+            ptr
+        }
+
+        unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+            // SAFETY: The pointer and old layout are supplied by the global allocator contract.
+            let new_ptr = unsafe { System.realloc(ptr, layout, new_size) };
+            if !new_ptr.is_null()
+                && TRACK_ALLOCATIONS
+                    .try_with(|tracking| tracking.get())
+                    .unwrap_or(false)
+            {
+                ALLOCATED_BYTES.fetch_add(new_size, Ordering::Relaxed);
+            }
+            new_ptr
+        }
+
+        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+            // SAFETY: The pointer and layout are returned unchanged to the system allocator.
+            unsafe { System.dealloc(ptr, layout) };
+        }
+    }
+
+    #[global_allocator]
+    static TEST_ALLOCATOR: CountingAllocator = CountingAllocator;
+
+    struct TrackingGuard;
+
+    impl Drop for TrackingGuard {
+        fn drop(&mut self) {
+            let _ = TRACK_ALLOCATIONS.try_with(|tracking| tracking.set(false));
+        }
+    }
+
+    pub fn measure<T>(f: impl FnOnce() -> T) -> (T, usize) {
+        TRACK_ALLOCATIONS.with(|tracking| tracking.set(false));
+        ALLOCATED_BYTES.store(0, Ordering::Relaxed);
+        TRACK_ALLOCATIONS.with(|tracking| tracking.set(true));
+        let guard = TrackingGuard;
+        let result = f();
+        drop(guard);
+        (result, ALLOCATED_BYTES.load(Ordering::Relaxed))
+    }
 }
 
 #[cfg(test)]
@@ -2022,8 +2818,253 @@ mod tests {
         AppState::load_or_create(&store_path).expect("load test AppState")
     }
 
+    #[test]
+    fn test_snapshot_list_metadata_skips_payload_and_preserves_legacy_formats() {
+        let tmp = std::env::temp_dir().join(format!(
+            "tachyon_snapshot_header_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).expect("mkdir");
+
+        let large_store_payload = "x".repeat(4 * 1024 * 1024);
+        let large_config_payload = "y".repeat(4 * 1024 * 1024);
+        let native_profile = json!({
+            "format": PROFILE_FORMAT,
+            "engine": PROFILE_ENGINE,
+            "version": "2.0.0",
+            "scope": "full",
+            "name": "Large profile",
+            "stamp": "20261205-010203",
+            "created_at": 1_798_000_000_i64,
+            "counts": {
+                "sections": 3,
+                "servers": 1,
+                "sources": 4,
+                "balancers": 2,
+                "conditions": 5,
+                "files": 1
+            },
+            "components": [{
+                "id": "tachyon",
+                "name": "Tachyon",
+                "version": "2.0.0"
+            }],
+            "store_data": { "large_unused_payload": large_store_payload },
+            "config_sections": { "large_unused_payload": large_config_payload }
+        });
+        let direct_path = tmp.join("native.tachyon-profile.json");
+        std::fs::write(
+            &direct_path,
+            serde_json::to_vec(&native_profile).expect("serialize native profile"),
+        )
+        .expect("write native profile");
+
+        let (direct, direct_allocated_bytes) = snapshot_test_allocator::measure(|| {
+            load_snapshot_list_metadata(&direct_path).expect("read native header")
+        });
+        assert!(
+            direct_allocated_bytes < 512 * 1024,
+            "direct metadata listing allocated {direct_allocated_bytes} bytes for two 4 MiB ignored payloads"
+        );
+        assert_eq!(direct.name, "Large profile");
+        assert_eq!(direct.stamp, "20261205-010203");
+        assert_eq!(direct.created_at, 1_798_000_000);
+        assert_eq!(direct.counts.sections, 3);
+        assert_eq!(direct.counts.files, 1);
+        assert_eq!(direct.components.len(), 1);
+
+        let wrapped_path = tmp.join("wrapped.json");
+        std::fs::write(
+            &wrapped_path,
+            serde_json::to_vec(&json!({
+                "created_at": "ignored outer wrapper metadata",
+                "store_data": { "outer_unused_payload": "ignored by the envelope probe" },
+                "profile": native_profile
+            }))
+            .expect("serialize wrapped profile"),
+        )
+        .expect("write wrapped profile");
+        let (wrapped, wrapped_allocated_bytes) = snapshot_test_allocator::measure(|| {
+            load_snapshot_list_metadata(&wrapped_path).expect("read wrapped header")
+        });
+        assert!(
+            wrapped_allocated_bytes < 512 * 1024,
+            "wrapped metadata listing allocated {wrapped_allocated_bytes} bytes for two 4 MiB ignored payloads"
+        );
+        assert_eq!(wrapped.name, "Large profile");
+        assert_eq!(wrapped.counts.sections, 3);
+
+        let legacy_path = tmp.join("legacy.json");
+        std::fs::write(
+            &legacy_path,
+            serde_json::to_vec(&json!({
+                "Main": {
+                    ".type": "section",
+                    ".name": "Main",
+                    "name": "Legacy section"
+                }
+            }))
+            .expect("serialize legacy profile"),
+        )
+        .expect("write legacy profile");
+        let legacy = load_snapshot_list_metadata(&legacy_path).expect("read legacy profile");
+        assert_eq!(legacy.name, "legacy");
+        assert_eq!(legacy.counts.sections, 1);
+        assert_eq!(legacy.version, crate::store::TACHYON_VERSION);
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_snapshot_profile_header_envelope_rejects_duplicate_profile_keys() {
+        let duplicate_objects = r#"{"profile":{"name":"first"},"profile":{"name":"second"}}"#;
+        let null_then_object = r#"{"profile":null,"profile":{"name":"second"}}"#;
+        let object_then_null = r#"{"profile":{"name":"first"},"profile":null}"#;
+
+        for input in [duplicate_objects, null_then_object, object_then_null] {
+            assert!(
+                serde_json::from_str::<SnapshotProfileHeaderEnvelope>(input).is_err(),
+                "duplicate profile key must be rejected: {input}"
+            );
+        }
+
+        let single_wrapped = r#"{"name":"outer","profile":{"name":"inner"}}"#;
+        match serde_json::from_str::<SnapshotProfileHeaderEnvelope>(single_wrapped)
+            .expect("single wrapped profile")
+        {
+            SnapshotProfileHeaderEnvelope::Wrapped { profile } => {
+                assert_eq!(profile.name, "inner");
+            }
+            SnapshotProfileHeaderEnvelope::Direct(_) => {
+                panic!("single wrapped profile must retain wrapper precedence");
+            }
+        }
+    }
+
+    #[test]
+    fn test_snapshot_list_metadata_matches_full_native_profile_counts() {
+        let tmp = std::env::temp_dir().join(format!(
+            "tachyon_snapshot_metadata_parity_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).expect("mkdir");
+
+        let mut store_data = RouterStoreData::empty_base();
+        let section: crate::store::RoutingSection = serde_json::from_value(json!({
+            "id": "main",
+            "label": "Main"
+        }))
+        .expect("deserialize section");
+        store_data.sections.push(section);
+        let (counts, section_names) = compute_counts(&store_data, &Map::new(), 0);
+        let profile = TachyonProfileV1 {
+            format: PROFILE_FORMAT.to_string(),
+            engine: PROFILE_ENGINE.to_string(),
+            version: crate::store::TACHYON_VERSION.to_string(),
+            scope: "full".to_string(),
+            name: "Parity profile".to_string(),
+            stamp: "20261205-020304".to_string(),
+            created_at: 1_798_000_000,
+            counts,
+            section_names,
+            components: Vec::new(),
+            store_data,
+            config_sections: Map::new(),
+            certs: BTreeMap::new(),
+        };
+
+        let path = tmp.join("native.tachyon-profile.json");
+        std::fs::write(
+            &path,
+            serde_json::to_vec(&profile).expect("serialize native profile"),
+        )
+        .expect("write native profile");
+
+        let metadata = load_snapshot_list_metadata(&path).expect("read native metadata");
+        let full = load_snapshot_profile_from_disk(&path).expect("read full native profile");
+        assert_eq!(metadata.counts, full.counts);
+        assert_eq!(metadata.name, full.name);
+        assert_eq!(metadata.stamp, full.stamp);
+        assert_eq!(metadata.created_at, full.created_at);
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    // Rejected profiles must not publish certificate changes.
+    #[tokio::test]
+    async fn test_rejected_snapshot_preserves_existing_certificates() {
+        let tmp = std::env::temp_dir().join(format!(
+            "tachyon_rejected_restore_{}_{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = make_test_state(&tmp);
+        let before_store = std::fs::read(&state.path).expect("read original store");
+        let cert_dir = certs_dir(&state);
+        assert!(cert_dir.starts_with(&tmp));
+        std::fs::create_dir_all(&cert_dir).unwrap();
+        let existing = cert_dir.join("fixture.crt");
+        let new_cert = cert_dir.join("new-fixture.pem");
+        std::fs::write(&existing, b"original synthetic certificate").unwrap();
+
+        let mut candidate = state.data.read().await.clone();
+        let core_path = tmp.join("tachyon-core-config.json");
+        candidate.settings.core_config_path = core_path.to_string_lossy().into_owned();
+        candidate.settings.tun_inet4 = "172.19.0.1/30".into();
+        candidate.settings.fakeip_inet4_range = "198.18.0.0/15".into();
+        candidate.settings.tun_inet6 = "fdfe:dcba:9876::1/126".into();
+        candidate.settings.fakeip_inet6_range = "fc00::/18".into();
+        candidate.settings.disable_quic_mode = "banana".into();
+        let profile = json!({
+            "format": PROFILE_FORMAT,
+            "store_data": candidate,
+            "certs": {
+                "fixture.crt": "replacement synthetic certificate",
+                "new-fixture.pem": "new synthetic certificate"
+            }
+        });
+        let snapshots = snapshots_dir(&state);
+        std::fs::create_dir_all(&snapshots).unwrap();
+        std::fs::write(
+            snapshots.join("invalid.json"),
+            serde_json::to_vec(&profile).unwrap(),
+        )
+        .unwrap();
+
+        let result = snapshot_restore(&state, "invalid.json").await;
+        let disk_unchanged = std::fs::read(&state.path).unwrap() == before_store;
+        let live_mode = state.data.read().await.settings.disable_quic_mode.clone();
+        let core_absent = !core_path.exists();
+        let cert_unchanged = std::fs::read(&existing).unwrap() == b"original synthetic certificate";
+        let new_absent = !new_cert.exists();
+        eprintln!(
+            "RESTORE_EVIDENCE rejected={} store_unchanged={} live_mode={} core_absent={} cert_unchanged={} new_absent={}",
+            result.is_err(),
+            disk_unchanged,
+            live_mode,
+            core_absent,
+            cert_unchanged,
+            new_absent
+        );
+        let _ = std::fs::remove_dir_all(&tmp);
+
+        let error = match result {
+            Err(error) => error,
+            Ok(_) => panic!("invalid snapshot must be rejected"),
+        };
+        assert!(error.to_string().contains("disable_quic_mode"));
+        assert!(disk_unchanged);
+        assert_eq!(live_mode, "off");
+        assert!(core_absent);
+        assert!(cert_unchanged, "rejected snapshot overwrote certificate");
+        assert!(new_absent, "rejected snapshot published a new certificate");
+    }
+
     #[tokio::test]
     async fn test_snapshot_lifecycle_retention_diff_and_restore() {
+        let _test_uci_guard = crate::ubus_bridge::test_uci_snapshot_lock().lock().await;
         let tmp = std::env::temp_dir().join(format!("tachyon_snap_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         let state = make_test_state(&tmp);
@@ -2102,7 +3143,7 @@ mod tests {
         assert!(!diff_txt.contains("rotated-secret-value"));
 
         // Restore and verify dns_type rolled back
-        let (_prof, _restored_sec) = snapshot_restore(&state, &newest_file)
+        let _prof = snapshot_restore(&state, &newest_file)
             .await
             .expect("restore ok");
         assert_eq!(state.data.read().await.settings.dns_type, "doh");
@@ -2114,9 +3155,17 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
+    fn transfer_test_lock() -> &'static tokio::sync::Mutex<()> {
+        static LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
+        LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+    }
+
     #[tokio::test]
-    async fn test_transfer_code_inspect_apply_merge_and_chunked_export() {
-        let tmp = std::env::temp_dir().join(format!("tachyon_xfer_test_{}", std::process::id()));
+    async fn test_transfer_code_inspect_apply_merge() {
+        let _transfer_guard = transfer_test_lock().lock().await;
+        let _test_uci_guard = crate::ubus_bridge::test_uci_snapshot_lock().lock().await;
+        let tmp =
+            std::env::temp_dir().join(format!("tachyon_xfer_apply_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         let state = make_test_state(&tmp);
 
@@ -2126,55 +3175,79 @@ mod tests {
             json!({ ".type": "section", ".name": "Gaming", "name": "Игровой профиль" }),
         );
 
-        let exp = snapshot_export(&state, &sections, Some("code:routes")).await;
+        let exp = Box::pin(snapshot_export(&state, &sections, Some("code:routes"))).await;
         assert_eq!(exp.get("success").and_then(Value::as_bool), Some(true));
         let code = exp
             .get("code")
             .and_then(Value::as_str)
-            .expect("transfer code");
+            .expect("transfer code")
+            .to_string();
         assert!(code.starts_with("tachyon://rs2/routes/"));
 
-        // Inspect transfer code
-        let inspect =
-            match snapshot_import(&state, &Map::new(), Some(&format!("code-inspect:{code}"))).await
-            {
-                ImportOutcome::ResponseOnly(v) => v,
-                ImportOutcome::AppliedState { response, .. } => response,
-            };
+        let inspect = match Box::pin(snapshot_import(
+            &state,
+            None,
+            Some(&format!("code-inspect:{code}")),
+        ))
+        .await
+        {
+            ImportOutcome::ResponseOnly(v) => v,
+            ImportOutcome::AppliedState { response, .. } => response,
+        };
         assert_eq!(inspect.get("success").and_then(Value::as_bool), Some(true));
         assert_eq!(inspect.get("scope").and_then(Value::as_str), Some("routes"));
 
-        // Merge into existing sections
         let mut target_sections = Map::new();
         target_sections.insert(
             "Existing".to_string(),
             json!({ ".type": "section", ".name": "Existing", "name": "Текущий" }),
         );
-        match snapshot_import(
+        match Box::pin(snapshot_import(
             &state,
-            &target_sections,
+            Some(state.new_mirror_sections_seed(target_sections)),
             Some(&format!("code-apply:merge:{code}")),
-        )
+        ))
         .await
         {
-            ImportOutcome::AppliedState {
-                response,
-                new_sections,
-            } => {
+            ImportOutcome::AppliedState { response } => {
                 assert_eq!(response.get("success").and_then(Value::as_bool), Some(true));
+                let new_sections = state
+                    .pending_mirror_sections_seed()
+                    .expect("committed import seed");
                 assert!(new_sections.contains_key("Existing"));
                 assert!(new_sections.contains_key("Gaming"));
             }
             ImportOutcome::ResponseOnly(v) => panic!("expected AppliedState, got {v}"),
         }
 
-        // Chunked export reader preserves UTF-8 / Cyrillic names cleanly
-        let _ = snapshot_export(&state, &sections, Some("current")).await;
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test]
+    async fn test_chunked_export_reader_preserves_utf8() {
+        let _transfer_guard = transfer_test_lock().lock().await;
+        let _test_uci_guard = crate::ubus_bridge::test_uci_snapshot_lock().lock().await;
+        let tmp =
+            std::env::temp_dir().join(format!("tachyon_xfer_chunk_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let state = make_test_state(&tmp);
+
+        let mut sections = Map::new();
+        sections.insert(
+            "Gaming".to_string(),
+            json!({ ".type": "section", ".name": "Gaming", "name": "Игровой профиль" }),
+        );
+        let _ = Box::pin(snapshot_export(&state, &sections, Some("current"))).await;
+
         let mut assembled = String::new();
         let mut offset = 0usize;
         loop {
-            let chunk_res =
-                snapshot_export(&state, &sections, Some(&format!("read-chunk:{offset}:512"))).await;
+            let chunk_res = Box::pin(snapshot_export(
+                &state,
+                &sections,
+                Some(&format!("read-chunk:{offset}:512")),
+            ))
+            .await;
             let piece = chunk_res.get("chunk").and_then(Value::as_str).unwrap_or("");
             assembled.push_str(piece);
             offset += piece.encode_utf16().count();
@@ -2197,6 +3270,66 @@ mod tests {
     }
 
     #[test]
+    fn test_stream_copy_rejects_changed_source_without_replacing_destination() {
+        let tmp =
+            std::env::temp_dir().join(format!("tachyon_stream_copy_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let src = tmp.join("source");
+        let dst = tmp.join("destination");
+        std::fs::write(&src, b"expected").unwrap();
+        std::fs::write(&dst, b"previous").unwrap();
+        let (sha, size) = sha256_file_streaming(&src).unwrap();
+
+        // Same length, different contents after computing the expected hash.
+        std::fs::write(&src, b"modified").unwrap();
+        assert!(stream_copy_executable(&src, &dst, &sha, size).is_err());
+        assert_eq!(std::fs::read(&dst).unwrap(), b"previous");
+        assert_eq!(std::fs::read_dir(&tmp).unwrap().count(), 2);
+
+        std::fs::write(&src, b"expected").unwrap();
+        stream_copy_executable(&src, &dst, &sha, size).unwrap();
+        assert_eq!(std::fs::read(&dst).unwrap(), b"expected");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&dst).unwrap().permissions().mode() & 0o777,
+                0o755
+            );
+        }
+
+        // A failed rename must not fall back to overwriting the destination.
+        let blocked = tmp.join("blocked");
+        std::fs::create_dir(&blocked).unwrap();
+        assert!(stream_copy_executable(&src, &blocked, &sha, size).is_err());
+        assert!(blocked.is_dir());
+        assert_eq!(std::fs::read_dir(&tmp).unwrap().count(), 3);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_rollback_receipt_rejects_replaced_backup() {
+        let tmp =
+            std::env::temp_dir().join(format!("tachyon-rollback-receipt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let source = tmp.join("source");
+        let target = tmp.join("target");
+        std::fs::write(&source, b"version1").unwrap();
+        std::fs::write(&target, b"installed").unwrap();
+        let first = backup_binary(&tmp, "tachyon-core", &source, "1.0.0").unwrap();
+        std::fs::write(&source, b"version2").unwrap();
+        let second = backup_binary(&tmp, "tachyon-core", &source, "2.0.0").unwrap();
+
+        assert!(rollback_binary_from_meta(&tmp, "tachyon-core", &target, &first).is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), b"installed");
+        rollback_binary_from_meta(&tmp, "tachyon-core", &target, &second).unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"version2");
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
     fn test_binary_backup_and_rollback_streaming() {
         let tmp = std::env::temp_dir().join(format!("tachyon_binbak_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
@@ -2211,6 +3344,18 @@ mod tests {
             read_backup_meta(&tmp, "tachyon").unwrap().sha256,
             meta.sha256
         );
+
+        // Matching metadata and size must not hide a corrupted backup.
+        let saved_bin = backups_dir(&tmp).join("tachyon").join("binary");
+        let original = std::fs::read(&bin_path).expect("read source");
+        let mut corrupted = original.clone();
+        corrupted[0] ^= 1;
+        std::fs::write(&saved_bin, &corrupted).expect("corrupt backup");
+        assert!(rollback_binary(&tmp, "tachyon", &bin_path).is_err());
+        assert_eq!(std::fs::read(&bin_path).unwrap(), original);
+        let repaired = backup_binary(&tmp, "tachyon", &bin_path, "2.0.0").expect("repair");
+        assert_eq!(repaired.sha256, meta.sha256);
+        assert_eq!(std::fs::read(&saved_bin).unwrap(), original);
 
         // Simulate upgrade to broken v2.0.1 and rollback to v2.0.0
         std::fs::write(&bin_path, b"ELF-tachyon-v2.0.1-broken").expect("write v2");
@@ -2239,20 +3384,13 @@ mod tests {
         custom.settings.dns_type = "dot".to_string();
         custom.settings.listen_port = 18080;
         let state = AppState::load_or_create(&store_path).expect("state");
-        {
-            let mut w = state.data.blocking_write();
-            *w = custom;
-        }
         rt.block_on(async {
+            {
+                let mut w = state.data.write().await;
+                *w = custom;
+            }
             state.save().await.expect("save custom");
-            let cur_secs =
-                match crate::store::sync_store_to_json_sections(&*state.data.read().await, None) {
-                    Value::Object(m) => m,
-                    _ => Map::new(),
-                };
-            let (resp, _default_secs) = reset_settings_to_defaults(&state, &cur_secs)
-                .await
-                .expect("reset");
+            let resp = reset_settings_to_defaults(&state).await.expect("reset");
             assert_eq!(resp.get("success").and_then(Value::as_bool), Some(true));
             let after = state.data.read().await;
             let expected = RouterStoreData::factory_defaults();
@@ -2284,5 +3422,140 @@ mod tests {
         assert!(!is_allowed_snapshot_import_path(Path::new(
             "/etc/tachyon/snapshots/../tachyon.json"
         )));
+    }
+
+    #[test]
+    fn routes_only_store_projection_uses_inert_defaults() {
+        let mut store = RouterStoreData::empty_base();
+        store.settings.admin_user = "router-admin".to_string();
+        store.settings.admin_pass_salt = "private-salt".to_string();
+        store.settings.session_secret = "private-session-secret".to_string();
+        store.sections.push(crate::store::RoutingSection {
+            id: "route-1".to_string(),
+            ..Default::default()
+        });
+        store.device_registry.insert(
+            "192.0.2.10".to_string(),
+            crate::store::DeviceMeta::default(),
+        );
+        store
+            .applied_migrations
+            .push("private-migration-marker".to_string());
+
+        let projected = filter_routes_only_store(&store);
+
+        assert!(projected.settings.admin_user.is_empty());
+        assert!(projected.settings.admin_pass_salt.is_empty());
+        assert!(projected.settings.session_secret.is_empty());
+        assert_eq!(projected.sections.len(), 1);
+        assert_eq!(projected.sections[0].id, "route-1");
+        assert!(projected.device_registry.is_empty());
+        assert!(projected.applied_migrations.is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_client_transfer_ticket_roundtrip_and_import() {
+        let tmp = std::env::temp_dir().join(format!("tachyon_ticket_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let state = make_test_state(&tmp);
+        {
+            let mut w = state.data.write().await;
+            w.outbound_sources.push(crate::store::OutboundSource {
+                id: "sub_src".to_string(),
+                enabled: true,
+                name: "Test Sub".to_string(),
+                source_type: "subscription".to_string(),
+                subscription_urls: vec!["https://example.invalid/sub".to_string()],
+                proxy_links: vec![
+                    "vless://11111111-1111-1111-1111-111111111111@1.2.3.4:443#Node1".to_string(),
+                ],
+                ..Default::default()
+            });
+            w.settings.dns_servers = vec!["https://1.1.1.1/dns-query".to_string()];
+            w.settings.fakeip_enabled = true;
+            // Keep the fixture independent of factory-seeded default rule lists.
+            w.sections.clear();
+            w.conditions.clear();
+            w.outbound_sources.push(crate::store::OutboundSource {
+                id: "disabled_src".to_string(),
+                enabled: false,
+                name: "Disabled".to_string(),
+                source_type: "subscription".to_string(),
+                subscription_urls: vec!["https://disabled.example/sub".to_string()],
+                proxy_links: vec!["vless://disabled-node".to_string()],
+                ..Default::default()
+            });
+            w.sections.push(crate::store::RoutingSection {
+                id: "bypass_section".to_string(),
+                action: "bypass".to_string(),
+                community_lists: vec!["/lists/shared.trs".to_string()],
+                domains: vec!["bypass.example".to_string()],
+                user_domains: vec!["duplicate-bypass.example".to_string()],
+                condition_refs: vec!["cond_bypass".to_string()],
+                ..Default::default()
+            });
+            w.sections.push(crate::store::RoutingSection {
+                id: "custom_section".to_string(),
+                action: "proxy".to_string(),
+                domains: vec!["custom.example".to_string()],
+                ..Default::default()
+            });
+            w.conditions.push(crate::store::TrafficCondition {
+                id: "cond_bypass".to_string(),
+                enabled: true,
+                remote_domain_lists: vec![
+                    "/lists/shared.srs".to_string(),
+                    "/lists/other.trs".to_string(),
+                ],
+                domains: vec![
+                    "bypass.example".to_string(),
+                    "condition-bypass.example".to_string(),
+                ],
+                user_domains: vec!["condition-bypass.example".to_string()],
+                ..Default::default()
+            });
+        }
+        let exported = build_client_transfer_ticket(&state).await;
+        assert_eq!(exported.get("success").and_then(Value::as_bool), Some(true));
+        let ticket_uri = exported["ticket"].as_str().unwrap();
+        assert!(ticket_uri.starts_with("tachyon://ticket/"));
+
+        let decoded = decode_client_transfer_ticket(ticket_uri).unwrap();
+        assert_eq!(decoded.v, 1);
+        assert_eq!(decoded.source, "router");
+        assert_eq!(decoded.subscriptions.len(), 1);
+        assert_eq!(decoded.nodes.len(), 1);
+        assert_eq!(decoded.trs_lists, vec!["shared", "other"]);
+        assert_eq!(decoded.custom_domains, vec!["custom.example".to_string()]);
+        assert_eq!(
+            decoded.bypass_domains,
+            vec![
+                "bypass.example".to_string(),
+                "duplicate-bypass.example".to_string(),
+                "condition-bypass.example".to_string(),
+            ]
+        );
+
+        let tmp2 = std::env::temp_dir().join(format!("tachyon_ticket_dst_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp2);
+        let dst_state = make_test_state(&tmp2);
+        {
+            let mut w = dst_state.data.write().await;
+            w.sections.clear();
+            w.outbound_sources.clear();
+        }
+        let outcome = import_client_transfer_ticket(&dst_state, ticket_uri).await;
+        match outcome {
+            ImportOutcome::AppliedState { response, .. } => {
+                assert_eq!(response["success"], true);
+                assert_eq!(response["added_subscriptions"], 1);
+                assert_eq!(response["added_nodes"], 1);
+            }
+            ImportOutcome::ResponseOnly(v) => {
+                panic!("expected AppliedState, got ResponseOnly: {v}")
+            }
+        }
+        let _ = std::fs::remove_dir_all(&tmp);
+        let _ = std::fs::remove_dir_all(&tmp2);
     }
 }

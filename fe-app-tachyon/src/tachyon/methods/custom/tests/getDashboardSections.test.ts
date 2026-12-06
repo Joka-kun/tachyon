@@ -3940,4 +3940,426 @@ describe('getDashboardSections', () => {
     expect(main?.outbounds[0].selected).toBe(true);
     expect(main?.outbounds[0].latency).toBe(42);
   });
+
+  it('prevents cross-section sub:1 pollution from merging independent sources regardless of show_dashboard_metadata', async () => {
+    const ps1Nodes = [
+      'DE Alpha',
+      'NL Beta',
+      'FI Gamma',
+      'US Delta',
+      'SG Epsilon',
+      'JP Zeta',
+    ];
+    const snNodes = ['SN Edge 1', 'SN Edge 2'];
+    const aggNodes = ['DE Alpha-1', 'NL Beta-1', 'FI Gamma-1', 'FR Unique'];
+    const allNodes = [...ps1Nodes, ...snNodes, ...aggNodes];
+
+    const proxiesPayload: Record<string, ReturnType<typeof proxy>> = {
+      'sel-Main': proxy('Selector', {
+        name: 'sel-Main',
+        now: 'DE Alpha',
+        all: allNodes,
+      }),
+      'sel-OnlySN': proxy('Selector', {
+        name: 'sel-OnlySN',
+        now: 'SN Edge 1',
+        all: snNodes,
+      }),
+    };
+    for (const tag of allNodes) {
+      proxiesPayload[tag] = proxy('VLESS', { name: tag });
+    }
+    mocks.getClashApiProxies.mockResolvedValue({
+      success: true,
+      data: { proxies: proxiesPayload },
+    });
+
+    const bulkSourceIds: Record<string, string> = {};
+    const bulkSourceNames: Record<string, string> = {};
+    const bulkSourcesPolluted: Record<string, string> = {};
+    const bulkNames: Record<string, string> = {};
+    for (const t of ps1Nodes) {
+      bulkNames[t] = t;
+      bulkSourceIds[t] = 'ps1';
+      bulkSourceNames[t] = 'PS1';
+      bulkSourcesPolluted[t] = 'sub:1';
+    }
+    for (const t of snNodes) {
+      bulkNames[t] = t;
+      bulkSourceIds[t] = 'sn';
+      bulkSourceNames[t] = 'sn';
+      // Polluted by OnlySN where sn is subscription-1!
+      bulkSourcesPolluted[t] = 'sub:1';
+    }
+    for (const t of aggNodes) {
+      bulkNames[t] = t;
+      bulkSourceIds[t] = 'agg';
+      bulkSourceNames[t] = 'Aggregated';
+      bulkSourcesPolluted[t] = 'sub:3';
+    }
+
+    mocks.fsRead.mockImplementation(async (path: string) => {
+      if (path === '/var/run/tachyon/section-cache/Main.json') {
+        return JSON.stringify({
+          outboundMetadata: {
+            names: bulkNames,
+            source_ids: bulkSourceIds,
+            source_names: bulkSourceNames,
+            sources: {
+              ...Object.fromEntries(ps1Nodes.map((t) => [t, 'sub:1'])),
+              ...Object.fromEntries(snNodes.map((t) => [t, 'sub:2'])),
+              ...Object.fromEntries(aggNodes.map((t) => [t, 'sub:3'])),
+            },
+          },
+          subscriptionMetadata: [
+            {
+              sourceId: 'ps1',
+              sourceSection: 'Main-subscription-1',
+              sourceIndex: 1,
+              title: 'StealthSurf VPN',
+              nodeCount: 6,
+            },
+            {
+              sourceId: 'sn',
+              sourceSection: 'Main-subscription-2',
+              sourceIndex: 2,
+              title: 'South Networks',
+              nodeCount: 2,
+            },
+            {
+              sourceId: 'agg',
+              sourceSection: 'Main-subscription-3',
+              sourceIndex: 3,
+              title: 'Aggregated Pool',
+              nodeCount: 4,
+            },
+          ],
+        });
+      }
+      throw new Error('cache miss');
+    });
+
+    mocks.getOutboundMetadata.mockImplementation(async (sec: string) => {
+      if (sec === 'all') {
+        return {
+          success: true,
+          data: {
+            names: bulkNames,
+            source_ids: bulkSourceIds,
+            source_names: bulkSourceNames,
+            sources: bulkSourcesPolluted,
+          },
+        };
+      }
+      return { success: false };
+    });
+
+    mocks.getSubscriptionMetadata.mockImplementation(async (sec: string) => {
+      if (sec === 'all') {
+        return {
+          success: true,
+          data: [
+            {
+              sourceId: 'ps1',
+              sourceSection: 'Main-subscription-1',
+              sourceIndex: 1,
+              title: 'StealthSurf VPN',
+              nodeCount: 6,
+            },
+            {
+              sourceId: 'sn',
+              sourceSection: 'Main-subscription-2',
+              sourceIndex: 2,
+              title: 'South Networks',
+              nodeCount: 2,
+            },
+            {
+              sourceId: 'agg',
+              sourceSection: 'Main-subscription-3',
+              sourceIndex: 3,
+              title: 'Aggregated Pool',
+              nodeCount: 4,
+            },
+            {
+              sourceId: 'sn',
+              sourceSection: 'OnlySN-subscription-1',
+              sourceIndex: 1,
+              title: 'South Networks',
+              nodeCount: 2,
+            },
+          ],
+        };
+      }
+      return { success: false };
+    });
+
+    const combos: Array<{ ps1Quota: string; snQuota: string }> = [
+      { ps1Quota: '1', snQuota: '1' },
+      { ps1Quota: '0', snQuota: '1' },
+      { ps1Quota: '1', snQuota: '0' },
+      { ps1Quota: '0', snQuota: '0' },
+    ];
+
+    for (const combo of combos) {
+      mocks.getConfigSections.mockResolvedValue([
+        {
+          '.name': 'ps1',
+          '.type': 'outbound_source',
+          name: 'PS1',
+          source_type: 'subscription',
+          enabled: '1',
+          subscription_urls: ['https://example.invalid/ps1'],
+          show_dashboard_metadata: combo.ps1Quota,
+        },
+        {
+          '.name': 'sn',
+          '.type': 'outbound_source',
+          name: 'sn',
+          source_type: 'subscription',
+          enabled: '1',
+          subscription_urls: ['https://example.invalid/sn'],
+          show_dashboard_metadata: combo.snQuota,
+        },
+        {
+          '.name': 'agg',
+          '.type': 'outbound_source',
+          name: 'Aggregated',
+          source_type: 'subscription',
+          enabled: '1',
+          subscription_urls: ['https://example.invalid/agg'],
+          show_dashboard_metadata: '1',
+        },
+        proxySection({
+          '.name': 'Main',
+          outbound_source_refs: ['ps1', 'sn', 'agg'],
+          urltests: undefined,
+          urltest_settings: undefined,
+        }),
+        proxySection({
+          '.name': 'OnlySN',
+          outbound_source_refs: ['sn'],
+          urltests: undefined,
+          urltest_settings: undefined,
+        }),
+      ]);
+
+      const result = await getDashboardSections();
+      expect(result.success).toBe(true);
+      const main = result.data.find((s) => s.sectionName === 'Main')!;
+      expect(main).toBeDefined();
+
+      const byGroup = {
+        'sub:1': main.outbounds.filter((o) => o.sourceGroup === 'sub:1'),
+        'sub:2': main.outbounds.filter((o) => o.sourceGroup === 'sub:2'),
+        'sub:3': main.outbounds.filter((o) => o.sourceGroup === 'sub:3'),
+      };
+      expect(byGroup['sub:1'].map((o) => o.code)).toEqual(ps1Nodes);
+      expect(byGroup['sub:2'].map((o) => o.code)).toEqual(snNodes);
+      expect(byGroup['sub:3'].map((o) => o.code)).toEqual(aggNodes);
+      expect(byGroup['sub:1'].every((o) => o.sourceId === 'ps1')).toBe(true);
+      expect(byGroup['sub:2'].every((o) => o.sourceId === 'sn')).toBe(true);
+      expect(byGroup['sub:3'].every((o) => o.sourceId === 'agg')).toBe(true);
+      expect(
+        main.outbounds.find((o) => o.code === 'DE Alpha-1')?.displayName,
+      ).toBe('DE Alpha-1');
+
+      const visibleSubIds = (main.subscriptionMetadata || []).map(
+        (m) =>
+          (m as Tachyon.SubscriptionMetadata & { sourceId?: string }).sourceId,
+      );
+      expect(visibleSubIds.includes('ps1')).toBe(combo.ps1Quota === '1');
+      expect(visibleSubIds.includes('sn')).toBe(combo.snQuota === '1');
+      expect(visibleSubIds.includes('agg')).toBe(true);
+    }
+
+    // Reorder sources in Main (sn first, ps1 second) + add & remove a node on reload
+    mocks.getConfigSections.mockResolvedValue([
+      {
+        '.name': 'sn',
+        '.type': 'outbound_source',
+        name: 'sn',
+        source_type: 'subscription',
+        enabled: '1',
+        subscription_urls: ['https://example.invalid/sn'],
+        show_dashboard_metadata: '1',
+      },
+      {
+        '.name': 'ps1',
+        '.type': 'outbound_source',
+        name: 'PS1',
+        source_type: 'subscription',
+        enabled: '1',
+        subscription_urls: ['https://example.invalid/ps1'],
+        show_dashboard_metadata: '0',
+      },
+      {
+        '.name': 'agg',
+        '.type': 'outbound_source',
+        name: 'Aggregated',
+        source_type: 'subscription',
+        enabled: '1',
+        subscription_urls: ['https://example.invalid/agg'],
+        show_dashboard_metadata: '1',
+      },
+      proxySection({
+        '.name': 'Main',
+        outbound_source_refs: ['sn', 'ps1', 'agg'],
+        urltests: undefined,
+        urltest_settings: undefined,
+      }),
+    ]);
+    const reloaded = await getDashboardSections();
+    expect(reloaded.success).toBe(true);
+    const reloadedMain = reloaded.data.find((s) => s.sectionName === 'Main')!;
+    expect(
+      reloadedMain.outbounds
+        .filter((o) => o.sourceGroup === 'sub:1')
+        .map((o) => o.code),
+    ).toEqual(snNodes);
+    expect(
+      reloadedMain.outbounds
+        .filter((o) => o.sourceGroup === 'sub:2')
+        .map((o) => o.code),
+    ).toEqual(ps1Nodes);
+  });
+
+  it('exposes multi-node MASQUE outbound sources individually with node names and MASQUE badges', async () => {
+    mocks.getConfigSections.mockResolvedValue([
+      {
+        '.name': 'src_mq_batch',
+        '.type': 'outbound_source',
+        enabled: '1',
+        name: 'Warp Batch Source',
+        source_type: 'masque',
+        masque_configs: [
+          JSON.stringify({
+            name: 'warp-AMS-masque-162.159.198.1-4443',
+            server: '162.159.198.1',
+            server_port: 4443,
+            profile: 'cloudflare',
+            private_key: 'SYNTH_PRIV_1',
+          }),
+          JSON.stringify({
+            name: 'warp-FRA-masque-162.159.198.2-8443',
+            server: '162.159.198.2',
+            server_port: 8443,
+            profile: 'cloudflare',
+            private_key: 'SYNTH_PRIV_2',
+          }),
+        ],
+      } as Tachyon.ConfigSection,
+      {
+        '.name': 'src_mq_single',
+        '.type': 'outbound_source',
+        enabled: '1',
+        name: 'Single Masque Source',
+        source_type: 'masque',
+        server: '162.159.198.9',
+        server_port: 443,
+        masque_private_key: 'SYNTH_SINGLE',
+      } as Tachyon.ConfigSection,
+      proxySection({
+        '.name': 'mq_multi_sec',
+        selector_proxy_links: undefined,
+        outbound_source_refs: ['src_mq_batch'],
+        urltests: undefined,
+        urltest_settings: undefined,
+      }),
+      proxySection({
+        '.name': 'mq_single_sec',
+        selector_proxy_links: undefined,
+        outbound_source_refs: ['src_mq_single'],
+        urltests: undefined,
+        urltest_settings: undefined,
+      }),
+    ]);
+
+    mocks.getClashApiProxies.mockResolvedValue({
+      success: true,
+      data: {
+        proxies: {
+          'sel-mq_multi_sec': proxy('Selector', {
+            name: 'sel-mq_multi_sec',
+            all: [
+              'warp-AMS-masque-162.159.198.1-4443',
+              'warp-FRA-masque-162.159.198.2-8443',
+            ],
+            now: 'warp-AMS-masque-162.159.198.1-4443',
+          }),
+          'warp-AMS-masque-162.159.198.1-4443': proxy('masque', {
+            name: 'warp-AMS-masque-162.159.198.1-4443',
+            history: [{ time: '2026-12-04T00:00:00Z', delay: 45 }],
+          }),
+          'warp-FRA-masque-162.159.198.2-8443': proxy('masque', {
+            name: 'warp-FRA-masque-162.159.198.2-8443',
+            history: [{ time: '2026-12-04T00:00:00Z', delay: 62 }],
+          }),
+          'Single Masque Source': proxy('masque', {
+            name: 'Single Masque Source',
+            history: [{ time: '2026-12-04T00:00:00Z', delay: 38 }],
+          }),
+        },
+      },
+    });
+    mocks.getOutboundMetadata.mockImplementation(async (sec?: string) => {
+      if (sec === 'mq_multi_sec') {
+        return {
+          success: true,
+          data: {
+            names: {
+              'warp-AMS-masque-162.159.198.1-4443':
+                'warp-AMS-masque-162.159.198.1-4443',
+              'warp-FRA-masque-162.159.198.2-8443':
+                'warp-FRA-masque-162.159.198.2-8443',
+            },
+            protocols: {
+              'warp-AMS-masque-162.159.198.1-4443': 'masque',
+              'warp-FRA-masque-162.159.198.2-8443': 'masque',
+            },
+            source_names: {
+              'warp-AMS-masque-162.159.198.1-4443': 'Warp Batch Source',
+              'warp-FRA-masque-162.159.198.2-8443': 'Warp Batch Source',
+            },
+          },
+        };
+      }
+      if (sec === 'mq_single_sec') {
+        return {
+          success: true,
+          data: {
+            names: {
+              'Single Masque Source': 'Single Masque Source',
+            },
+            protocols: {
+              'Single Masque Source': 'masque',
+            },
+            source_names: {
+              'Single Masque Source': 'Single Masque Source',
+            },
+          },
+        };
+      }
+      return { success: false };
+    });
+
+    const result = await getDashboardSections();
+    expect(result.success).toBe(true);
+
+    const multiSec = result.data.find((s) => s.sectionName === 'mq_multi_sec')!;
+    expect(multiSec.proxyConfigType).toBe('selector');
+    expect(multiSec.outbounds.map((o) => o.displayName)).toEqual([
+      'warp-AMS-masque-162.159.198.1-4443',
+      'warp-FRA-masque-162.159.198.2-8443',
+    ]);
+    expect(multiSec.outbounds.map((o) => o.type)).toEqual(['MASQUE', 'MASQUE']);
+
+    const singleSec = result.data.find(
+      (s) => s.sectionName === 'mq_single_sec',
+    )!;
+    expect(singleSec.proxyConfigType).toBe('outbound');
+    expect(singleSec.outbounds[0]).toMatchObject({
+      displayName: 'Single Masque Source',
+      type: 'MASQUE',
+    });
+  });
 });

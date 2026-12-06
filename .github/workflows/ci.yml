@@ -1,6 +1,7 @@
 name: CI
 
 on:
+  # Qualification refs use push CI so synthetic multi-PR merge trees can be tested exactly.
   push:
     branches:
       - main
@@ -26,6 +27,7 @@ concurrency:
 jobs:
   rust:
     name: Rust Check, Test & Pure-Rust Audit
+    needs: frontend
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -44,12 +46,16 @@ jobs:
         run: cargo fmt --all --check
 
       - name: Run Clippy
-        run: cargo clippy --all-targets -- -D warnings
+        run: |
+          cargo clippy --all-targets -- -D warnings
+          cargo clippy --all-targets --no-default-features --features light -- -D warnings
 
       - name: Run unit tests
         run: |
           cargo test --all-targets --locked --no-run
+          cargo test --all-targets --locked --no-run --no-default-features --features light
           RUST_MIN_STACK=524288 cargo test --all-targets --locked
+          RUST_MIN_STACK=524288 cargo test --all-targets --locked --no-default-features --features light
 
       - name: Verify service-probe integration prerequisites
         run: |
@@ -77,10 +83,10 @@ jobs:
         run: |
           set -euo pipefail
           bad="$(grep -rnE --include='*.rs' '(^|[^A-Za-z0-9_])Atomic[UI]64([^A-Za-z0-9_]|$)' src/ \
-            | grep -v -E '^src/store\.rs:.*std::sync::atomic::AtomicU64' \
+            | grep -v -E '^src/sync_primitives\.rs:.*std::sync::atomic::AtomicU64' \
             || true)"
           if [[ -n "$bad" ]]; then
-            echo "Direct 64-bit atomics forbidden outside PortableAtomicU64 in src/store.rs (breaks MIPS32):" >&2
+            echo "Direct 64-bit atomics forbidden outside PortableAtomicU64 in src/sync_primitives.rs (breaks MIPS32):" >&2
             printf '%s\n' "$bad" >&2
             exit 1
           fi
@@ -94,16 +100,26 @@ jobs:
           cargo check --locked --target arm-unknown-linux-musleabi
           cargo check --locked --target riscv64gc-unknown-linux-musl
 
+      - name: Download built frontend assets
+        uses: actions/download-artifact@v4
+        with:
+          name: ci-edition-frontend-assets
+          path: .
+
       - name: Build and package real ARMv6/ARMv7 release binaries
         env:
           TACHYON_TARGETS: "armv7-unknown-linux-musleabihf:armv7 arm-unknown-linux-musleabi:armv6"
           TACHYON_BUILD_STD: "0"
           SKIP_FE_BUILD: "1"
-        run: bash ./build.sh 2.0.0-ci /tmp/tachyon-arm-packages
+        run: bash ./build.sh 2.0.0 /tmp/tachyon-arm-packages
 
   frontend:
+    permissions:
+      contents: write
     name: Frontend CI & Locale Sync
     runs-on: ubuntu-latest
+    outputs:
+      package_source_sha: ${{ steps.package_source.outputs.sha }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -122,18 +138,26 @@ jobs:
       - name: Actualize locales and run frontend CI
         working-directory: fe-app-tachyon
         run: |
+          npm exec -- prettier --check src
           npm run locales:actualize
           npm run ci
+          npm run build:light
+          # npm run ci runs Prettier write-mode; assert its source normalization is complete.
+          npm exec -- prettier --check src
 
-      # Product source qualification generates assets without writing to Git.
-      # The strict committed-assets check below remains mandatory.
+      - name: Keep generated locale metadata changes explicit
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/qualification/')
+        shell: bash
+        run: |
+          set -euo pipefail
+          git status --short
       - name: Capture generated product frontend candidate
         if: (github.event_name == 'push' && (github.ref == 'refs/heads/product' || startsWith(github.ref, 'refs/heads/qualification/product-upstream-'))) || (github.event_name == 'pull_request' && github.base_ref == 'product')
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/product-frontend"
-          git diff --binary -- fe-app-tachyon/locales luci-app-tachyon/po luci-app-tachyon/htdocs/luci-static/resources/view/tachyon fe-app-tachyon/src/contracts/generated > "$RUNNER_TEMP/product-frontend/generated.patch"
+          git diff --binary -- fe-app-tachyon/locales luci-app-tachyon/htdocs/luci-static/resources/view/tachyon fe-app-tachyon/src/contracts/generated > "$RUNNER_TEMP/product-frontend/generated.patch"
           printf '%s\n' "$(git rev-parse HEAD)" > "$RUNNER_TEMP/product-frontend/source-commit.txt"
           cd "$RUNNER_TEMP/product-frontend"
           sha256sum generated.patch source-commit.txt > SHA256SUMS
@@ -147,18 +171,61 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      - name: Ensure generated frontend and locale files are committed
+      - name: Commit generated frontend assets on qualification branch
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/qualification/product-upstream-')
         run: |
           set -euo pipefail
-          if git diff -I "POT-Creation-Date" -I "PO-Revision-Date" --quiet -- fe-app-tachyon/locales luci-app-tachyon/po; then
-            git checkout -- fe-app-tachyon/locales/*.pot fe-app-tachyon/locales/*.po luci-app-tachyon/po/ 2>/dev/null || true
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add \
+            fe-app-tachyon/locales/tachyon.pot \
+            fe-app-tachyon/locales/tachyon.ru.po \
+            luci-app-tachyon/htdocs/luci-static/resources/view/tachyon
+          if [ -n "$(git ls-files --others --exclude-standard)" ]; then
+            echo "Unexpected untracked files outside the generated frontend commit:" >&2
+            git status --short >&2
+            exit 1
           fi
+          if ! git diff --quiet; then
+            echo "Unexpected changes outside the generated frontend commit:" >&2
+            git status --short >&2
+            exit 1
+          fi
+          if git diff --cached --quiet; then
+            echo "Generated frontend assets already match source."
+            exit 0
+          fi
+          git commit -m "[skip ci] chore: sync generated frontend assets"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
+      - name: Export exact frontend-qualified source
+        id: package_source
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/qualification/product-upstream-')
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Ensure generated frontend and locale files are committed
+        if: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/qualification/product-upstream-')) }}
+        run: |
+          set -euo pipefail
           if ! git diff --quiet; then
             echo "Generated frontend or locale files are out of date:" >&2
             git status --short >&2
             git diff --stat >&2
             exit 1
           fi
+
+      - name: Upload Full and Light frontend assets for package tests
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-edition-frontend-assets
+          path: |
+            luci-app-tachyon/htdocs/luci-static/resources/view/tachyon/
+            luci-app-tachyon-light/htdocs/luci-static/resources/view/tachyon/
+          if-no-files-found: error
+          retention-days: 1
 
   shellcheck:
     name: ShellCheck & Packager Check
@@ -190,7 +257,7 @@ jobs:
           python3 tools/test_openwrt_pkg.py
 
   product_arm64:
-    name: Exact product ARM64 package candidate
+    name: Qualified product ARM64 package
     needs: [rust, frontend, shellcheck]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/qualification/product-upstream-')
     runs-on: ubuntu-24.04-arm
@@ -201,16 +268,31 @@ jobs:
       - name: Checkout exact qualified source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ needs.frontend.outputs.package_source_sha }}
+          fetch-depth: 2
           persist-credentials: false
 
       - name: Verify source identity and native architecture
         shell: bash
+        env:
+          EXPECTED_SOURCE_SHA: ${{ needs.frontend.outputs.package_source_sha }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          [[ "$EXPECTED_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE_SHA"
+          if [ "$EXPECTED_SOURCE_SHA" != "$GITHUB_SHA" ]; then
+            test "$(git rev-parse HEAD^)" = "$GITHUB_SHA"
+            test "$(git rev-list --count "$GITHUB_SHA..HEAD")" = 1
+          fi
           test "$(uname -m)" = aarch64
           git diff --exit-code
+
+      - name: Capture exact package source SHA
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -219,14 +301,17 @@ jobs:
 
       - name: Build package using existing packager
         env:
+          # Publish one full-edition artifact; build.sh otherwise builds full+light and leaves light in target/.
           TACHYON_TARGETS: "aarch64-unknown-linux-musl:aarch64"
+          TACHYON_EDITIONS: "full"
           TACHYON_BUILD_STD: "0"
           TACHYON_CARGO_EXTRA_ARGS: "--locked"
-          TACHYON_BUILD_COMMIT: ${{ github.sha }}
+          TACHYON_BUILD_COMMIT: ${{ steps.source.outputs.sha }}
           SKIP_FE_BUILD: "1"
         shell: bash
         run: |
           set -euo pipefail
+          export TACHYON_BUILD_COMMIT="$(git rev-parse HEAD)"
           bash ./build.sh 2.0.0-ci "$RUNNER_TEMP/product-arm64-build"
           git diff --exit-code
           cd "$RUNNER_TEMP/product-arm64-build"
@@ -239,26 +324,45 @@ jobs:
           out="$RUNNER_TEMP/product-arm64-candidate"
           mkdir -p "$out"
           bin=target/aarch64-unknown-linux-musl/release/tachyon
-          LC_ALL=C readelf -h "$bin" > "$out/elf.txt"
+          apk="$RUNNER_TEMP/product-arm64-build/tachyon-aarch64-v2.0.0-ci.apk"
+          ipk="$RUNNER_TEMP/product-arm64-build/tachyon-aarch64-v2.0.0-ci.ipk"
+          test -s "$bin"
+          test -s "$apk"
+          test -s "$ipk"
+
+          bind_tmp="$(mktemp -d "$RUNNER_TEMP/package-bind.XXXXXX")"
+          trap 'rm -rf "$bind_tmp"' EXIT
+          apk_bin="$bind_tmp/from-apk"
+          ipk_bin="$bind_tmp/from-ipk"
+          tar --warning=no-unknown-keyword -xOf "$apk" usr/bin/tachyon > "$apk_bin"
+          tar -xOf "$ipk" ./data.tar.gz | gzip -dc | tar -xOf - ./usr/bin/tachyon > "$ipk_bin"
+          test -s "$apk_bin"
+          test -s "$ipk_bin"
+          cmp -s "$apk_bin" "$ipk_bin" || { echo APK_IPK_BINARY_MISMATCH; exit 1; }
+          cmp -s "$apk_bin" "$bin" || { echo PACKAGE_SOURCE_BINARY_MISMATCH; exit 1; }
+
+          cp "$apk" "$out/"
+          cp "$ipk" "$out/"
+          LC_ALL=C readelf -h "$apk_bin" > "$out/elf.txt"
           grep -Eq 'Machine:.*AArch64' "$out/elf.txt"
-          LC_ALL=C readelf -l "$bin" > "$out/program-headers.txt"
+          LC_ALL=C readelf -l "$apk_bin" > "$out/program-headers.txt"
           if grep -q INTERP "$out/program-headers.txt"; then
             echo DYNAMIC_BINARY_HOLD
             exit 1
           fi
-          cp "$RUNNER_TEMP/product-arm64-build/tachyon-aarch64-v2.0.0-ci.apk" "$out/"
-          cp "$RUNNER_TEMP/product-arm64-build/tachyon-aarch64-v2.0.0-ci.ipk" "$out/"
-          printf 'status=CANDIDATE_NOT_DEPLOYABLE\nsource_commit=%s\narchitecture=aarch64-musl\n' "$(git rev-parse HEAD)" > "$out/build-info.txt"
-          printf 'lock_sha256=%s\nbinary_sha256=%s\n' "$(sha256sum Cargo.lock | cut -d' ' -f1)" "$(sha256sum "$bin" | cut -d' ' -f1)" >> "$out/build-info.txt"
+          binary_sha256="$(sha256sum "$apk_bin" | cut -d' ' -f1)"
+          printf 'status=QUALIFIED_FOR_OWNER_DEPLOYMENT\nversion=2.0.0-ci\nedition=full\napk_filename=tachyon-aarch64-v2.0.0-ci.apk\nipk_filename=tachyon-aarch64-v2.0.0-ci.ipk\nsource_commit=%s\narchitecture=aarch64-musl\n' "$(git rev-parse HEAD)" > "$out/build-info.txt"
+          printf 'lock_sha256=%s\nbinary_sha256=%s\n' "$(sha256sum Cargo.lock | cut -d' ' -f1)" "$binary_sha256" >> "$out/build-info.txt"
+          printf 'tested_source_commit=%s\n' "$GITHUB_SHA" >> "$out/build-info.txt"
           rustc -Vv > "$out/toolchain.txt"
           cd "$out"
           sha256sum tachyon-*.apk tachyon-*.ipk build-info.txt elf.txt program-headers.txt toolchain.txt > SHA256SUMS
           sha256sum -c SHA256SUMS
 
-      - name: Upload non-deployable package candidate
+      - name: Upload qualified ARM64 package artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: product-openwrt-aarch64-${{ github.sha }}
+          name: product-openwrt-aarch64-2.0.0-ci-${{ steps.source.outputs.sha }}
           path: ${{ runner.temp }}/product-arm64-candidate
           if-no-files-found: error
           retention-days: 14

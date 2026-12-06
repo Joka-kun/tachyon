@@ -22,12 +22,15 @@ use crate::net_stack::{
     ROUTER_TPROXY_FWMARK_MASKED, TAILSCALE_DAEMON_BYPASS_MARK, TPROXY_FWMARK, TPROXY_FWMARK_MASKED,
     TPROXY_PORT, TPROXY_ROUTE_TABLE, TPROXY6_LISTEN_ADDR, cleanup_policy_rules,
     cleanup_policy_rules_for, collect_bypass_macs, collect_managed_lan_ifaces,
-    collect_parental_blocked_macs, collect_proxy_udp_ports, collect_router_admin_ports,
-    collect_tailscale_bypass_ifaces, direct_fallback_veto, embedded_tailscale_enabled,
-    ensure_bridge_netfilter_disabled, format_guest_allowed_ports, guest_mode_has_active_rules,
-    has_source_aware_dns, is_guest_mode_zero_trust, kill_switch_source_interfaces,
-    native_tailscale_enabled, parse_guest_device_buckets, run_checked_ip, run_status_with_timeout,
-    sanitize_iface_name, try_modprobe_quiet,
+    collect_parental_blocked_macs, collect_proxy_udp_ports, collect_tailscale_bypass_ifaces,
+    direct_fallback_veto, embedded_tailscale_enabled, ensure_bridge_netfilter_disabled,
+    has_source_aware_dns, kill_switch_source_interfaces, native_tailscale_enabled, run_checked_ip,
+    run_status_with_timeout, sanitize_iface_name, try_modprobe_quiet,
+};
+#[cfg(feature = "parental")]
+use crate::net_stack::{
+    collect_router_admin_ports, format_guest_allowed_ports, guest_mode_has_active_rules,
+    is_guest_mode_zero_trust, parse_guest_device_buckets,
 };
 use crate::store::RouterStoreData;
 
@@ -573,6 +576,7 @@ fn format_multiport_chunks(ports: &[u16]) -> Vec<String> {
     chunks
 }
 
+#[cfg(feature = "parental")]
 fn parse_port_csv_to_vec(csv: &str) -> Vec<u16> {
     let mut ports = Vec::new();
     for tok in csv.split(',') {
@@ -828,6 +832,7 @@ fn append_filter_input_chain(
     }
 }
 
+#[cfg(feature = "parental")]
 #[allow(clippy::too_many_arguments)]
 fn append_guest_forward_rules(
     out: &mut String,
@@ -1010,6 +1015,7 @@ fn append_guest_forward_rules(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(feature = "parental"), allow(unused_variables))]
 fn append_filter_forward_policy_rules(
     out: &mut String,
     store: &RouterStoreData,
@@ -1026,12 +1032,14 @@ fn append_filter_forward_policy_rules(
         let _ = writeln!(out, "-A TACHYON_FORWARD -o {pat} -j RETURN");
     }
 
+    #[cfg(feature = "parental")]
     if caps.has_mac {
         for mac in collect_parental_blocked_macs(store) {
             let _ = writeln!(out, "-A TACHYON_FORWARD -m mac --mac-source {mac} -j DROP");
         }
     }
 
+    #[cfg(feature = "parental")]
     append_guest_forward_rules(out, store, ipv6, ipv6_active, local_set, caps);
 
     let eff_dns_intercept = crate::store::effective_dns_intercept_all(store);
@@ -1281,6 +1289,7 @@ fn compile_tproxy_family_ruleset(
     }
 
     // Guest devices with allow_proxy=false bypass TPROXY
+    #[cfg(feature = "parental")]
     if guest_mode_has_active_rules(&store.guest_mode)
         && !store.guest_mode.allow_proxy
         && !is_guest_mode_zero_trust(&store.guest_mode)
@@ -1403,6 +1412,12 @@ fn compile_tproxy_family_ruleset(
                 );
             }
         }
+        if store.settings.route_router_traffic {
+            let _ = writeln!(
+                out,
+                "-A {target_pre_chain} -m mark --mark {ROUTER_TPROXY_FWMARK_MASKED} -j MARK --set-xmark 0x0/{ROUTER_TPROXY_FWMARK}"
+            );
+        }
     } else if ipv6 && crate::net_stack::selective_tproxy_active(store) {
         let targets = crate::net_stack::collect_selective_tproxy_targets(store);
         for dst in &targets.dst_v6 {
@@ -1423,6 +1438,12 @@ fn compile_tproxy_family_ruleset(
             let _ = writeln!(
                 out,
                 "-A {target_pre_chain} -p udp -s {src} -j TPROXY --on-port {TPROXY_PORT} --on-ip {tproxy_on_ip} --tproxy-mark {TPROXY_FWMARK_MASKED}"
+            );
+        }
+        if store.settings.route_router_traffic {
+            let _ = writeln!(
+                out,
+                "-A {target_pre_chain} -m mark --mark {ROUTER_TPROXY_FWMARK_MASKED} -j MARK --set-xmark 0x0/{ROUTER_TPROXY_FWMARK}"
             );
         }
     } else {
@@ -1532,14 +1553,43 @@ fn compile_tproxy_family_ruleset(
     }
     append_local_dst_returns(&mut out, "TACHYON_OUTPUT", ipv6, caps);
     if store.settings.route_router_traffic {
-        let _ = writeln!(
-            out,
-            "-A TACHYON_OUTPUT -p tcp -j MARK --set-mark {ROUTER_TPROXY_FWMARK}"
-        );
-        let _ = writeln!(
-            out,
-            "-A TACHYON_OUTPUT -p udp -j MARK --set-mark {ROUTER_TPROXY_FWMARK}"
-        );
+        if crate::net_stack::selective_tproxy_active(store) {
+            let targets = crate::net_stack::collect_selective_tproxy_targets(store);
+            let dsts = if ipv6 {
+                &targets.dst_v6
+            } else {
+                &targets.dst_v4
+            };
+            for dst in dsts {
+                let _ = writeln!(
+                    out,
+                    "-A TACHYON_OUTPUT -p tcp -d {dst} -j MARK --set-mark {ROUTER_TPROXY_FWMARK}"
+                );
+                let _ = writeln!(
+                    out,
+                    "-A TACHYON_OUTPUT -p udp -d {dst} -j MARK --set-mark {ROUTER_TPROXY_FWMARK}"
+                );
+            }
+            if !targets.scoped_rules.is_empty() {
+                let _ = writeln!(
+                    out,
+                    "-A TACHYON_OUTPUT -p tcp -j MARK --set-mark {ROUTER_TPROXY_FWMARK}"
+                );
+                let _ = writeln!(
+                    out,
+                    "-A TACHYON_OUTPUT -p udp -j MARK --set-mark {ROUTER_TPROXY_FWMARK}"
+                );
+            }
+        } else {
+            let _ = writeln!(
+                out,
+                "-A TACHYON_OUTPUT -p tcp -j MARK --set-mark {ROUTER_TPROXY_FWMARK}"
+            );
+            let _ = writeln!(
+                out,
+                "-A TACHYON_OUTPUT -p udp -j MARK --set-mark {ROUTER_TPROXY_FWMARK}"
+            );
+        }
     }
     let _ = writeln!(out, "COMMIT");
 
@@ -1562,8 +1612,11 @@ fn compile_tproxy_family_ruleset(
 
     // 3. *filter (open-resolver guard + DoH/QUIC/WebRTC/parental/guest)
     // Declare and flush ALL custom chains at the top of *filter BEFORE any -A rules.
+    #[cfg(feature = "parental")]
     let zero_trust_guest = guest_mode_has_active_rules(&store.guest_mode)
         && is_guest_mode_zero_trust(&store.guest_mode);
+    #[cfg(not(feature = "parental"))]
+    let zero_trust_guest = false;
     let webrtc_enabled = crate::store::effective_webrtc_leak_protect(store);
     let _ = writeln!(out, "*filter");
     let _ = writeln!(out, ":TACHYON_INPUT - [0:0]");
@@ -1625,6 +1678,31 @@ pub fn compile_iptables_tproxy_ruleset(
     )
 }
 
+#[cfg(test)]
+mod p5_bug011_iptables_tests {
+    use super::*;
+    use crate::store::RoutingSection;
+
+    #[test]
+    fn test_bug011_iptables_selective_tproxy_clears_router_mark() {
+        let mut store = RouterStoreData::factory_defaults();
+        store.settings.proxy_mode = "tproxy".into();
+        store.settings.route_router_traffic = true;
+        store.settings.selective_tproxy = true;
+        store.sections.push(RoutingSection {
+            id: "sec_ipt".into(),
+            enabled: true,
+            action: "connection".into(),
+            connection_type: "proxy".into(),
+            user_subnets: vec!["203.0.113.5/32".into()],
+            ..Default::default()
+        });
+        let (v4, _) = compile_iptables_tproxy_ruleset(&store, false, 1053);
+        assert!(v4.contains("-j MARK --set-xmark 0x0/0x10000000"));
+        assert!(!v4.contains("\n-A TACHYON_OUTPUT -p tcp -j MARK --set-mark 0x10000000"));
+    }
+}
+
 fn compile_tun_family_ruleset(
     store: &RouterStoreData,
     ipv6: bool,
@@ -1642,8 +1720,11 @@ fn compile_tun_family_ruleset(
         bypass_ifaces.push(tun_if.clone());
     }
     let local_set = if ipv6 { IPSET_LOCAL_V6 } else { IPSET_LOCAL_V4 };
+    #[cfg(feature = "parental")]
     let zero_trust_guest = guest_mode_has_active_rules(&store.guest_mode)
         && is_guest_mode_zero_trust(&store.guest_mode);
+    #[cfg(not(feature = "parental"))]
+    let zero_trust_guest = false;
     let webrtc_enabled = crate::store::effective_webrtc_leak_protect(store);
 
     let mut out = String::with_capacity(2048);
@@ -1997,6 +2078,20 @@ async fn apply_tproxy_policy_routes(
     .await?;
 
     if ipv6_active {
+        let _ = run_checked_ip(&[
+            "-6",
+            "rule",
+            "add",
+            "iif",
+            "lo",
+            "fwmark",
+            TPROXY_FWMARK_MASKED,
+            "table",
+            "main",
+            "pref",
+            "99",
+        ])
+        .await;
         let _ = run_checked_ip(&[
             "-6",
             "rule",
@@ -2562,6 +2657,7 @@ pub async fn inspect_iptables_summary() -> IptablesDiagSummary {
     if let Ok(Ok(out)) = tokio::time::timeout(
         Duration::from_secs(3),
         Command::new(&ipt_bin)
+            .kill_on_drop(true)
             .args(["-t", "mangle", "-L", "-v", "-n", "-x"])
             .output(),
     )
@@ -2574,6 +2670,7 @@ pub async fn inspect_iptables_summary() -> IptablesDiagSummary {
     if let Ok(Ok(out)) = tokio::time::timeout(
         Duration::from_secs(3),
         Command::new(&ipt_bin)
+            .kill_on_drop(true)
             .args(["-t", "nat", "-L", "TACHYON_DNS_NAT", "-v", "-n", "-x"])
             .output(),
     )
@@ -2693,6 +2790,7 @@ mod tests {
     #[test]
     fn test_compile_iptables_tproxy_ruleset_ordering_and_guards() {
         let mut store = RouterStoreData::default();
+        store.settings.selective_tproxy = false;
         store.settings.source_network_interfaces = vec!["br0".to_string()];
         store.settings.fakeip_enabled = true;
         store.settings.route_router_traffic = true;
@@ -2814,9 +2912,12 @@ mod tests {
         store.settings.disable_quic = true;
         store.settings.entware_dns_mode = "redirect".to_string();
         store.settings.entware_dns_port = 1053;
-        store.guest_mode.enabled = true;
-        store.guest_mode.mode = "zero_trust".to_string();
-        store.guest_mode.isolate_lan = true;
+        #[cfg(feature = "parental")]
+        {
+            store.guest_mode.enabled = true;
+            store.guest_mode.mode = "zero_trust".to_string();
+            store.guest_mode.isolate_lan = true;
+        }
 
         let keenetic_caps = parse_entware_net_caps_from_signals(
             Some("/opt/sbin/iptables".to_string()),

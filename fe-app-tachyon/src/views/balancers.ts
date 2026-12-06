@@ -12,6 +12,32 @@ const SECTION_CACHE_DIR = '/var/run/tachyon/section-cache';
 const SUB_CACHE_DIR = '/etc/tachyon/subscription-cache';
 const TMP_SUB_CACHE_DIR = '/tmp/tachyon-core/subscriptions';
 
+function _tr(ru, en) {
+  const envLang =
+    (typeof L !== 'undefined' && L.env && L.env.lang) ||
+    (typeof window !== 'undefined' &&
+      window.L &&
+      window.L.env &&
+      window.L.env.lang) ||
+    '';
+  const docLang = (
+    (typeof document !== 'undefined' &&
+      document.documentElement &&
+      document.documentElement.lang) ||
+    (typeof document !== 'undefined' &&
+      document.querySelector('html')?.getAttribute('lang')) ||
+    ''
+  ).toLowerCase();
+  const lang = (envLang || docLang).toLowerCase();
+  const isRu =
+    lang.startsWith('ru') ||
+    (typeof _ === 'function' &&
+      (_('Status') === 'Статус' ||
+        _('Overview') === 'Обзор' ||
+        _('Save') === 'Сохранить'));
+  return isRu ? ru : en;
+}
+
 const COMMON_COUNTRIES = [
   ['NL', '🇳🇱 Netherlands (NL)'],
   ['DE', '🇩🇪 Germany (DE)'],
@@ -262,6 +288,24 @@ function loadGlobalPoolChoices() {
           } else if (sname && !serverMap.has(sname)) {
             serverMap.set(sname, `${sname} [AMNEZIAWG]`);
           }
+        } else if (stype === 'masque') {
+          const pfx =
+            src.prefix_nodes === '0'
+              ? ''
+              : String(src.node_prefix || '').trim();
+          const mqNames = main.extractMasqueNodeNames(src.masque_configs, {
+            prefix: pfx,
+            fallbackId: src['.name'],
+          });
+          if (mqNames.length > 0) {
+            mqNames.forEach((cname) => {
+              if (cname && !serverMap.has(cname)) {
+                serverMap.set(cname, `${cname} [MASQUE]`);
+              }
+            });
+          } else if (sname && !serverMap.has(sname)) {
+            serverMap.set(sname, `${sname} [MASQUE]`);
+          }
         } else if (
           stype !== 'subscription' &&
           stype !== 'proxy_links' &&
@@ -424,6 +468,36 @@ function updateSectionsRef(refKey, targetId, selectedSectionIds) {
       const next = current.filter((id) => id !== targetId);
       if (next.length) uci.set(UCI_PACKAGE, sid, refKey, next);
       else uci.unset(UCI_PACKAGE, sid, refKey);
+
+      if (refKey === 'balancer_refs') {
+        const rawSettings = uci.get(UCI_PACKAGE, sid, 'balancer_settings');
+        if (
+          typeof rawSettings === 'string' &&
+          rawSettings.trim().startsWith('{')
+        ) {
+          try {
+            const parsed = JSON.parse(rawSettings);
+            if (
+              parsed &&
+              typeof parsed === 'object' &&
+              !Array.isArray(parsed) &&
+              targetId in parsed
+            ) {
+              delete parsed[targetId];
+              if (Object.keys(parsed).length) {
+                uci.set(
+                  UCI_PACKAGE,
+                  sid,
+                  'balancer_settings',
+                  JSON.stringify(parsed),
+                );
+              } else {
+                uci.unset(UCI_PACKAGE, sid, 'balancer_settings');
+              }
+            }
+          } catch (_e) {}
+        }
+      }
     }
   });
 }
@@ -606,8 +680,9 @@ function createBalancersContent(section) {
     form.ListValue,
     'balancer_type',
     _('Balancer Type'),
-    _(
-      'URLTest picks the lowest-latency server from the pool. Priority switches across ordered Outbound Group tiers.',
+    _tr(
+      'Балансировщик задаёт только политику выбора. Состав серверов и стран настраивается в Секции (через подписки или Группы серверов в разделе «Узлы и подписки»). Один URLTest-балансировщик можно переиспользовать в разных секциях; Priority переключает упорядоченные уровни групп.',
+      'A balancer defines only the selection policy. Server and country sets are configured in each Section (via subscriptions or Outbound Groups in Nodes & Subscriptions). One URLTest balancer can be reused across sections; Priority fails over across ordered Outbound Group tiers.',
     ),
   );
   o.modalonly = true;
@@ -652,6 +727,7 @@ function createBalancersContent(section) {
   o.value('round_robin', _('Round-Robin Pool'));
   o.value('failover', _('Failover (Pin Current Until Failure)'));
   o.depends('balancer_type', 'urltest');
+  o.remove = function () {};
 
   o = section.option(
     form.DynamicList,

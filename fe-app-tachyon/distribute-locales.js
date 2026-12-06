@@ -1,10 +1,12 @@
 import fs from 'fs/promises';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { copyLocaleIfChanged } from './locales-utils.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+// Canonical catalogs live in this package; LuCI PO/POT files are generated build outputs.
 const sourceDir = path.resolve(__dirname, 'locales');
 const targetRoot = path.resolve(__dirname, '../luci-app-tachyon/po');
 
@@ -17,7 +19,7 @@ async function main() {
         if (file === 'tachyon.pot') {
             const potTarget = path.join(targetRoot, 'templates', 'tachyon.pot');
             await fs.mkdir(path.dirname(potTarget), { recursive: true });
-            await fs.copyFile(filePath, potTarget);
+            await copyLocaleIfChanged(filePath, potTarget);
             console.log(`✅ Copied POT: ${filePath} → ${potTarget}`);
         }
 
@@ -26,7 +28,7 @@ async function main() {
             const lang = match[1];
             const poTarget = path.join(targetRoot, lang, 'tachyon.po');
             await fs.mkdir(path.dirname(poTarget), { recursive: true });
-            await fs.copyFile(filePath, poTarget);
+            await copyLocaleIfChanged(filePath, poTarget);
             console.log(`✅ Copied ${lang.toUpperCase()}: ${filePath} → ${poTarget}`);
         }
     }

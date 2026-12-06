@@ -842,6 +842,8 @@ function configureGridSection(sectionRef, type, title, addTitle) {
     };
   }
 
+  const balancerSettingsBackupBySection = new Map();
+
   const origMoreModal = Object.prototype.hasOwnProperty.call(
     sectionRef,
     'renderMoreOptionsModal',
@@ -853,6 +855,17 @@ function configureGridSection(sectionRef, type, title, addTitle) {
       typeof section_id === 'string' && section_id
         ? uci.resolveSID?.(UCI_PACKAGE, section_id) || section_id
         : null;
+    if (type === 'section' && rawSid) {
+      const existingBalSettings = uci.get(
+        UCI_PACKAGE,
+        rawSid,
+        'balancer_settings',
+      );
+      balancerSettingsBackupBySection.set(
+        rawSid,
+        existingBalSettings === undefined ? null : existingBalSettings,
+      );
+    }
     const prevNode =
       typeof this.getPreviousModalMap === 'function'
         ? this.getPreviousModalMap()
@@ -1185,12 +1198,29 @@ function configureGridSection(sectionRef, type, title, addTitle) {
   };
 
   const origModalCancel = sectionRef.handleModalCancel;
-  sectionRef.handleModalCancel = function (modalMap) {
+  sectionRef.handleModalCancel = function (modalMap, _ev, isSaving) {
     const targetMap =
       modalMap ||
       (typeof this.getActiveModalMap === 'function'
         ? dom.findClassInstance(this.getActiveModalMap())
         : null);
+    const targetSid =
+      targetMap?.section || targetMap?.children?.[0]?.section || null;
+    if (
+      type === 'section' &&
+      targetSid &&
+      balancerSettingsBackupBySection.has(targetSid)
+    ) {
+      if (!isSaving) {
+        const backup = balancerSettingsBackupBySection.get(targetSid);
+        if (backup === null || backup === undefined) {
+          uci.unset(UCI_PACKAGE, targetSid, 'balancer_settings');
+        } else {
+          uci.set(UCI_PACKAGE, targetSid, 'balancer_settings', backup);
+        }
+      }
+      balancerSettingsBackupBySection.delete(targetSid);
+    }
     if (targetMap && typeof targetMap.__clearModalNoOpGuards === 'function') {
       targetMap.__clearModalNoOpGuards();
     }
@@ -1341,8 +1371,9 @@ const EntryPoint = {
       main.TachyonShellMethods &&
       typeof main.TachyonShellMethods.getUiCapabilities === 'function'
     ) {
-      preloadedUiCapabilitiesResponsePromise =
-        main.TachyonShellMethods.getUiCapabilities();
+      preloadedUiCapabilitiesResponsePromise = Promise.resolve(
+        main.TachyonShellMethods.getUiCapabilities(),
+      ).catch(() => null);
     }
     if (typeof network !== 'undefined') {
       if (typeof network.getDevices === 'function') {
@@ -1376,12 +1407,21 @@ const EntryPoint = {
             ? document.documentElement.lang.trim()
             : 'auto',
       serverInboundsEnabledCount: -1,
+      edition: null,
+      tachyonEdition:
+        typeof main.getBuildEdition === 'function'
+          ? main.getBuildEdition()
+          : 'full',
     };
     let uiCapabilitiesPromise = null;
     let serverSectionRef = null;
 
+    const hasEditionFeature = (feature) =>
+      typeof main.hasEditionFeature !== 'function' ||
+      main.hasEditionFeature(feature, uiCapabilities.edition);
+
     const applyUiCapabilities = function () {
-      if (serverSectionRef) {
+      if (serverSectionRef && typeof server !== 'undefined') {
         server.applyServerCapabilities(serverSectionRef, uiCapabilities);
       }
 
@@ -1402,6 +1442,10 @@ const EntryPoint = {
             tachyon_core_tailscale: uiCapabilities.tachyonCoreTailscale ? 1 : 0,
             server_inbounds_enabled_count:
               uiCapabilities.serverInboundsEnabledCount,
+            tachyon_edition: uiCapabilities.tachyonEdition,
+            ...(uiCapabilities.edition
+              ? { edition_capabilities: uiCapabilities.edition }
+              : {}),
           },
         });
       }
@@ -1452,6 +1496,23 @@ const EntryPoint = {
       )
         ? serverInboundsEnabledCount
         : -1;
+      if (data?.edition && typeof data.edition === 'object') {
+        uiCapabilities.edition = data.edition;
+      }
+      if (
+        typeof data?.tachyon_edition === 'string' &&
+        data.tachyon_edition.trim()
+      ) {
+        uiCapabilities.tachyonEdition =
+          data.tachyon_edition.trim().toLowerCase() === 'light'
+            ? 'light'
+            : 'full';
+      } else if (uiCapabilities.edition?.edition) {
+        uiCapabilities.tachyonEdition =
+          String(uiCapabilities.edition.edition).toLowerCase() === 'light'
+            ? 'light'
+            : 'full';
+      }
 
       applyUiCapabilities();
 
@@ -1581,10 +1642,13 @@ const EntryPoint = {
         if (!uci.get(self.config, 'settings')) {
           uci.add(self.config, 'settings', 'settings');
         }
-        if (!uci.get(self.config, 'telegram')) {
+        if (hasEditionFeature('tg_bot') && !uci.get(self.config, 'telegram')) {
           uci.add(self.config, 'telegram', 'telegram');
         }
-        if (!uci.get(self.config, 'guest_mode')) {
+        if (
+          hasEditionFeature('parental') &&
+          !uci.get(self.config, 'guest_mode')
+        ) {
           uci.add(self.config, 'guest_mode', 'guest_mode');
         }
         // Sync any section outbound connections & child urltest/priority_group items into outbound_source / balancer sections
@@ -2634,29 +2698,16 @@ const EntryPoint = {
         : 'dashboard';
 
     const isTabVisible = (id) => {
-      if (id === 'settings' || id === 'settings:navigation') return true;
-      if (id === 'server') {
-        return (
-          uci.get(UCI_PACKAGE, 'settings', 'show_tab_servers') !== '0' &&
-          uci.get(UCI_PACKAGE, 'settings', 'show_tab_server') !== '0'
-        );
+      if (
+        typeof main.isTabAllowedInEdition === 'function' &&
+        !main.isTabAllowedInEdition(id, uiCapabilities.edition)
+      ) {
+        return false;
       }
-      if (id === 'profile') {
-        return (
-          uci.get(UCI_PACKAGE, 'settings', 'show_tab_profiles') !== '0' &&
-          uci.get(UCI_PACKAGE, 'settings', 'show_tab_profile') !== '0'
-        );
-      }
-      if (id === 'schedule') {
-        return (
-          uci.get(UCI_PACKAGE, 'settings', 'show_tab_parental') !== '0' &&
-          uci.get(UCI_PACKAGE, 'settings', 'show_tab_schedule') !== '0'
-        );
-      }
-      if (id === 'outbounds' || id === 'conditions' || id === 'balancers') {
-        if (uci.get(UCI_PACKAGE, 'settings', 'show_tab_section') === '0') {
-          return false;
-        }
+      if (typeof main.isTabVisibleInUci === 'function') {
+        return main.isTabVisibleInUci(id, function (opt) {
+          return uci.get(UCI_PACKAGE, 'settings', opt);
+        });
       }
       return uci.get(UCI_PACKAGE, 'settings', 'show_tab_' + id) !== '0';
     };
@@ -3168,12 +3219,28 @@ const EntryPoint = {
       selectSubTab(activeSectionSubTab, false);
     };
 
+    // Shell/decoration mounting is cosmetic: a throw here must not reject
+    // map.render(), because LuCI then leaves the boot loader on screen and the
+    // whole panel is unusable even though the form itself rendered fine.
+    const mountAfterMapRender = (mapEl) => {
+      const mounts = [
+        ['section sub-tabs', mountSectionSubTabs],
+        ['studio decks', mountAllStudioDecks],
+        ['app shell', mountShellOnMap],
+      ];
+      for (const [label, mount] of mounts) {
+        try {
+          mount(mapEl);
+        } catch (error) {
+          console.error(`[tachyon] ${label} mount failed:`, error);
+        }
+      }
+    };
+
     const origMapRender = tachyonMap.render;
     tachyonMap.render = function () {
       return origMapRender.apply(this, arguments).then((mapEl) => {
-        mountSectionSubTabs(mapEl);
-        mountAllStudioDecks(mapEl);
-        mountShellOnMap(mapEl);
+        mountAfterMapRender(mapEl);
         return mapEl;
       });
     };
@@ -3186,9 +3253,7 @@ const EntryPoint = {
         }
         return origRenderContents.apply(this, arguments).then(
           (mapEl) => {
-            mountSectionSubTabs(mapEl);
-            mountAllStudioDecks(mapEl);
-            mountShellOnMap(mapEl);
+            mountAfterMapRender(mapEl);
             if (
               typeof main.mountTachyonAppShell !== 'function' &&
               typeof main.setShellRestoringTab === 'function'
@@ -3338,6 +3403,12 @@ const EntryPoint = {
         return s;
       },
       server: () => {
+        if (
+          typeof server === 'undefined' ||
+          !hasEditionFeature('server_inbounds')
+        ) {
+          return null;
+        }
         const s = tachyonMap.section(
           form.GridSection,
           'server',
@@ -3363,6 +3434,9 @@ const EntryPoint = {
         return s;
       },
       profile: () => {
+        if (typeof parental === 'undefined' || !hasEditionFeature('parental')) {
+          return null;
+        }
         const s = tachyonMap.section(
           form.GridSection,
           'profile',
@@ -3382,6 +3456,9 @@ const EntryPoint = {
         return s;
       },
       schedule: () => {
+        if (typeof parental === 'undefined' || !hasEditionFeature('parental')) {
+          return null;
+        }
         const s = tachyonMap.section(
           form.GridSection,
           'schedule',
@@ -3401,6 +3478,9 @@ const EntryPoint = {
         return s;
       },
       guest_mode: () => {
+        if (typeof parental === 'undefined' || !hasEditionFeature('parental')) {
+          return null;
+        }
         const s = tachyonMap.section(
           form.TypedSection,
           'guest_mode',
@@ -3474,6 +3554,9 @@ const EntryPoint = {
         return s;
       },
       telegram: () => {
+        if (!hasEditionFeature('tg_bot')) {
+          return null;
+        }
         const s = tachyonMap.section(
           form.TypedSection,
           'telegram',
@@ -3521,10 +3604,15 @@ const EntryPoint = {
         main.mountLanguageSelector(uiCapabilities, langSlot || undefined);
       });
     }
-    main.coreService({
-      waitForLogWatcherStart: loadUiCapabilities,
-      logWatcherStartDelayMs: 5000,
-    });
+    try {
+      main.coreService({
+        waitForLogWatcherStart: loadUiCapabilities,
+        logWatcherStartDelayMs: 5000,
+      });
+    } catch (error) {
+      // Background watchers are optional; never fail the first paint over them.
+      console.error('[tachyon] core service init failed:', error);
+    }
 
     if (
       (!window.location.hash || window.location.hash === '#') &&
@@ -3593,12 +3681,42 @@ const EntryPoint = {
           typeof main.TachyonShellMethods.serviceActionStart === 'function'
         ) {
           return main.TachyonShellMethods.serviceActionStart('reload')
-            .then(() => {
+            .then((reloadRes) => {
+              if (reloadRes && reloadRes.success === false) {
+                if (
+                  typeof ui !== 'undefined' &&
+                  typeof ui.addNotification === 'function'
+                ) {
+                  ui.addNotification(
+                    null,
+                    E(
+                      'p',
+                      {},
+                      reloadRes.error || _('Failed to reload Tachyon service'),
+                    ),
+                    'warning',
+                  );
+                }
+              }
               window.setTimeout(refreshUiState, 500);
               return result;
             })
-            .catch(() => {
-              window.setTimeout(refreshUiState, 500);
+            .catch((reloadErr) => {
+              if (
+                typeof ui !== 'undefined' &&
+                typeof ui.addNotification === 'function'
+              ) {
+                ui.addNotification(
+                  null,
+                  E(
+                    'p',
+                    {},
+                    reloadErr?.message || _('Failed to reload Tachyon service'),
+                  ),
+                  'warning',
+                );
+              }
+              refreshUiState();
               return result;
             });
         }

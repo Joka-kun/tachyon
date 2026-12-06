@@ -4,8 +4,8 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
@@ -25,6 +25,7 @@ use crate::store::{
     AppState, MAX_NODE_LATENCIES, MAX_THROUGHPUT_POINTS, ParsedProxyNode, PortableAtomicU64,
     ThroughputSample, unix_now_secs,
 };
+#[cfg(feature = "switch-history")]
 use crate::switch_history::{
     Groups as SwitchGroups, Recorder as SwitchRecorder, Source as SwitchSource,
 };
@@ -32,6 +33,255 @@ use crate::sys_info;
 use crate::transaction;
 
 const TELEMETRY_ACTIVE_WINDOW_SECS: u64 = 15;
+
+struct U64LossyZero(u64);
+
+impl<'de> serde::Deserialize<'de> for U64LossyZero {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct LossyVisitor;
+        impl<'de> serde::de::Visitor<'de> for LossyVisitor {
+            type Value = U64LossyZero;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("any JSON value representing optional u64")
+            }
+            fn visit_u64<E>(self, v: u64) -> Result<Self::Value, E> {
+                Ok(U64LossyZero(v))
+            }
+            fn visit_i64<E>(self, v: i64) -> Result<Self::Value, E> {
+                Ok(U64LossyZero(u64::try_from(v).unwrap_or(0)))
+            }
+            fn visit_f64<E>(self, _v: f64) -> Result<Self::Value, E> {
+                Ok(U64LossyZero(0))
+            }
+            fn visit_bool<E>(self, _v: bool) -> Result<Self::Value, E> {
+                Ok(U64LossyZero(0))
+            }
+            fn visit_str<E>(self, _v: &str) -> Result<Self::Value, E> {
+                Ok(U64LossyZero(0))
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(U64LossyZero(0))
+            }
+            fn visit_none<E>(self) -> Result<Self::Value, E> {
+                Ok(U64LossyZero(0))
+            }
+            fn visit_some<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+            where
+                D: serde::Deserializer<'de>,
+            {
+                serde::Deserialize::deserialize(deserializer)
+            }
+            fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+            where
+                A: serde::de::SeqAccess<'de>,
+            {
+                while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+                Ok(U64LossyZero(0))
+            }
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: serde::de::MapAccess<'de>,
+            {
+                while map
+                    .next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?
+                    .is_some()
+                {}
+                Ok(U64LossyZero(0))
+            }
+        }
+        deserializer.deserialize_any(LossyVisitor)
+    }
+}
+
+struct ConnectionsArrayCounter(usize);
+
+impl<'de> serde::Deserialize<'de> for ConnectionsArrayCounter {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct CountVisitor;
+        impl<'de> serde::de::Visitor<'de> for CountVisitor {
+            type Value = ConnectionsArrayCounter;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("any JSON value representing optional connections array")
+            }
+            fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+            where
+                A: serde::de::SeqAccess<'de>,
+            {
+                let mut count = 0usize;
+                while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {
+                    count += 1;
+                }
+                Ok(ConnectionsArrayCounter(count))
+            }
+            fn visit_u64<E>(self, _v: u64) -> Result<Self::Value, E> {
+                Ok(ConnectionsArrayCounter(0))
+            }
+            fn visit_i64<E>(self, _v: i64) -> Result<Self::Value, E> {
+                Ok(ConnectionsArrayCounter(0))
+            }
+            fn visit_f64<E>(self, _v: f64) -> Result<Self::Value, E> {
+                Ok(ConnectionsArrayCounter(0))
+            }
+            fn visit_bool<E>(self, _v: bool) -> Result<Self::Value, E> {
+                Ok(ConnectionsArrayCounter(0))
+            }
+            fn visit_str<E>(self, _v: &str) -> Result<Self::Value, E> {
+                Ok(ConnectionsArrayCounter(0))
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(ConnectionsArrayCounter(0))
+            }
+            fn visit_none<E>(self) -> Result<Self::Value, E> {
+                Ok(ConnectionsArrayCounter(0))
+            }
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: serde::de::MapAccess<'de>,
+            {
+                while map
+                    .next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?
+                    .is_some()
+                {}
+                Ok(ConnectionsArrayCounter(0))
+            }
+        }
+        deserializer.deserialize_any(CountVisitor)
+    }
+}
+
+struct ConnectionsSummaryEnvelope {
+    upload_total: u64,
+    download_total: u64,
+    active_connections: usize,
+}
+
+impl<'de> serde::Deserialize<'de> for ConnectionsSummaryEnvelope {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct SummaryVisitor;
+        impl<'de> serde::de::Visitor<'de> for SummaryVisitor {
+            type Value = ConnectionsSummaryEnvelope;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("JSON value from /connections")
+            }
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: serde::de::MapAccess<'de>,
+            {
+                let mut out = ConnectionsSummaryEnvelope {
+                    upload_total: 0,
+                    download_total: 0,
+                    active_connections: 0,
+                };
+                while let Some(key) = map.next_key::<std::borrow::Cow<'de, str>>()? {
+                    match key.as_ref() {
+                        "uploadTotal" => {
+                            out.upload_total = map.next_value::<U64LossyZero>()?.0;
+                        }
+                        "downloadTotal" => {
+                            out.download_total = map.next_value::<U64LossyZero>()?.0;
+                        }
+                        "connections" => {
+                            out.active_connections = map.next_value::<ConnectionsArrayCounter>()?.0;
+                        }
+                        _ => {
+                            let _ = map.next_value::<serde::de::IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(out)
+            }
+            fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+            where
+                A: serde::de::SeqAccess<'de>,
+            {
+                while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+                Ok(ConnectionsSummaryEnvelope {
+                    upload_total: 0,
+                    download_total: 0,
+                    active_connections: 0,
+                })
+            }
+            fn visit_u64<E>(self, _v: u64) -> Result<Self::Value, E> {
+                Ok(ConnectionsSummaryEnvelope {
+                    upload_total: 0,
+                    download_total: 0,
+                    active_connections: 0,
+                })
+            }
+            fn visit_i64<E>(self, _v: i64) -> Result<Self::Value, E> {
+                Ok(ConnectionsSummaryEnvelope {
+                    upload_total: 0,
+                    download_total: 0,
+                    active_connections: 0,
+                })
+            }
+            fn visit_f64<E>(self, _v: f64) -> Result<Self::Value, E> {
+                Ok(ConnectionsSummaryEnvelope {
+                    upload_total: 0,
+                    download_total: 0,
+                    active_connections: 0,
+                })
+            }
+            fn visit_bool<E>(self, _v: bool) -> Result<Self::Value, E> {
+                Ok(ConnectionsSummaryEnvelope {
+                    upload_total: 0,
+                    download_total: 0,
+                    active_connections: 0,
+                })
+            }
+            fn visit_str<E>(self, _v: &str) -> Result<Self::Value, E> {
+                Ok(ConnectionsSummaryEnvelope {
+                    upload_total: 0,
+                    download_total: 0,
+                    active_connections: 0,
+                })
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(ConnectionsSummaryEnvelope {
+                    upload_total: 0,
+                    download_total: 0,
+                    active_connections: 0,
+                })
+            }
+            fn visit_none<E>(self) -> Result<Self::Value, E> {
+                Ok(ConnectionsSummaryEnvelope {
+                    upload_total: 0,
+                    download_total: 0,
+                    active_connections: 0,
+                })
+            }
+        }
+        deserializer.deserialize_any(SummaryVisitor)
+    }
+}
+
+/// Stream-parse Clash `/connections` JSON into `(uploadTotal, downloadTotal, connections.len())`
+/// without allocating a full `serde_json::Value` DOM or individual connection records.
+pub(crate) fn try_parse_connections_summary_json(
+    raw: &str,
+) -> serde_json::Result<(u64, u64, usize)> {
+    let parsed: ConnectionsSummaryEnvelope = serde_json::from_str(raw)?;
+    Ok((
+        parsed.upload_total,
+        parsed.download_total,
+        parsed.active_connections,
+    ))
+}
+
+/// Fault-tolerant `/connections` summary helper returning `(0, 0, 0)` on malformed or empty bodies.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn parse_connections_summary_json(raw: &str) -> (u64, u64, usize) {
+    try_parse_connections_summary_json(raw).unwrap_or((0, 0, 0))
+}
 
 #[derive(Debug, Clone, Copy)]
 struct TrafficSampleBaseline {
@@ -64,6 +314,23 @@ fn telemetry_poll_interval_with(period: Duration) -> tokio::time::Interval {
     interval
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ConnectionsSample {
+    Stopped,
+    PollOk {
+        total_up: u64,
+        total_down: u64,
+        active_conns: usize,
+        up_bps: u64,
+        down_bps: u64,
+    },
+    PollErr,
+    IdleSkipped,
+    BusySkipped {
+        preserve_recent_bps: bool,
+    },
+}
+
 pub struct CoreManager {
     pub state: Arc<AppState>,
     proc: Mutex<Option<(Child, Instant)>>,
@@ -78,7 +345,9 @@ pub struct CoreManager {
     boot_recovery_attempts: AtomicU32,
     last_boot_recovery_ts: PortableAtomicU64,
     pub watchdog: Mutex<crate::watchdog::WatchdogState>,
+    #[cfg(feature = "switch-history")]
     switch_history: std::sync::OnceLock<Arc<SwitchRecorder>>,
+    log_writer: std::sync::Mutex<Option<(PathBuf, Arc<std::sync::Mutex<CoreLogRotatingWriter>>)>>,
 }
 
 static CLASH_CRED_EPOCH: crate::store::PortableAtomicU64 = crate::store::PortableAtomicU64::new(0);
@@ -99,6 +368,57 @@ fn should_force_restart_after_hot_reload(
         && prev_desired_digest != next_desired_digest
 }
 
+pub(crate) fn clash_request_read_timeout(method: &str, path: &str, body: Option<&str>) -> Duration {
+    if path.contains("/delay") {
+        let query_ms = path
+            .split_once('?')
+            .and_then(|(_, q)| {
+                q.split('&').find_map(|kv| {
+                    let (k, v) = kv.split_once('=')?;
+                    if k == "timeout" {
+                        v.parse::<u64>().ok()
+                    } else {
+                        None
+                    }
+                })
+            })
+            .or_else(|| {
+                body.and_then(|b| serde_json::from_str::<Value>(b).ok())
+                    .and_then(|v| v.get("timeout").and_then(Value::as_u64))
+            })
+            .unwrap_or(if path.contains("delay-batch") {
+                5000
+            } else {
+                8000
+            });
+        if path.contains("/group/") || path.contains("delay-batch") {
+            Duration::from_millis(
+                query_ms
+                    .saturating_mul(4)
+                    .max(query_ms.saturating_add(12_000))
+                    .clamp(15_000, 45_000),
+            )
+        } else {
+            Duration::from_millis(query_ms.saturating_add(6000).clamp(5000, 35_000))
+        }
+    } else if path.starts_with("/tachyon/address-check") {
+        let timeout_ms = body
+            .and_then(|b| serde_json::from_str::<Value>(b).ok())
+            .and_then(|v| v.get("timeout_ms").and_then(Value::as_u64))
+            .unwrap_or(2500);
+        Duration::from_millis(
+            timeout_ms
+                .saturating_mul(4)
+                .max(30_000)
+                .clamp(15_000, 60_000),
+        )
+    } else if method == "PUT" && path.starts_with("/configs") {
+        Duration::from_secs(20)
+    } else {
+        Duration::from_secs(2)
+    }
+}
+
 impl CoreManager {
     pub fn invalidate_clash_cred_cache() {
         CLASH_CRED_EPOCH.fetch_add(1, Ordering::AcqRel);
@@ -108,11 +428,13 @@ impl CoreManager {
         CLASH_CRED_EPOCH.load(Ordering::Acquire)
     }
 
+    #[cfg(feature = "smart-detect")]
     pub fn is_telemetry_active(&self) -> bool {
         self.state
             .is_telemetry_active(crate::store::unix_now_u64(), TELEMETRY_ACTIVE_WINDOW_SECS)
     }
 
+    #[cfg(feature = "smart-detect")]
     pub async fn is_data_plane_busy(&self) -> bool {
         let lite_mode = { self.state.data.read().await.settings.lite_mode };
         sys_info::is_lite_data_plane_busy(lite_mode)
@@ -133,8 +455,30 @@ impl CoreManager {
             boot_recovery_attempts: AtomicU32::new(0),
             last_boot_recovery_ts: PortableAtomicU64::new(0),
             watchdog: Mutex::new(crate::watchdog::WatchdogState::default()),
+            #[cfg(feature = "switch-history")]
             switch_history: std::sync::OnceLock::new(),
+            log_writer: std::sync::Mutex::new(None),
         })
+    }
+
+    pub(crate) fn shared_log_writer_for(
+        &self,
+        log_path: PathBuf,
+    ) -> Arc<std::sync::Mutex<CoreLogRotatingWriter>> {
+        let mut guard = match self.log_writer.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if let Some((ref existing_path, ref existing_writer)) = *guard
+            && existing_path == &log_path
+        {
+            return Arc::clone(existing_writer);
+        }
+        let writer = Arc::new(std::sync::Mutex::new(CoreLogRotatingWriter::new(
+            log_path.clone(),
+        )));
+        *guard = Some((log_path, Arc::clone(&writer)));
+        writer
     }
 
     pub fn manual_stop_marker_path(&self) -> PathBuf {
@@ -199,26 +543,169 @@ impl CoreManager {
         log_path
     }
 
-    fn append_core_log_line(path: &Path, line: &str) {
-        use std::io::Write as _;
-        const MAX_CORE_LOG_BYTES: u64 = 512 * 1024;
-        if std::fs::metadata(path).is_ok_and(|m| m.len() >= MAX_CORE_LOG_BYTES) {
-            let prev_path = path.with_file_name("tachyon-core.log.prev");
-            let _ = std::fs::rename(path, &prev_path);
-        }
-        if let Ok(mut file) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-        {
-            let _ = writeln!(file, "{line}");
+    const MAX_CORE_LOG_BYTES: u64 = 512 * 1024;
+}
+
+pub(crate) struct CoreLogRotatingWriter {
+    path: PathBuf,
+    file: Option<std::fs::File>,
+    #[cfg(unix)]
+    open_dev_ino: Option<(u64, u64)>,
+    written_bytes: u64,
+    #[cfg(test)]
+    open_count: usize,
+}
+
+impl CoreLogRotatingWriter {
+    pub(crate) fn new(path: PathBuf) -> Self {
+        let written_bytes = std::fs::metadata(&path).map_or(0, |m| m.len());
+        Self {
+            path,
+            file: None,
+            #[cfg(unix)]
+            open_dev_ino: None,
+            written_bytes,
+            #[cfg(test)]
+            open_count: 0,
         }
     }
 
+    pub(crate) fn append_line(&mut self, line: &str) {
+        use std::io::Write as _;
+
+        if self.file.is_some() {
+            match std::fs::metadata(&self.path) {
+                Ok(meta) => {
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::MetadataExt as _;
+                        let cur_id = (meta.dev(), meta.ino());
+                        if self.open_dev_ino != Some(cur_id) {
+                            self.file = None;
+                            self.open_dev_ino = None;
+                            self.written_bytes = meta.len();
+                        } else if meta.len() != self.written_bytes {
+                            // Detect external truncation or concurrent external appends on same inode.
+                            self.written_bytes = meta.len();
+                        }
+                    }
+                    #[cfg(not(unix))]
+                    {
+                        if meta.len() != self.written_bytes {
+                            self.written_bytes = meta.len();
+                        }
+                    }
+                }
+                Err(_) => {
+                    // External unlink or external rename removed path; drop stale fd.
+                    self.file = None;
+                    #[cfg(unix)]
+                    {
+                        self.open_dev_ino = None;
+                    }
+                    self.written_bytes = 0;
+                }
+            }
+        }
+
+        if self.written_bytes >= CoreManager::MAX_CORE_LOG_BYTES {
+            self.file = None;
+            #[cfg(unix)]
+            {
+                self.open_dev_ino = None;
+            }
+            let prev_path = self.path.with_file_name("tachyon-core.log.prev");
+            let _ = std::fs::rename(&self.path, &prev_path);
+            self.written_bytes = 0;
+        }
+
+        if self.file.is_none() {
+            match std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&self.path)
+            {
+                Ok(f) => {
+                    if let Ok(meta) = f.metadata() {
+                        self.written_bytes = meta.len();
+                        #[cfg(unix)]
+                        {
+                            use std::os::unix::fs::MetadataExt as _;
+                            self.open_dev_ino = Some((meta.dev(), meta.ino()));
+                        }
+                    }
+                    #[cfg(test)]
+                    {
+                        self.open_count += 1;
+                    }
+                    self.file = Some(f);
+                }
+                Err(_) => return,
+            }
+        }
+
+        let mut payload = Vec::with_capacity(line.len() + 1);
+        payload.extend_from_slice(line.as_bytes());
+        payload.push(b'\n');
+
+        if let Some(ref mut f) = self.file {
+            if f.write_all(&payload).is_ok() {
+                self.written_bytes = self.written_bytes.saturating_add(payload.len() as u64);
+                return;
+            }
+            // Drop broken handle (e.g. EIO/ENOSPC/stale fd) and attempt one clean reopen recovery.
+            self.file = None;
+            #[cfg(unix)]
+            {
+                self.open_dev_ino = None;
+            }
+            self.written_bytes = 0;
+        }
+
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.path)
+        {
+            #[cfg(test)]
+            {
+                self.open_count += 1;
+            }
+            if f.write_all(&payload).is_ok() {
+                if let Ok(meta) = f.metadata() {
+                    self.written_bytes = meta.len();
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::MetadataExt as _;
+                        self.open_dev_ino = Some((meta.dev(), meta.ino()));
+                    }
+                } else {
+                    self.written_bytes = payload.len() as u64;
+                }
+                self.file = Some(f);
+            }
+        }
+    }
+}
+
+impl CoreManager {
+    #[cfg_attr(not(test), allow(dead_code))]
     async fn drain_core_log_stream_to_file<R>(
         stream: R,
         st: Arc<AppState>,
         log_file_path: Option<PathBuf>,
+    ) where
+        R: tokio::io::AsyncRead + Unpin,
+    {
+        let writer =
+            log_file_path.map(|p| Arc::new(std::sync::Mutex::new(CoreLogRotatingWriter::new(p))));
+        Self::drain_core_log_stream_to_writer(stream, st, writer).await;
+    }
+
+    async fn drain_core_log_stream_to_writer<R>(
+        stream: R,
+        st: Arc<AppState>,
+        log_writer: Option<Arc<std::sync::Mutex<CoreLogRotatingWriter>>>,
     ) where
         R: tokio::io::AsyncRead + Unpin,
     {
@@ -258,8 +745,10 @@ impl CoreManager {
                     } else {
                         msg.into_owned()
                     };
-                    if let Some(ref p) = log_file_path {
-                        Self::append_core_log_line(p, &clean);
+                    if let Some(ref w) = log_writer
+                        && let Ok(mut guard) = w.lock()
+                    {
+                        guard.append_line(&clean);
                     }
                     st.live.write().await.push_log(&clean);
                     line_buf.clear();
@@ -269,8 +758,10 @@ impl CoreManager {
         }
         if !line_buf.is_empty() {
             let msg = String::from_utf8_lossy(&line_buf);
-            if let Some(ref p) = log_file_path {
-                Self::append_core_log_line(p, &msg);
+            if let Some(ref w) = log_writer
+                && let Ok(mut guard) = w.lock()
+            {
+                guard.append_line(&msg);
             }
             st.live.write().await.push_log(&msg);
         }
@@ -386,6 +877,14 @@ impl CoreManager {
             d.settings.core_bin_path.trim().to_string()
         };
         if !configured.is_empty() && Path::new(&configured).exists() {
+            return configured;
+        }
+        #[cfg(test)]
+        if !configured.is_empty()
+            && configured
+                .to_ascii_lowercase()
+                .contains("missing-tachyon-core")
+        {
             return configured;
         }
         let bin_name = if cfg!(windows) {
@@ -610,6 +1109,7 @@ impl CoreManager {
             if Self::file_has_valid_trs_magic(rs_path) {
                 continue;
             }
+            #[cfg(feature = "adguard-hosts")]
             if is_adguard {
                 let _ = std::fs::remove_file(rs_path);
                 let json_path = rs_path.with_extension("json");
@@ -621,6 +1121,14 @@ impl CoreManager {
                     obj.insert("format".into(), json!("source"));
                     obj.insert("path".into(), json!(fallback_json.to_string_lossy()));
                 }
+                continue;
+            }
+            #[cfg(not(feature = "adguard-hosts"))]
+            if is_adguard {
+                let _ = std::fs::remove_file(rs_path);
+                let fallback_json = Self::write_empty_ruleset_stub(&tag, Some(&rs_path_str));
+                obj.insert("format".into(), json!("source"));
+                obj.insert("path".into(), json!(fallback_json.to_string_lossy()));
                 continue;
             }
             let fname = rs_path
@@ -1640,7 +2148,7 @@ impl CoreManager {
             .map_err(|e| format!("failed to write check candidate: {e}"))?;
         let mut cmd = Command::new(bin_path);
         cmd.args(["check", "-c", &guard.0.to_string_lossy()]);
-        match Self::run_command_output_with_timeout(&mut cmd, Duration::from_secs(8)).await {
+        match Self::run_command_output_with_timeout(&mut cmd, Duration::from_secs(15)).await {
             Ok(out) if out.status.success() => Ok(()),
             Ok(out) => {
                 let stderr = String::from_utf8_lossy(&out.stderr);
@@ -1648,7 +2156,7 @@ impl CoreManager {
                 Err(format!("{}{}", stderr.trim(), stdout.trim()))
             }
             Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {
-                Err("tachyon-core check timed out after 8s".to_string())
+                Err("tachyon-core check timed out after 15s".to_string())
             }
             Err(e) => Err(format!("failed to invoke tachyon-core check: {e}")),
         }
@@ -1660,6 +2168,7 @@ impl CoreManager {
         store_snapshot: &crate::store::RouterStoreData,
         wan6_available: Option<bool>,
     ) -> (Value, BTreeMap<String, String>) {
+        #[cfg(feature = "adguard-hosts")]
         crate::adguard_hosts::ensure_adguard_trs_compiled_in(
             &crate::store::runtime_state_dir(),
             self,
@@ -1692,7 +2201,7 @@ impl CoreManager {
         }
     }
 
-    fn read_total_ram_kb() -> Option<u64> {
+    pub(crate) fn read_total_ram_kb() -> Option<u64> {
         let content = std::fs::read_to_string("/proc/meminfo").ok()?;
         for line in content.lines() {
             if let Some(rest) = line.strip_prefix("MemTotal:") {
@@ -1782,6 +2291,16 @@ impl CoreManager {
         Ok(child)
     }
 
+    pub(crate) fn ensure_no_safe_minimal_downgrade(
+        quarantined: &BTreeMap<String, String>,
+        reject_safe_minimal: bool,
+    ) -> anyhow::Result<()> {
+        if reject_safe_minimal && let Some(detail) = quarantined.get("_core_runtime") {
+            anyhow::bail!("config downgraded to safe_minimal during reload: {detail}");
+        }
+        Ok(())
+    }
+
     /// Prepare a runnable `tachyon-core` config, isolating invalid entities instead of failing startup.
     #[inline(never)]
     async fn prepare_and_write_validated_core_config(
@@ -1789,6 +2308,8 @@ impl CoreManager {
         store_snapshot: &crate::store::RouterStoreData,
         initial_cfg: Value,
         seed_errors: BTreeMap<String, String>,
+        reject_safe_minimal: bool,
+        reject_on_check_timeout: bool,
     ) -> anyhow::Result<(PathBuf, Value, BTreeMap<String, String>)> {
         let state_dir = self
             .state
@@ -1811,7 +2332,7 @@ impl CoreManager {
             let mut last_err: Option<String> = None;
             let mut passed = false;
             let check_started = Instant::now();
-            const QUARANTINE_CHECK_BUDGET: Duration = Duration::from_secs(12);
+            const QUARANTINE_CHECK_BUDGET: Duration = Duration::from_secs(25);
             for attempt in 0..16 {
                 if attempt > 0 && check_started.elapsed() >= QUARANTINE_CHECK_BUDGET {
                     break;
@@ -1836,6 +2357,14 @@ impl CoreManager {
                 }
             }
             if !passed {
+                if reject_on_check_timeout
+                    && last_err.as_deref().is_some_and(|e| e.contains("timed out"))
+                {
+                    let detail = last_err
+                        .as_deref()
+                        .unwrap_or("tachyon-core check timed out");
+                    anyhow::bail!("config downgraded to safe_minimal during reload: {detail}");
+                }
                 cfg = Self::finalize_safe_minimal_fallback(
                     store_snapshot,
                     &cfg,
@@ -1848,6 +2377,7 @@ impl CoreManager {
             Self::quarantine_with_checker(store_snapshot, initial_cfg, seed_errors, |_| Ok(()))
         };
 
+        Self::ensure_no_safe_minimal_downgrade(&quarantined, reject_safe_minimal)?;
         Self::write_section_errors(&quarantined);
         if !quarantined.is_empty() {
             let mut live = self.state.live.write().await;
@@ -1945,6 +2475,10 @@ impl CoreManager {
         }
     }
 
+    #[cfg(not(feature = "server-inbounds"))]
+    async fn ensure_server_tls_certs(&self, _store_snapshot: &crate::store::RouterStoreData) {}
+
+    #[cfg(feature = "server-inbounds")]
     async fn ensure_server_tls_certs(&self, store_snapshot: &crate::store::RouterStoreData) {
         let bin_path = self.resolve_bin_path().await;
         for srv in &store_snapshot.servers {
@@ -2017,11 +2551,17 @@ impl CoreManager {
     }
 
     async fn start_inner(&self) -> anyhow::Result<()> {
-        self.set_manual_stop(false);
         let guard = self.reload_lock.lock().await;
-        let store_snapshot = Box::new(self.state.data.read().await.clone());
-        let veto = Box::pin(net_stack::hold_kill_switch(&store_snapshot)).await;
-        Box::pin(self.stop_locked()).await;
+        self.set_manual_stop(false);
+        // Adopt an externally changed selector selection while the old Core is
+        // still alive, otherwise the restart regenerates the config from the
+        // stale stored tag and reverts it.
+        if self.state.live.read().await.core_running {
+            boxed_fut(|| self.sync_active_selectors_from_runtime()).await;
+        }
+        let store_snapshot = Box::new(self.state.data.read().await.startup_projection());
+        let veto = boxed_fut(|| net_stack::hold_kill_switch(&store_snapshot)).await;
+        boxed_fut(|| self.stop_locked()).await;
 
         let cleanup_failed_start = |veto_active: bool, msg: String| {
             let state = Arc::clone(&self.state);
@@ -2042,16 +2582,26 @@ impl CoreManager {
             startup_wan6.wan6_available,
         );
         Self::ensure_runtime_cache_dir(&store_snapshot.settings.cache_path);
-        Box::pin(self.ensure_server_tls_certs(&store_snapshot)).await;
-        let (cfg_val, seed_errors) =
-            Box::pin(self.compile_or_safe_minimal_with_wan6(
+        boxed_fut(|| self.ensure_server_tls_certs(&store_snapshot)).await;
+        let _ =
+            boxed_fut(|| crate::updater::sync_missing_remote_plain_lists(self, &store_snapshot))
+                .await;
+        let (cfg_val, seed_errors) = boxed_fut(|| {
+            self.compile_or_safe_minimal_with_wan6(
                 &store_snapshot,
                 Some(startup_wan6.wan6_available),
-            ))
-            .await;
-        let (cfg_path, prepared_cfg, mut quarantined) = match Box::pin(
-            self.prepare_and_write_validated_core_config(&store_snapshot, cfg_val, seed_errors),
-        )
+            )
+        })
+        .await;
+        let (cfg_path, prepared_cfg, mut quarantined) = match boxed_fut(|| {
+            self.prepare_and_write_validated_core_config(
+                &store_snapshot,
+                cfg_val,
+                seed_errors,
+                false,
+                false,
+            )
+        })
         .await
         {
             Ok(v) => v,
@@ -2068,7 +2618,7 @@ impl CoreManager {
             && !self.auto_rollback_in_flight.load(Ordering::Acquire)
         {
             drop(reload_guard_opt.take());
-            match Box::pin(self.auto_rollback_to_working_config(
+            match boxed_fut(|| self.auto_rollback_to_working_config(
                 "Конфиг приведён к минимальному режиму при старте; выполнен автооткат на рабочий конфиг",
                 None,
             ))
@@ -2114,8 +2664,10 @@ impl CoreManager {
         };
         let core_log_path = Self::rotate_core_log_on_start(&core_log_dir);
         let mem_limit = store_snapshot.settings.memory_limit_mb;
-        let mut child = match Box::pin(Self::spawn_and_verify_core(&bin_path, &cfg_path, mem_limit))
-            .await
+        let mut child = match boxed_fut(|| {
+            Self::spawn_and_verify_core(&bin_path, &cfg_path, mem_limit)
+        })
+        .await
         {
             Ok(c) => c,
             Err(first_err) if !quarantined.contains_key("_core_runtime") => {
@@ -2141,11 +2693,10 @@ impl CoreManager {
                     && !self.auto_rollback_in_flight.load(Ordering::Acquire)
                 {
                     drop(reload_guard_opt.take());
-                    match Box::pin(self.auto_rollback_to_working_config(
-                        &format!("Ранний сбой запуска tachyon-core ({pretty}); выполнен автооткат"),
-                        None,
-                    ))
-                    .await
+                    let early_reason =
+                        format!("Ранний сбой запуска tachyon-core ({pretty}); выполнен автооткат");
+                    match boxed_fut(|| self.auto_rollback_to_working_config(&early_reason, None))
+                        .await
                     {
                         Ok(true) => return Ok(()),
                         Ok(false) => {
@@ -2188,7 +2739,9 @@ impl CoreManager {
                     .await;
                     return Err(e);
                 }
-                match Box::pin(Self::spawn_and_verify_core(&bin_path, &cfg_path, mem_limit)).await {
+                match boxed_fut(|| Self::spawn_and_verify_core(&bin_path, &cfg_path, mem_limit))
+                    .await
+                {
                     Ok(c) => c,
                     Err(second_err) => {
                         cleanup_failed_start(veto.is_some(), second_err.clone()).await;
@@ -2205,28 +2758,29 @@ impl CoreManager {
         let pid = child.id().unwrap_or(0);
         let identity = sys_info::capture_process_identity(pid);
 
+        let shared_log_writer = self.shared_log_writer_for(core_log_path);
         if let Some(stdout) = child.stdout.take() {
             let st = Arc::clone(&self.state);
-            tokio::spawn(Self::drain_core_log_stream_to_file(
+            tokio::spawn(Self::drain_core_log_stream_to_writer(
                 stdout,
                 st,
-                Some(core_log_path.clone()),
+                Some(Arc::clone(&shared_log_writer)),
             ));
         }
         if let Some(stderr) = child.stderr.take() {
             let st = Arc::clone(&self.state);
-            tokio::spawn(Self::drain_core_log_stream_to_file(
+            tokio::spawn(Self::drain_core_log_stream_to_writer(
                 stderr,
                 st,
-                Some(core_log_path),
+                Some(shared_log_writer),
             ));
         }
 
         *self.proc.lock().await = Some((child, Instant::now()));
         let net_res = if safe_minimal_active {
-            Box::pin(net_stack::apply_network_stack_safe_minimal(&store_snapshot)).await
+            boxed_fut(|| net_stack::apply_network_stack_safe_minimal(&store_snapshot)).await
         } else {
-            Box::pin(net_stack::apply_network_stack(&store_snapshot)).await
+            boxed_fut(|| net_stack::apply_network_stack(&store_snapshot)).await
         };
         let post_net_wan6 = crate::store::probe_wan6_runtime_state();
         let applied_net_fp = if net_res.is_ok() {
@@ -2241,7 +2795,7 @@ impl CoreManager {
             *self.last_net_stack_fingerprint.lock().await = None;
             None
         };
-        let _ = Box::pin(self.refresh_core_version()).await;
+        let _ = boxed_fut(|| self.refresh_core_version()).await;
         let nft_ok = net_stack::check_nft_table_active().await;
 
         {
@@ -2265,7 +2819,7 @@ impl CoreManager {
                 );
             }
         }
-        Box::pin(self.restore_saved_selectors(&store_snapshot)).await;
+        boxed_fut(|| self.restore_saved_selectors(&store_snapshot)).await;
         self.record_watchdog_applied_config(
             &store_snapshot,
             &prepared_cfg,
@@ -2291,18 +2845,23 @@ impl CoreManager {
                     post_ipv6_state.as_str(),
                 ),
             );
-            let (re_cfg_val, re_seed_errors) = Box::pin(self.compile_or_safe_minimal_with_wan6(
-                &store_snapshot,
-                Some(post_net_wan6.wan6_available),
-            ))
+            let (re_cfg_val, re_seed_errors) = boxed_fut(|| {
+                self.compile_or_safe_minimal_with_wan6(
+                    &store_snapshot,
+                    Some(post_net_wan6.wan6_available),
+                )
+            })
             .await;
-            if let Ok((re_cfg_path, re_prepared_cfg, re_quarantined)) =
-                Box::pin(self.prepare_and_write_validated_core_config(
+            if let Ok((re_cfg_path, re_prepared_cfg, re_quarantined)) = boxed_fut(|| {
+                self.prepare_and_write_validated_core_config(
                     &store_snapshot,
                     re_cfg_val,
                     re_seed_errors,
-                ))
-                .await
+                    false,
+                    false,
+                )
+            })
+            .await
             {
                 let re_safe_minimal = re_quarantined.contains_key("_core_runtime");
                 self.state.live.write().await.safe_minimal_active = re_safe_minimal;
@@ -2313,20 +2872,21 @@ impl CoreManager {
                 );
                 if applied_net_fp.as_deref() != Some(desired_fp.as_str()) {
                     let re_net_res = if re_safe_minimal {
-                        Box::pin(net_stack::apply_network_stack_safe_minimal(&store_snapshot)).await
+                        boxed_fut(|| net_stack::apply_network_stack_safe_minimal(&store_snapshot))
+                            .await
                     } else {
-                        Box::pin(net_stack::apply_network_stack(&store_snapshot)).await
+                        boxed_fut(|| net_stack::apply_network_stack(&store_snapshot)).await
                     };
                     if re_net_res.is_ok() {
                         *self.last_net_stack_fingerprint.lock().await = Some(desired_fp);
                     }
                 }
                 let payload = json!({ "path": re_cfg_path, "payload": "" }).to_string();
-                if Box::pin(self.clash_request("PUT", "/configs?force=true", Some(&payload)))
+                if boxed_fut(|| self.clash_request("PUT", "/configs?force=true", Some(&payload)))
                     .await
                     .is_ok()
                 {
-                    Box::pin(self.restore_saved_selectors(&store_snapshot)).await;
+                    boxed_fut(|| self.restore_saved_selectors(&store_snapshot)).await;
                     self.record_watchdog_applied_config(
                         &store_snapshot,
                         &re_prepared_cfg,
@@ -2375,31 +2935,29 @@ impl CoreManager {
         &self,
         store_snapshot: &crate::store::RouterStoreData,
         prepared_cfg: &Value,
-        quarantined: &BTreeMap<String, String>,
+        _quarantined: &BTreeMap<String, String>,
         wan6_available: bool,
     ) {
-        if quarantined.contains_key("_core_runtime") {
+        if _quarantined.contains_key("_core_runtime") {
             return;
         }
-        let mut digest = if quarantined.is_empty() {
-            crate::watchdog::compute_config_digest(prepared_cfg)
-        } else {
-            crate::watchdog::compute_desired_digest(store_snapshot)
-        };
-        if digest.is_empty() {
-            digest = crate::watchdog::compute_config_digest(prepared_cfg);
+        let prepared_digest = crate::watchdog::compute_config_digest(prepared_cfg);
+        let mut raw_desired_digest =
+            crate::watchdog::compute_desired_digest_with_wan6(store_snapshot, wan6_available);
+        if raw_desired_digest.is_empty() {
+            raw_desired_digest = prepared_digest.clone();
         }
-        if !digest.is_empty() {
+        if !raw_desired_digest.is_empty() {
             let store_gen = self.state.store_generation();
             {
                 let mut wd = self.watchdog.lock().await;
-                wd.record_applied_config(digest.clone());
+                wd.record_applied_config_with_prepared(raw_desired_digest.clone(), prepared_digest);
                 wd.cached_store_generation = store_gen;
                 wd.cached_wan6_available = wan6_available;
-                wd.cached_desired_digest = digest.clone();
+                wd.cached_desired_digest = raw_desired_digest.clone();
             }
             let mut live = self.state.live.write().await;
-            live.desired_config_digest = digest;
+            live.desired_config_digest = raw_desired_digest;
             live.config_drift = false;
         }
     }
@@ -2413,17 +2971,14 @@ impl CoreManager {
             let Ok(meta) = std::fs::metadata(init_script) else {
                 return false;
             };
-            if !meta.is_file() {
-                return false;
-            }
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
-                meta.permissions().mode() & 0o111 != 0
+                meta.is_file() && meta.permissions().mode() & 0o111 != 0
             }
             #[cfg(not(unix))]
             {
-                true
+                meta.is_file()
             }
         } else {
             std::fs::read_dir(rc_d_dir).ok().is_some_and(|rd| {
@@ -2478,6 +3033,11 @@ impl CoreManager {
             .is_some_and(|comm| comm.trim() == "tachyon-core")
     }
 
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    fn should_sigkill_verified_pid<F: FnOnce(u32) -> bool>(pid: u32, verify: F) -> bool {
+        verify(pid)
+    }
+
     pub async fn stop(&self) -> anyhow::Result<()> {
         self.stop_inner(true).await
     }
@@ -2487,11 +3047,11 @@ impl CoreManager {
     }
 
     async fn stop_inner(&self, mark_manual_stop: bool) -> anyhow::Result<()> {
+        let _guard = self.reload_lock.lock().await;
         if mark_manual_stop {
             self.set_manual_stop(true);
         }
-        let _guard = self.reload_lock.lock().await;
-        let store_snapshot = { self.state.data.read().await.clone() };
+        let store_snapshot = self.state.data.read().await.network_stack_projection();
         let keep_fail_closed = if !Self::service_autostart_enabled() {
             net_stack::remove_kill_switch().await;
             false
@@ -2560,7 +3120,7 @@ impl CoreManager {
             // so the new binary/config can bind `:1602`, `:53`, and `:9090` cleanly.
             let mut killed_pids = std::collections::HashSet::new();
             for _ in 0..4 {
-                let target_pid = {
+                let target_info = {
                     let live = self.state.live.read().await;
                     live.core_pid
                         .filter(|p| {
@@ -2570,15 +3130,17 @@ impl CoreManager {
                                     live.core_identity.as_ref(),
                                 )
                         })
+                        .map(|p| (p, live.core_identity.clone()))
                         .or_else(|| {
                             sys_info::find_running_process_by_name("tachyon-core")
                                 .map(|(p, _)| p)
                                 .filter(|p| {
                                     !killed_pids.contains(p) && Self::is_pid_running_non_zombie(*p)
                                 })
+                                .map(|p| (p, None))
                         })
                 };
-                let Some(ext_pid) = target_pid else {
+                let Some((ext_pid, target_identity)) = target_info else {
                     break;
                 };
                 killed_pids.insert(ext_pid);
@@ -2600,7 +3162,11 @@ impl CoreManager {
                     }
                     tokio::time::sleep(Duration::from_millis(100)).await;
                 }
-                if !exited {
+                if !exited
+                    && Self::should_sigkill_verified_pid(ext_pid, |p| {
+                        Self::verify_external_tachyon_core_pid(p, target_identity.as_ref())
+                    })
+                {
                     let _ = tokio::time::timeout(
                         Duration::from_secs(1),
                         Command::new("kill")
@@ -2618,6 +3184,11 @@ impl CoreManager {
         *self.prev_totals.lock().await = None;
         *self.last_net_stack_fingerprint.lock().await = None;
         Self::invalidate_clash_cred_cache();
+        let _ = std::fs::remove_file(
+            crate::store::runtime_state_dir()
+                .join("ui-state")
+                .join("clash-connections.json"),
+        );
         let mut live = self.state.live.write().await;
         live.core_running = false;
         live.core_pid = None;
@@ -2661,25 +3232,41 @@ impl CoreManager {
             drop(reload_guard);
             return self.start_boxed().await;
         }
-        let store_snapshot = Box::new(self.state.data.read().await.clone());
+        // An external `PUT /proxies/sel-*` touches only the Core runtime: adopt
+        // its current selection before recompiling so apply does not revert it.
+        boxed_fut(|| self.sync_active_selectors_from_runtime()).await;
+        let store_snapshot = Box::new(self.state.data.read().await.startup_projection());
         let reload_wan6 = crate::store::probe_wan6_runtime_state();
-        Box::pin(self.ensure_server_tls_certs(&store_snapshot)).await;
-        let (cfg_val, seed_errors) =
-            Box::pin(self.compile_or_safe_minimal_with_wan6(
+        boxed_fut(|| self.ensure_server_tls_certs(&store_snapshot)).await;
+        let _ =
+            boxed_fut(|| crate::updater::sync_missing_remote_plain_lists(self, &store_snapshot))
+                .await;
+        let (cfg_val, seed_errors) = boxed_fut(|| {
+            self.compile_or_safe_minimal_with_wan6(
                 &store_snapshot,
                 Some(reload_wan6.wan6_available),
-            ))
-            .await;
-        let (cfg_path_buf, prepared_cfg, quarantined) = Box::pin(
-            self.prepare_and_write_validated_core_config(&store_snapshot, cfg_val, seed_errors),
-        )
+            )
+        })
+        .await;
+        let reject_safe_minimal = self.state.live.read().await.lkg_observing
+            && !self.auto_rollback_in_flight.load(Ordering::Acquire);
+        let (cfg_path_buf, prepared_cfg, quarantined) = boxed_fut(|| {
+            self.prepare_and_write_validated_core_config(
+                &store_snapshot,
+                cfg_val,
+                seed_errors,
+                reject_safe_minimal,
+                true,
+            )
+        })
         .await?;
         let safe_minimal_active = quarantined.contains_key("_core_runtime");
-        if safe_minimal_active
-            && self.state.live.read().await.lkg_observing
-            && !self.auto_rollback_in_flight.load(Ordering::Acquire)
-        {
-            anyhow::bail!("config downgraded to safe_minimal during reload");
+        if safe_minimal_active && reject_safe_minimal {
+            let detail = quarantined
+                .get("_core_runtime")
+                .map(String::as_str)
+                .unwrap_or("unknown validation error");
+            anyhow::bail!("config downgraded to safe_minimal during reload: {detail}");
         }
         Self::invalidate_clash_cred_cache();
         self.state.live.write().await.safe_minimal_active = safe_minimal_active;
@@ -2698,9 +3285,9 @@ impl CoreManager {
         };
         if !nft_already_ok {
             let net_res = if safe_minimal_active {
-                Box::pin(net_stack::apply_network_stack_safe_minimal(&store_snapshot)).await
+                boxed_fut(|| net_stack::apply_network_stack_safe_minimal(&store_snapshot)).await
             } else {
-                Box::pin(net_stack::apply_network_stack(&store_snapshot)).await
+                boxed_fut(|| net_stack::apply_network_stack(&store_snapshot)).await
             };
             if let Err(e) = net_res {
                 *self.last_net_stack_fingerprint.lock().await = None;
@@ -2725,13 +3312,9 @@ impl CoreManager {
                 live.desired_config_digest.clone(),
             )
         };
-        let next_desired_digest = if quarantined.is_empty() {
-            crate::watchdog::compute_config_digest(&prepared_cfg)
-        } else {
-            crate::watchdog::compute_desired_digest(&store_snapshot)
-        };
+        let next_desired_digest = crate::watchdog::compute_config_digest(&prepared_cfg);
         let body = json!({ "path": cfg_path }).to_string();
-        if Box::pin(self.clash_request("PUT", "/configs?force=true", Some(&body)))
+        if boxed_fut(|| self.clash_request("PUT", "/configs?force=true", Some(&body)))
             .await
             .is_err()
         {
@@ -2758,7 +3341,7 @@ impl CoreManager {
             drop(reload_guard);
             return self.start_boxed().await;
         }
-        Box::pin(self.restore_saved_selectors(&store_snapshot)).await;
+        boxed_fut(|| self.restore_saved_selectors(&store_snapshot)).await;
         self.record_watchdog_applied_config(
             &store_snapshot,
             &prepared_cfg,
@@ -2835,51 +3418,80 @@ impl CoreManager {
         } else {
             Some(failed_rev_id.as_str())
         };
+        #[cfg(feature = "config-history")]
         let dir_buf = hist_dir
             .clone()
             .unwrap_or_else(crate::config_history::history_dir);
 
+        #[cfg(feature = "config-history")]
         let _ =
             crate::config_history::mark_revision_status_in(&dir_buf, failed_opt, "failed", reason);
 
-        let candidate_opt: Option<Box<crate::store::RouterStoreData>> = {
+        let (candidate_opt, expected_revision) = {
             let cur_guard = self.state.data.read().await;
-            if let Some((_, store)) =
-                crate::config_history::load_last_working_store_in(&dir_buf, Some(&cur_guard))
-            {
-                Some(store)
-            } else if let Ok(mut lkg) = transaction::load_known_good_boxed(&self.state.lkg_path) {
-                crate::config_history::preserve_live_cached_nodes(&mut lkg, Some(&cur_guard));
-                Some(lkg)
-            } else if !failed_rev_id.trim().is_empty() {
-                crate::config_history::load_revision_store_in(
-                    &dir_buf,
-                    &failed_rev_id,
-                    "before",
-                    Some(&cur_guard),
-                )
-                .ok()
-            } else {
-                None
-            }
+            let candidate_opt = {
+                #[cfg(feature = "config-history")]
+                {
+                    if let Some((_, store)) = crate::config_history::load_last_working_store_in(
+                        &dir_buf,
+                        Some(&cur_guard),
+                    ) {
+                        Some(store)
+                    } else if let Ok(mut lkg) =
+                        transaction::load_known_good_boxed(&self.state.lkg_path)
+                    {
+                        crate::config_history::preserve_live_cached_nodes(
+                            &mut lkg,
+                            Some(&cur_guard),
+                        );
+                        Some(lkg)
+                    } else if !failed_rev_id.trim().is_empty() {
+                        crate::config_history::load_revision_store_in(
+                            &dir_buf,
+                            &failed_rev_id,
+                            "before",
+                            Some(&cur_guard),
+                        )
+                        .ok()
+                    } else {
+                        None
+                    }
+                }
+                #[cfg(not(feature = "config-history"))]
+                {
+                    let _ = (&hist_dir, failed_opt, reason);
+                    if let Ok(mut lkg) = transaction::load_known_good_boxed(&self.state.lkg_path) {
+                        for src in &mut lkg.outbound_sources {
+                            if let Some(cur_src) =
+                                cur_guard.outbound_sources.iter().find(|s| s.id == src.id)
+                                && !cur_src.cached_nodes.is_empty()
+                            {
+                                src.cached_nodes = cur_src.cached_nodes.clone();
+                            }
+                        }
+                        Some(lkg)
+                    } else {
+                        None
+                    }
+                }
+            };
+            (candidate_opt, cur_guard.base_revision)
         };
 
         let Some(working_store) = candidate_opt else {
             anyhow::bail!("Рабочий конфиг для автоматического отката не найден");
         };
 
-        transaction::commit_transaction_boxed_in_history_dir(
+        transaction::commit_transaction_boxed_replacement_in_history_dir(
             &self.state,
             working_store,
+            expected_revision,
             "auto_rollback",
             hist_dir,
         )
         .await?;
 
-        {
-            let committed = self.state.data.read().await;
-            crate::ubus_bridge::sync_from_store_to_json_and_cache(&committed);
-        }
+        crate::ubus_bridge::sync_app_state_to_json_and_cache(&self.state).await;
 
         let rb_rev_id = {
             let mut live = self.state.live.write().await;
@@ -2899,6 +3511,7 @@ impl CoreManager {
             Box::pin(self.apply_or_reload_inner()).await?;
         }
 
+        #[cfg(feature = "config-history")]
         if !rb_rev_id.trim().is_empty() && rb_rev_id != failed_rev_id {
             let _ = crate::config_history::mark_revision_status_in(
                 &dir_buf,
@@ -2907,6 +3520,8 @@ impl CoreManager {
                 "Восстановлен последний рабочий конфиг",
             );
         }
+        #[cfg(not(feature = "config-history"))]
+        let _ = (&rb_rev_id, &failed_rev_id);
 
         Ok(true)
     }
@@ -2914,6 +3529,42 @@ impl CoreManager {
     pub async fn refresh_core_version(&self) -> String {
         self.refresh_core_version_with_timeout(Duration::from_secs(5))
             .await
+    }
+
+    pub async fn detect_core_edition(&self) -> String {
+        let bin = self.resolve_bin_path().await;
+        let mut cmd = Command::new(&bin);
+        cmd.args(["version", "--json"]);
+        let mut detected: Option<String> = None;
+        if let Ok(out) =
+            Self::run_command_output_with_timeout(&mut cmd, Duration::from_secs(3)).await
+            && out.status.success()
+            && let Ok(val) = serde_json::from_slice::<Value>(&out.stdout)
+            && let Some(raw_ed) = val.get("edition").and_then(Value::as_str)
+        {
+            let norm = raw_ed.trim().to_ascii_lowercase();
+            if norm == "light" || norm == "full" {
+                detected = Some(norm);
+            }
+        }
+        let ed = detected.unwrap_or_else(|| {
+            for path in [
+                crate::store::runtime_state_dir().join("tachyon-core-edition"),
+                PathBuf::from("/etc/tachyon/tachyon-core-edition"),
+            ] {
+                if let Ok(raw) = std::fs::read_to_string(&path) {
+                    let norm = raw.trim().to_ascii_lowercase();
+                    if norm == "light" || norm == "full" {
+                        return norm;
+                    }
+                }
+            }
+            "full".to_string()
+        });
+        let ed_path = crate::store::runtime_state_dir().join("tachyon-core-edition");
+        let _ = crypto_gen::write_file_if_changed(ed_path, format!("{ed}\n").as_bytes());
+        self.state.live.write().await.core_edition = ed.clone();
+        ed
     }
 
     async fn refresh_core_version_with_timeout(&self, timeout: Duration) -> String {
@@ -2928,9 +3579,11 @@ impl CoreManager {
                 let ver_path = crate::store::runtime_state_dir().join("tachyon-core-version");
                 let _ = crypto_gen::write_file_if_changed(ver_path, format!("{ver}\n").as_bytes());
                 self.state.live.write().await.core_version = ver.clone();
+                let _ = self.detect_core_edition().await;
                 return ver;
             }
         }
+        let _ = self.detect_core_edition().await;
         self.state.live.read().await.core_version.clone()
     }
 
@@ -2972,6 +3625,7 @@ impl CoreManager {
         let mut pruned_dirty = false;
         let mut validated = Vec::with_capacity(sel_map.len());
         let mut synced_updates = Vec::new();
+        let mut store_sec_updates: Vec<(String, String)> = Vec::new();
         for (group, tag) in &sel_map {
             let mut chosen = tag.clone();
             let Some(group_obj) = body
@@ -3031,6 +3685,9 @@ impl CoreManager {
                             continue;
                         }
                     }
+                    if let Some(sec_id) = group.strip_prefix("sel-") {
+                        store_sec_updates.push((sec_id.to_string(), chosen.clone()));
+                    }
                 }
             }
             if group_obj.get("now").and_then(Value::as_str) == Some(chosen.as_str()) {
@@ -3051,6 +3708,29 @@ impl CoreManager {
                 .clash_request("PUT", &format!("/proxies/{encoded}"), Some(&payload))
                 .await;
             sel_map.insert(group.clone(), tag.clone());
+        }
+        let store_changed = if !store_sec_updates.is_empty() {
+            let mut d = self.state.data.write().await;
+            let mut changed = false;
+            for (sec_id, next_tag) in store_sec_updates {
+                if let Some(sec) = d.sections.iter_mut().find(|s| s.id == sec_id)
+                    && sec.active_selected_tag != next_tag
+                {
+                    sec.active_selected_tag = next_tag;
+                    changed = true;
+                }
+            }
+            if changed && let Err(error) = self.state.save_locked(&d) {
+                eprintln!("[tachyon] failed to persist restored selector state: {error:#}");
+            }
+            changed
+        } else {
+            false
+        };
+        if store_changed {
+            // This method runs under CoreManager::reload_lock. Queue the UCI -> mirror
+            // publisher without awaiting it or acquiring UCI from the reload path.
+            crate::ubus_bridge::schedule_app_state_mirror_sync(&self.state);
         }
         if pruned_dirty && let Ok(raw) = serde_json::to_string_pretty(&sel_map) {
             let sel_path = crate::store::runtime_state_dir().join("selector_state.json");
@@ -3075,6 +3755,130 @@ impl CoreManager {
             map.remove(&format!("{base}-out"));
         }
         let _ = crypto_gen::write_json_if_changed(path, &map);
+    }
+
+    /// Adopt the runtime selector state (`GET /proxies` `now`) into the store.
+    /// External `PUT /proxies/sel-*` calls change only the Core runtime, so
+    /// without this sync the next apply would regenerate the config with the
+    /// stale stored `active_selected_tag` and revert the selection. Returns
+    /// the list of `(section_id, new_tag)` pairs that changed.
+    pub(crate) fn adopt_runtime_selector_state(
+        d: &mut crate::store::RouterStoreData,
+        proxies_resp: &Value,
+    ) -> Vec<(String, String)> {
+        let Some(map) = proxies_resp.get("proxies").and_then(Value::as_object) else {
+            return Vec::new();
+        };
+        let mut selector_members: HashMap<String, Vec<String>> = HashMap::new();
+        let mut all_outbound_tags: std::collections::HashSet<String> =
+            std::collections::HashSet::new();
+        let section_has_targets = |s: &crate::store::RoutingSection| {
+            !s.outbound_source_refs.is_empty()
+                || !s.outbound_group_refs.is_empty()
+                || !s.balancer_refs.is_empty()
+                || !s.section_refs.is_empty()
+                || !s.outbound_group_ref.trim().is_empty()
+        };
+        if d.sections
+            .iter()
+            .any(|s| s.enabled && section_has_targets(s))
+            && let Ok(preview) = crate::config_gen::compile_core_config_with_wan6(d, false)
+            && let Some(outbounds) = preview.get("outbounds").and_then(Value::as_array)
+        {
+            for ob in outbounds {
+                let Some(tag) = ob.get("tag").and_then(Value::as_str) else {
+                    continue;
+                };
+                all_outbound_tags.insert(tag.to_string());
+                if ob
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .is_some_and(|t| t.eq_ignore_ascii_case("selector"))
+                    && let Some(members) = ob.get("outbounds").and_then(Value::as_array)
+                {
+                    selector_members.insert(
+                        tag.to_string(),
+                        members
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_string)
+                            .collect(),
+                    );
+                }
+            }
+        }
+        let mut changed = Vec::new();
+        for sec in d.sections.iter_mut() {
+            if !sec.enabled {
+                continue;
+            }
+            let candidates = [
+                format!("sel-{}", sec.id),
+                sec.id.clone(),
+                format!("{}-out", sec.id),
+            ];
+            let found = candidates.iter().find_map(|name| {
+                let now = map
+                    .get(name)
+                    .filter(|entry| {
+                        entry
+                            .get("type")
+                            .and_then(Value::as_str)
+                            .is_some_and(|t| t.eq_ignore_ascii_case("selector"))
+                    })
+                    .and_then(|entry| entry.get("now"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())?;
+                Some((name.as_str(), now))
+            });
+            if let Some((group_tag, now)) = found
+                && sec.active_selected_tag.trim() != now
+            {
+                if let Some(members) = selector_members.get(group_tag) {
+                    if !members.is_empty() && !members.iter().any(|m| m == now) {
+                        continue;
+                    }
+                } else if section_has_targets(sec)
+                    && !all_outbound_tags.is_empty()
+                    && !all_outbound_tags.contains(now)
+                {
+                    continue;
+                }
+                sec.active_selected_tag = now.to_string();
+                changed.push((sec.id.clone(), now.to_string()));
+            }
+        }
+        changed
+    }
+
+    /// Read the live selector state from the running Core and persist it into
+    /// the store before recompiling (see [`Self::adopt_runtime_selector_state`]).
+    async fn sync_active_selectors_from_runtime(&self) {
+        // The sync must never slow down or fail an apply: if the Clash API does
+        // not answer within a short budget (stuck/half-dead engine), skip it.
+        let fetched = tokio::time::timeout(
+            Duration::from_millis(300),
+            self.clash_request("GET", "/proxies", None),
+        )
+        .await;
+        let Ok(Ok(resp)) = fetched else {
+            return;
+        };
+        let changed = {
+            let mut d = self.state.data.write().await;
+            Self::adopt_runtime_selector_state(&mut d, &resp)
+        };
+        if changed.is_empty() {
+            return;
+        }
+        for (sec_id, tag) in &changed {
+            Self::save_selector_choice(&format!("sel-{sec_id}"), tag);
+        }
+        let _ = self.state.save().await;
+        // Core reload owns reload_lock here; publication is deliberately detached so
+        // the task can acquire UCI -> mirror without creating a reload/UCI lock cycle.
+        crate::ubus_bridge::schedule_app_state_mirror_sync(&self.state);
     }
 
     /// Fetch an HTTP(S) URL via `curl` with optional local proxy and automatic DoH fallback
@@ -3112,7 +3916,7 @@ impl CoreManager {
         }
 
         for qtype in [1u16, 28u16] {
-            let query = crate::diagnostics::build_dns_query_packet(&host, qtype)?;
+            let query = crate::dns_packet::build_dns_query_packet(&host, qtype)?;
             for srv in &servers {
                 let bind_addr = if srv.is_ipv6() { "[::]:0" } else { "0.0.0.0:0" };
                 let Ok(sock) = tokio::net::UdpSocket::bind(bind_addr).await else {
@@ -3131,11 +3935,8 @@ impl CoreManager {
                 else {
                     continue;
                 };
-                let (is_fakeip, ip, rcode) = crate::diagnostics::parse_dns_fakeip_response(
-                    &buf[..n],
-                    &fakeip_v4,
-                    &fakeip_v6,
-                );
+                let (is_fakeip, ip, rcode) =
+                    crate::dns_packet::parse_dns_fakeip_response(&buf[..n], &fakeip_v4, &fakeip_v6);
                 if rcode == 0
                     && !is_fakeip
                     && !ip.is_empty()
@@ -3178,6 +3979,20 @@ impl CoreManager {
         trimmed
     }
 
+    /// Resolve a non-remote subscription entry into its payload: a local file
+    /// path is read as the payload, any other entry (inline link list) passes
+    /// through unchanged.
+    fn subscription_entry_payload(entry: &str) -> std::borrow::Cow<'_, str> {
+        let trimmed = entry.trim();
+        if !trimmed.contains("://")
+            && std::path::Path::new(trimmed).is_file()
+            && let Ok(bytes) = std::fs::read(trimmed)
+        {
+            return std::borrow::Cow::Owned(decode_text_lossy_with_bom(&bytes));
+        }
+        std::borrow::Cow::Borrowed(entry)
+    }
+
     pub(crate) fn is_remote_or_wrapper_sub_entry(raw: &str) -> bool {
         let lower = Self::strip_sub_entry_label(raw).to_ascii_lowercase();
         [
@@ -3213,39 +4028,18 @@ impl CoreManager {
             "mihomo" | "clash" | "clash-meta" | "clash.meta" => "Mihomo/1.19.16".to_string(),
             "flclash" => "FlClash/v0.8.72".to_string(),
             "hiddify" | "hiddifynext" => "HiddifyNext/2.5.7".to_string(),
+            "throne" => "Throne/1.4.6".to_string(),
             _ => trimmed.to_string(),
         }
     }
 
-    pub(crate) fn compute_deterministic_router_hwid() -> String {
-        static HWID_CACHE: OnceLock<String> = OnceLock::new();
-        HWID_CACHE
-            .get_or_init(|| {
-                let seed = [
-                    "/etc/machine-id",
-                    "/sys/class/net/br-lan/address",
-                    "/sys/class/net/eth0/address",
-                    "/proc/sys/kernel/hostname",
-                ]
-                .iter()
-                .find_map(|p| {
-                    std::fs::read_to_string(p)
-                        .ok()
-                        .map(|s| s.trim().to_string())
-                        .filter(|s| !s.is_empty())
-                })
-                .unwrap_or_else(|| "tachyon-router-default".to_string());
-                let mut hasher = Sha256::new();
-                hasher.update(b"tachyon-hwid-v1:");
-                hasher.update(seed.as_bytes());
-                let digest = hasher.finalize();
-                let mut hex = String::with_capacity(24);
-                for b in &digest[..12] {
-                    hex.push_str(&format!("{b:02x}"));
-                }
-                hex
-            })
-            .clone()
+    pub(crate) fn resolve_subscription_hwid_args(
+        src: &crate::store::OutboundSource,
+    ) -> (bool, Option<String>) {
+        let explicit = src.hwid.trim();
+        let custom_hwid = (!explicit.is_empty()).then(|| explicit.to_string());
+        let send_hwid = src.auto_hwid || custom_hwid.is_some();
+        (send_hwid, custom_hwid)
     }
 
     /// Build only explicit user-configured custom headers for `tachyon-core subscription fetch -H`.
@@ -3541,21 +4335,25 @@ impl CoreManager {
         self.proc.lock().await.is_some()
     }
 
+    #[cfg(feature = "switch-history")]
     pub(crate) fn enable_switch_history(&self) {
         self.switch_history
             .get_or_init(|| Arc::new(SwitchRecorder::spawn(crate::switch_history::path())));
     }
 
+    #[cfg(feature = "switch-history")]
     pub(crate) fn switch_history_stats(&self) -> Option<crate::switch_history::RecorderStats> {
         self.switch_history.get().map(|r| r.stats())
     }
 
+    #[cfg(feature = "switch-history")]
     fn switch_history_core(&self) -> Option<(u32, u64)> {
         let live = self.state.live.try_read().ok()?;
         let identity = live.core_identity.as_ref()?;
         Some((identity.pid, identity.starttime_ticks))
     }
 
+    #[cfg(feature = "switch-history")]
     async fn clash_request_raw_internal(
         &self,
         method: &str,
@@ -3757,43 +4555,7 @@ impl CoreManager {
             }
             Ok::<(), std::io::Error>(())
         };
-        let read_timeout = if path.contains("/delay") {
-            let query_ms = path
-                .split_once('?')
-                .and_then(|(_, q)| {
-                    q.split('&').find_map(|kv| {
-                        let (k, v) = kv.split_once('=')?;
-                        if k == "timeout" {
-                            v.parse::<u64>().ok()
-                        } else {
-                            None
-                        }
-                    })
-                })
-                .or_else(|| {
-                    body.and_then(|b| serde_json::from_str::<Value>(b).ok())
-                        .and_then(|v| v.get("timeout").and_then(Value::as_u64))
-                })
-                .unwrap_or(if path.contains("delay-batch") {
-                    5000
-                } else {
-                    8000
-                });
-            if path.contains("/group/") || path.contains("delay-batch") {
-                Duration::from_millis(
-                    query_ms
-                        .saturating_mul(4)
-                        .max(query_ms.saturating_add(12_000))
-                        .clamp(15_000, 45_000),
-                )
-            } else {
-                Duration::from_millis(query_ms.saturating_add(6000).clamp(5000, 35_000))
-            }
-        } else if method == "PUT" && path.starts_with("/configs") {
-            Duration::from_secs(20)
-        } else {
-            Duration::from_secs(2)
-        };
+        let read_timeout = clash_request_read_timeout(method, path, body);
         tokio::time::timeout(read_timeout, read_fut).await??;
         let raw = String::from_utf8_lossy(&buf);
         let (head_part, json_part) = raw.split_once("\r\n\r\n").unwrap_or(("", "{}"));
@@ -3818,6 +4580,158 @@ impl CoreManager {
         Ok((raw_body, observation, switch_groups, started))
     }
 
+    #[cfg(not(feature = "switch-history"))]
+    async fn clash_request_raw_internal(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&str>,
+    ) -> anyhow::Result<String> {
+        struct ClashConfig {
+            path: String,
+            mtime: u128,
+            epoch: u64,
+            addr: String,
+            secret: String,
+        }
+        static CACHED_CLASH_CRED: std::sync::Mutex<Option<ClashConfig>> =
+            std::sync::Mutex::new(None);
+        let cur_epoch = CLASH_CRED_EPOCH.load(Ordering::Acquire);
+
+        let (mut addr, mut secret, cfg_path) = {
+            let d = self.state.data.read().await;
+            (
+                d.settings.clash_api_addr.clone(),
+                d.settings.clash_api_secret.clone(),
+                d.settings.core_config_path.clone(),
+            )
+        };
+        let default_core_cfg = crate::platform::paths()
+            .core_config_dir
+            .join("config.json")
+            .to_string_lossy()
+            .into_owned();
+        for candidate_cfg in [
+            cfg_path.as_str(),
+            default_core_cfg.as_str(),
+            "/etc/tachyon-core/config.json",
+        ] {
+            if let Ok(meta) = std::fs::metadata(candidate_cfg) {
+                let mtime = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0);
+                if let Ok(guard) = CACHED_CLASH_CRED.lock()
+                    && let Some(cached) = guard.as_ref()
+                    && cached.epoch == cur_epoch
+                    && cached.path == candidate_cfg
+                    && cached.mtime == mtime
+                    && !cached.addr.is_empty()
+                {
+                    addr = cached.addr.clone();
+                    secret = cached.secret.clone();
+                    break;
+                }
+                if let Ok(raw_cfg) = std::fs::read_to_string(candidate_cfg)
+                    && let Ok(val) = serde_json::from_str::<Value>(&raw_cfg)
+                    && let Some(clash_obj) = val.pointer("/experimental/clash_api")
+                {
+                    let raw_ext = clash_obj
+                        .get("external_controller")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim();
+                    let found_addr = if let Some(port) = raw_ext.strip_prefix("0.0.0.0:") {
+                        format!("127.0.0.1:{port}")
+                    } else if let Some(port) = raw_ext.strip_prefix("[::]:") {
+                        format!("127.0.0.1:{port}")
+                    } else if let Some(port) = raw_ext.strip_prefix(':') {
+                        format!("127.0.0.1:{port}")
+                    } else if !raw_ext.is_empty() {
+                        raw_ext.to_string()
+                    } else {
+                        addr.clone()
+                    };
+                    let found_sec = clash_obj
+                        .get("secret")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    addr = found_addr.clone();
+                    secret = found_sec.clone();
+                    if let Ok(mut guard) = CACHED_CLASH_CRED.lock() {
+                        *guard = Some(ClashConfig {
+                            path: candidate_cfg.to_owned(),
+                            mtime,
+                            epoch: cur_epoch,
+                            addr: found_addr,
+                            secret: found_sec,
+                        });
+                    }
+                    break;
+                }
+            }
+        }
+        let mut stream =
+            tokio::time::timeout(Duration::from_secs(2), TcpStream::connect(&addr)).await??;
+        let _ = stream.set_nodelay(true);
+        let body_bytes = body.unwrap_or("").as_bytes();
+        let auth_hdr = if secret.is_empty() {
+            String::new()
+        } else {
+            format!("Authorization: Bearer {secret}\r\n")
+        };
+        let req = format!(
+            "{method} {path} HTTP/1.0\r\nHost: {addr}\r\n{auth_hdr}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body_bytes.len()
+        );
+        stream.write_all(req.as_bytes()).await?;
+        if !body_bytes.is_empty() {
+            stream.write_all(body_bytes).await?;
+        }
+        let _ = stream.shutdown().await;
+        let mut buf = Vec::with_capacity(8192);
+        let read_fut = async {
+            let mut chunk = [0u8; 4096];
+            loop {
+                let n = stream.read(&mut chunk).await?;
+                if n == 0 {
+                    break;
+                }
+                buf.extend_from_slice(&chunk[..n]);
+                if buf.len() > 2 * 1024 * 1024 {
+                    break;
+                }
+            }
+            Ok::<(), std::io::Error>(())
+        };
+        let read_timeout = clash_request_read_timeout(method, path, body);
+        tokio::time::timeout(read_timeout, read_fut).await??;
+        let raw = String::from_utf8_lossy(&buf);
+        let (head_part, json_part) = raw.split_once("\r\n\r\n").unwrap_or(("", "{}"));
+        let status_code = head_part
+            .lines()
+            .next()
+            .and_then(|line| line.split_whitespace().nth(1))
+            .and_then(|code| code.parse::<u16>().ok())
+            .unwrap_or(200);
+        if status_code >= 400 {
+            anyhow::bail!(
+                "clash api {method} {path} returned HTTP {status_code}: {}",
+                json_part.trim()
+            );
+        }
+        let trimmed = json_part.trim();
+        let raw_body = if trimmed.is_empty() {
+            "{}".to_string()
+        } else {
+            trimmed.to_string()
+        };
+        Ok(raw_body)
+    }
+
     /// Perform an HTTP/1.1 request against the local `tachyon-core` Clash API and return the raw JSON string.
     pub async fn clash_request_raw(
         &self,
@@ -3825,28 +4739,35 @@ impl CoreManager {
         path: &str,
         body: Option<&str>,
     ) -> anyhow::Result<String> {
-        let (raw_body, observation, switch_groups, started) =
-            self.clash_request_raw_internal(method, path, body).await?;
-        if let (Some((recorder, source, identity)), Some(groups), Some(started)) =
-            (observation, switch_groups, started)
-            && self.switch_history_core() == Some(identity)
+        #[cfg(not(feature = "switch-history"))]
         {
-            let raw_clone = raw_body.clone();
-            let state_clone = Arc::clone(&self.state);
-            tokio::task::spawn_blocking(move || {
-                if let Ok(result) = serde_json::from_str::<Value>(&raw_clone) {
-                    let still_same = state_clone.live.try_read().ok().and_then(|live| {
-                        live.core_identity
-                            .as_ref()
-                            .map(|id| (id.pid, id.starttime_ticks))
-                    }) == Some(identity);
-                    if still_same {
-                        recorder.observe(groups, identity, started, source, &result);
-                    }
-                }
-            });
+            return self.clash_request_raw_internal(method, path, body).await;
         }
-        Ok(raw_body)
+        #[cfg(feature = "switch-history")]
+        {
+            let (raw_body, observation, switch_groups, started) =
+                self.clash_request_raw_internal(method, path, body).await?;
+            if let (Some((recorder, source, identity)), Some(groups), Some(started)) =
+                (observation, switch_groups, started)
+                && self.switch_history_core() == Some(identity)
+            {
+                let raw_clone = raw_body.clone();
+                let state_clone = Arc::clone(&self.state);
+                tokio::task::spawn_blocking(move || {
+                    if let Ok(result) = serde_json::from_str::<Value>(&raw_clone) {
+                        let still_same = state_clone.live.try_read().ok().and_then(|live| {
+                            live.core_identity
+                                .as_ref()
+                                .map(|id| (id.pid, id.starttime_ticks))
+                        }) == Some(identity);
+                        if still_same {
+                            recorder.observe(groups, identity, started, source, &result);
+                        }
+                    }
+                });
+            }
+            Ok(raw_body)
+        }
     }
 
     /// Perform an HTTP/1.1 request against the local `tachyon-core` Clash API.
@@ -3856,16 +4777,24 @@ impl CoreManager {
         path: &str,
         body: Option<&str>,
     ) -> anyhow::Result<Value> {
-        let (raw_body, observation, switch_groups, started) =
-            self.clash_request_raw_internal(method, path, body).await?;
-        let result = serde_json::from_str::<Value>(&raw_body).unwrap_or_else(|_| json!({}));
-        if let (Some((recorder, source, identity)), Some(groups), Some(started)) =
-            (observation, switch_groups, started)
-            && self.switch_history_core() == Some(identity)
+        #[cfg(not(feature = "switch-history"))]
         {
-            recorder.observe(groups, identity, started, source, &result);
+            let raw_body = self.clash_request_raw_internal(method, path, body).await?;
+            Ok(serde_json::from_str::<Value>(&raw_body).unwrap_or_else(|_| json!({})))
         }
-        Ok(result)
+        #[cfg(feature = "switch-history")]
+        {
+            let (raw_body, observation, switch_groups, started) =
+                self.clash_request_raw_internal(method, path, body).await?;
+            let result = serde_json::from_str::<Value>(&raw_body).unwrap_or_else(|_| json!({}));
+            if let (Some((recorder, source, identity)), Some(groups), Some(started)) =
+                (observation, switch_groups, started)
+                && self.switch_history_core() == Some(identity)
+            {
+                recorder.observe(groups, identity, started, source, &result);
+            }
+            Ok(result)
+        }
     }
 
     pub async fn get_core_health(&self) -> anyhow::Result<Value> {
@@ -4143,6 +5072,71 @@ impl CoreManager {
         0
     }
 
+    /// Probe an explicit set of outbound tags against one URL using Core only.
+    ///
+    /// A positive delay is reachability evidence, not service/account eligibility.
+    /// No TCP endpoint fallback or telemetry mutation is performed here.
+    pub(crate) async fn probe_outbound_url_delays(
+        self: &Arc<Self>,
+        targets: &[String],
+        target_url: &str,
+        timeout_ms: u64,
+    ) -> HashMap<String, Option<u64>> {
+        let mut delays: HashMap<String, Option<u64>> = HashMap::with_capacity(targets.len());
+        if targets.is_empty() {
+            return delays;
+        }
+        let eff_timeout = timeout_ms.clamp(1000, 10_000);
+        let encoded_url = crate::store::url_encode_component(target_url);
+
+        for chunk in targets.chunks(24) {
+            let body = json!({
+                "names": chunk,
+                "url": target_url,
+                "timeout": eff_timeout,
+            })
+            .to_string();
+            if let Ok(batch_resp) = self
+                .clash_request("POST", "/tachyon/delay-batch", Some(&body))
+                .await
+                && let Some(res_map) = batch_resp.get("results").and_then(Value::as_object)
+            {
+                for tag in chunk {
+                    let ms = res_map
+                        .get(tag)
+                        .and_then(|v| v.get("delay"))
+                        .and_then(Value::as_u64)
+                        .filter(|&d| d > 0);
+                    delays.insert(tag.clone(), ms);
+                }
+                continue;
+            }
+            // Fallback for cores without /tachyon/delay-batch
+            let mut set = tokio::task::JoinSet::new();
+            for tag in chunk {
+                let core_c = Arc::clone(self);
+                let tag_c = tag.clone();
+                let path = format!(
+                    "/proxies/{}/delay?url={encoded_url}&timeout={eff_timeout}",
+                    crate::store::url_encode_component(tag)
+                );
+                set.spawn(async move {
+                    let ms = core_c
+                        .clash_request("GET", &path, None)
+                        .await
+                        .ok()
+                        .and_then(|v| v.get("delay").and_then(Value::as_u64))
+                        .filter(|&d| d > 0);
+                    (tag_c, ms)
+                });
+            }
+            while let Some(Ok((tag_c, ms))) = set.join_next().await {
+                delays.insert(tag_c, ms);
+            }
+        }
+        delays
+    }
+
     /// Probe exit IP of a specific outbound node via `tachyon-core` `GET /proxies/:name/exit`.
     pub async fn probe_node_exit_ip(&self, tag: &str) -> Value {
         let encoded = crate::store::url_encode_component(tag);
@@ -4414,7 +5408,7 @@ impl CoreManager {
                         }));
             let keep = !is_client_stub_tag
                 && !is_bad_reality_or_flow
-                && (srv.is_empty() || config_gen::is_usable_external_sub_host(srv));
+                && config_gen::is_usable_sub_node(node);
             if !keep
                 && (is_client_stub_tag
                     || is_bad_reality_or_flow
@@ -4433,6 +5427,40 @@ impl CoreManager {
             config_gen::assign_unique_node_tag(node, &mut taken_tags);
         }
         (out, dropped_invalid_stubs)
+    }
+
+    pub(crate) fn normalize_core_subscription_outbounds(
+        outbounds: &[Value],
+        primary_tags: &HashSet<String>,
+    ) -> Vec<ParsedProxyNode> {
+        let mut raw_nodes = config_gen::normalize_singbox_json_outbounds(outbounds);
+        let urltest_members: HashSet<String> = raw_nodes
+            .iter()
+            .filter(|n| {
+                n.protocol == "urltest"
+                    || n.outbound_json.get("type").and_then(Value::as_str) == Some("urltest")
+            })
+            .filter_map(|n| n.outbound_json.get("outbounds").and_then(Value::as_array))
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(String::from)
+            .collect();
+        let has_hierarchy = !primary_tags.is_empty()
+            && raw_nodes
+                .iter()
+                .any(|n| n.protocol == "urltest" || n.outbound_json.get("detour").is_some());
+        if has_hierarchy {
+            for node in &mut raw_nodes {
+                if node.protocol != "urltest" && node.raw_uri == "json:standalone" {
+                    if !primary_tags.contains(&node.tag) {
+                        node.raw_uri = "json:hidden|".to_string();
+                    } else if urltest_members.contains(&node.tag) {
+                        node.raw_uri = "json:exposed".to_string();
+                    }
+                }
+            }
+        }
+        raw_nodes
     }
 
     async fn try_core_subscription_cli(
@@ -4474,7 +5502,19 @@ impl CoreManager {
             .get("outbounds")
             .and_then(Value::as_array)
             .ok_or_else(|| "Ответ tachyon-core не содержит outbounds".to_string())?;
-        let raw_nodes = config_gen::normalize_singbox_json_outbounds(outbounds);
+        let primary_tags: HashSet<String> = parsed_json
+            .get("primary_tags")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(String::from)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let raw_nodes = Self::normalize_core_subscription_outbounds(outbounds, &primary_tags);
         let mut meta_src = crate::store::OutboundSource::default();
         if let Some(ui) = parsed_json.get("user_info").and_then(Value::as_object) {
             if let Some(u) = ui.get("Upload").and_then(Value::as_u64) {
@@ -4534,7 +5574,7 @@ impl CoreManager {
                 .trim_end_matches(']')
                 .trim_end_matches('.')
                 .to_ascii_lowercase();
-            let keep = srv.is_empty() || config_gen::is_usable_external_sub_host(&srv);
+            let keep = config_gen::is_usable_sub_node(&node);
             if !keep {
                 if bare == "invalid"
                     || bare.ends_with(".invalid")
@@ -4685,7 +5725,7 @@ impl CoreManager {
             args.push("-H".to_string());
             args.push(format!("{k}: {v}"));
         }
-        self.try_core_subscription_cli(&args, None, Duration::from_secs(45))
+        self.try_core_subscription_cli(&args, None, Duration::from_secs(125))
             .await
     }
 
@@ -4693,33 +5733,38 @@ impl CoreManager {
     /// Syncs both via `tachyon-core` `/providers/proxies` and HTTP headers (`Subscription-Userinfo`).
     pub async fn refresh_subscription_source(&self, source_id: &str) -> anyhow::Result<usize> {
         let _sub_guard = self.sub_refresh_lock.lock().await;
-        let snapshot = self.state.data.read().await.clone();
-        let target_ids = resolve_subscription_target_ids(&snapshot, source_id);
+        boxed_fut(|| self.refresh_subscription_source_locked(source_id)).await
+    }
+
+    /// Body of [`Self::refresh_subscription_source`] for callers that already
+    /// hold `sub_refresh_lock` and re-checked due-ness under it.
+    async fn refresh_subscription_source_locked(&self, source_id: &str) -> anyhow::Result<usize> {
+        let (snapshot, eff_core_cfg) = {
+            let store = self.state.data.read().await;
+            (
+                build_subscription_refresh_snapshot(&store, source_id),
+                Self::effective_core_config_path_for(&self.state, &store.settings),
+            )
+        };
         let now = unix_now_secs();
 
-        // Trigger native `tachyon-core` provider refresh if running
-        let providers_map = self
-            .clash_request("GET", "/providers/proxies", None)
+        // Trigger native `tachyon-core` provider refresh if running.
+        let providers_map = boxed_fut(|| self.clash_request("GET", "/providers/proxies", None))
             .await
             .ok();
 
-        // Map section ID -> mixed_proxy_port for optional proxy-routed subscription fetches
-        let sec_proxy_ports: HashMap<String, u16> = snapshot
-            .sections
-            .iter()
-            .filter(|s| s.enabled && s.mixed_proxy_enabled && s.mixed_proxy_port > 0)
-            .map(|s| (s.id.clone(), s.mixed_proxy_port))
-            .collect();
-        let eff_core_cfg = Self::effective_core_config_path_for(&self.state, &snapshot.settings);
+        // Only the section proxy ports and subscription inputs needed by this refresh
+        // are copied; unrelated routing/configuration collections stay in the store.
+        let sec_proxy_ports = &snapshot.section_proxy_ports;
         let eff_core_cfg_str = eff_core_cfg.to_string_lossy();
         let lists_mixed_port =
             read_inbound_port_from_config(&eff_core_cfg_str, "download-lists-mixed-in");
         let service_mixed_port = read_service_mixed_port_from_config(&eff_core_cfg_str);
-        let global_sub_proxy = if snapshot.settings.download_lists_via_proxy {
+        let global_sub_proxy = if snapshot.download_lists_via_proxy {
             lists_mixed_port
                 .or_else(|| {
                     sec_proxy_ports
-                        .get(&snapshot.settings.download_lists_via_proxy_section)
+                        .get(&snapshot.download_lists_via_proxy_section)
                         .copied()
                 })
                 .or(service_mixed_port)
@@ -4727,31 +5772,16 @@ impl CoreManager {
             None
         };
 
-        struct SubFetchResult {
-            id: String,
-            nodes: Vec<ParsedProxyNode>,
-            last_fetch_err: Option<String>,
-            updated_src: crate::store::OutboundSource,
-        }
-
-        let mut fetched_results: Vec<SubFetchResult> = Vec::new();
-        for orig_src in &snapshot.outbound_sources {
-            if let Some(ref ids) = target_ids
-                && !ids.contains(&orig_src.id)
-            {
-                continue;
-            }
-            if orig_src.source_type != "subscription" {
-                continue;
-            }
-            let mut src = orig_src.clone();
+        let mut fetched_results: Vec<SubscriptionFetchResult> = Vec::new();
+        for orig_src in &snapshot.sources {
+            let mut src = Box::new(orig_src.as_ref().clone());
             let enc_src_id = crate::store::url_encode_component(&src.id);
-            let put_ok = self
-                .clash_request("PUT", &format!("/providers/proxies/{enc_src_id}"), None)
+            let put_path = format!("/providers/proxies/{enc_src_id}");
+            let put_ok = boxed_fut(|| self.clash_request("PUT", &put_path, None))
                 .await
                 .is_ok();
             let fresh_providers = if put_ok {
-                self.clash_request("GET", "/providers/proxies", None)
+                boxed_fut(|| self.clash_request("GET", "/providers/proxies", None))
                     .await
                     .ok()
             } else {
@@ -4801,37 +5831,49 @@ impl CoreManager {
                 .map(|raw_u| Self::strip_sub_entry_label(raw_u).to_string())
                 .filter(|u| !u.is_empty())
                 .collect();
-            let src_hwid_val = {
-                let explicit = src.hwid.trim();
-                if !explicit.is_empty() {
-                    Some(explicit.to_string())
-                } else if src.auto_hwid {
-                    Some(Self::compute_deterministic_router_hwid())
-                } else {
-                    None
-                }
-            };
-            let send_hwid = src.auto_hwid || src_hwid_val.is_some();
+            let (send_hwid, src_hwid_val) = Self::resolve_subscription_hwid_args(&src);
             let allow_insecure_tls = src.subscription_insecure;
             let ua_opt = if !src.auto_user_agent {
                 let explicit_ua = Self::normalize_subscription_user_agent(&src.user_agent);
-                Some(if explicit_ua.is_empty() {
-                    "tachyon-core/2.0 (compatible; sing-box 1.14.3)".to_string()
-                } else {
-                    explicit_ua
-                })
+                (!explicit_ua.is_empty()).then_some(explicit_ua)
             } else {
                 None
             };
 
-            let mut final_src = src.clone();
+            let mut final_src = Box::new(src.as_ref().clone());
             let mut nodes: Vec<ParsedProxyNode> = Vec::new();
+            let mut seen_node_keys: HashSet<String> = HashSet::new();
+            let mut taken_tags: HashSet<String> = HashSet::new();
             let mut last_fetch_err: Option<String> = None;
+
+            if !src.merged_subscription_ids.is_empty() && entries.is_empty() {
+                let mut seen_ids = HashSet::from([src.id.clone()]);
+                for dep_id in &src.merged_subscription_ids {
+                    let mut stack = vec![dep_id.as_str()];
+                    while let Some(cur_id) = stack.pop() {
+                        if !seen_ids.insert(cur_id.to_string()) {
+                            continue;
+                        }
+                        if let Some(dep_src) = snapshot.merged_sources.get(cur_id) {
+                            for child in &dep_src.merged_subscription_ids {
+                                stack.push(child.as_str());
+                            }
+                            for mut n in dep_src.cached_nodes.iter().cloned() {
+                                let dkey = config_gen::outbound_dedup_key_pub(&n);
+                                if dkey.is_empty() || seen_node_keys.insert(dkey) {
+                                    config_gen::assign_unique_node_tag(&mut n, &mut taken_tags);
+                                    nodes.push(n);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
 
             for entry in &entries {
                 if Self::is_remote_or_wrapper_sub_entry(entry) {
-                    let mut res = self
-                        .try_core_subscription_fetch(
+                    let mut res = boxed_fut(|| {
+                        self.try_core_subscription_fetch(
                             entry,
                             ua_opt.as_deref(),
                             send_hwid,
@@ -4840,14 +5882,15 @@ impl CoreManager {
                             explicit_proxy_opt.as_deref(),
                             &custom_headers,
                         )
-                        .await;
+                    })
+                    .await;
                     if let Err(ref first_err) = res
                         && explicit_proxy_opt.is_none()
                         && let Some(fb_px) = auto_fallback_proxy_opt.as_deref()
                         && !is_terminal_subscription_fetch_error(first_err)
                     {
-                        let retry_res = self
-                            .try_core_subscription_fetch(
+                        let retry_res = boxed_fut(|| {
+                            self.try_core_subscription_fetch(
                                 entry,
                                 ua_opt.as_deref(),
                                 send_hwid,
@@ -4856,7 +5899,8 @@ impl CoreManager {
                                 Some(fb_px),
                                 &custom_headers,
                             )
-                            .await;
+                        })
+                        .await;
                         if retry_res.is_ok() {
                             res = retry_res;
                         }
@@ -4869,8 +5913,10 @@ impl CoreManager {
                             } else if let Some(ref explicit) = ua_opt {
                                 final_src.sub_preferred_user_agent = explicit.clone();
                             }
-                            for n in core_nodes {
-                                if !nodes.iter().any(|ex: &ParsedProxyNode| ex.tag == n.tag) {
+                            for mut n in core_nodes {
+                                let dkey = config_gen::outbound_dedup_key_pub(&n);
+                                if dkey.is_empty() || seen_node_keys.insert(dkey) {
+                                    config_gen::assign_unique_node_tag(&mut n, &mut taken_tags);
                                     nodes.push(n);
                                 }
                             }
@@ -4882,26 +5928,44 @@ impl CoreManager {
                         }
                     }
                 } else {
-                    match self
-                        .try_core_subscription_parse(
-                            entry.as_bytes(),
+                    let payload = Self::subscription_entry_payload(entry);
+                    match boxed_fut(|| {
+                        self.try_core_subscription_parse(
+                            payload.as_bytes(),
                             "",
                             src_hwid_val.as_deref(),
                             None,
                         )
-                        .await
+                    })
+                    .await
                     {
                         Ok((core_nodes, _stubs, core_meta)) => {
                             merge_sub_source_metadata(&mut final_src, &core_meta);
-                            for n in core_nodes {
-                                if !nodes.iter().any(|ex: &ParsedProxyNode| ex.tag == n.tag) {
+                            for mut n in core_nodes {
+                                let dkey = config_gen::outbound_dedup_key_pub(&n);
+                                if dkey.is_empty() || seen_node_keys.insert(dkey) {
+                                    config_gen::assign_unique_node_tag(&mut n, &mut taken_tags);
                                     nodes.push(n);
                                 }
                             }
                         }
                         Err(err_str) => {
-                            if last_fetch_err.is_none() {
-                                last_fetch_err = Some(format!("{entry}: {err_str}"));
+                            // Local payloads must keep parsing when the core
+                            // binary is unavailable.
+                            let (fallback_nodes, _) =
+                                Self::parse_subscription_payload_with_stats(&payload);
+                            if fallback_nodes.is_empty() {
+                                if last_fetch_err.is_none() {
+                                    last_fetch_err = Some(format!("{entry}: {err_str}"));
+                                }
+                            } else {
+                                for mut n in fallback_nodes {
+                                    let dkey = config_gen::outbound_dedup_key_pub(&n);
+                                    if dkey.is_empty() || seen_node_keys.insert(dkey) {
+                                        config_gen::assign_unique_node_tag(&mut n, &mut taken_tags);
+                                        nodes.push(n);
+                                    }
+                                }
                             }
                         }
                     }
@@ -4912,7 +5976,7 @@ impl CoreManager {
                 last_fetch_err = None;
             }
             src = final_src;
-            fetched_results.push(SubFetchResult {
+            fetched_results.push(SubscriptionFetchResult {
                 id: src.id.clone(),
                 nodes,
                 last_fetch_err,
@@ -4920,111 +5984,72 @@ impl CoreManager {
             });
         }
 
-        // Re-read fresh state right before committing so concurrent config edits are preserved.
+        // Build a narrow update plan while holding only a Store read guard. Clone
+        // RouterStoreData only when nodes or persistent subscription metadata changed.
         let finish_ts = unix_now_secs().max(now);
-        let mut candidate = self.state.data.read().await.clone();
-        let mut updated_sources = 0usize;
-        let mut persist_needed = false;
-        let mut core_reload_needed = false;
-        let mut mem_updates: Vec<(String, i64, String, u64, u64, String)> = Vec::new();
+        if fetched_results.is_empty() {
+            return Ok(0);
+        }
+        let (plan, candidate) = {
+            let store = self.state.data.read().await;
+            let plan = build_subscription_refresh_commit_plan(
+                &store,
+                &snapshot,
+                fetched_results,
+                finish_ts,
+            );
+            let candidate = plan.persist_needed.then(|| Box::new(store.clone()));
+            (plan, candidate)
+        };
+        let SubscriptionRefreshCommitPlan {
+            updates,
+            updated_sources,
+            core_reload_needed,
+            ..
+        } = plan;
+        let mut attempted_ids = Vec::new();
 
-        for res in fetched_results {
-            let Some(src) = candidate
-                .outbound_sources
-                .iter_mut()
-                .find(|s| s.id == res.id && s.source_type == "subscription")
-            else {
-                continue;
-            };
-            // The ID alone is not enough: a request may have been in flight
-            // while its source was edited. Do not apply old nodes or metadata.
-            if !snapshot
-                .outbound_sources
-                .iter()
-                .any(|original| subscription_request_unchanged(original, src))
-            {
-                continue;
-            }
-            let static_meta_changed = src.sub_title != res.updated_src.sub_title
-                || src.sub_support_url != res.updated_src.sub_support_url
-                || src.sub_web_page_url != res.updated_src.sub_web_page_url
-                || src.sub_announce != res.updated_src.sub_announce
-                || src.sub_total_bytes != res.updated_src.sub_total_bytes
-                || src.sub_expire_unix != res.updated_src.sub_expire_unix
-                || src.sub_preferred_user_agent != res.updated_src.sub_preferred_user_agent
-                || (src.subscription_update_interval.trim().is_empty()
-                    && !res
+        if let Some(mut candidate) = candidate {
+            for update in updates {
+                let id = update.result.id.clone();
+                let Some(src) = candidate
+                    .outbound_sources
+                    .iter_mut()
+                    .find(|src| src.id == id && src.source_type == "subscription")
+                else {
+                    continue;
+                };
+                src.sub_title = update.result.updated_src.sub_title;
+                src.sub_support_url = update.result.updated_src.sub_support_url;
+                src.sub_web_page_url = update.result.updated_src.sub_web_page_url;
+                src.sub_announce = update.result.updated_src.sub_announce;
+                src.sub_upload_bytes = update.result.updated_src.sub_upload_bytes;
+                src.sub_download_bytes = update.result.updated_src.sub_download_bytes;
+                src.sub_total_bytes = update.result.updated_src.sub_total_bytes;
+                src.sub_expire_unix = update.result.updated_src.sub_expire_unix;
+                src.sub_preferred_user_agent = update.result.updated_src.sub_preferred_user_agent;
+                if src.subscription_update_interval.trim().is_empty()
+                    && !update
+                        .result
                         .updated_src
                         .subscription_update_interval
                         .trim()
-                        .is_empty());
-
-            src.sub_title = res.updated_src.sub_title;
-            src.sub_support_url = res.updated_src.sub_support_url;
-            src.sub_web_page_url = res.updated_src.sub_web_page_url;
-            src.sub_announce = res.updated_src.sub_announce;
-            src.sub_upload_bytes = res.updated_src.sub_upload_bytes;
-            src.sub_download_bytes = res.updated_src.sub_download_bytes;
-            src.sub_total_bytes = res.updated_src.sub_total_bytes;
-            src.sub_expire_unix = res.updated_src.sub_expire_unix;
-            if src.sub_preferred_user_agent != res.updated_src.sub_preferred_user_agent {
-                src.sub_preferred_user_agent = res.updated_src.sub_preferred_user_agent;
-            }
-            if src.subscription_update_interval.trim().is_empty()
-                && !res
-                    .updated_src
-                    .subscription_update_interval
-                    .trim()
-                    .is_empty()
-            {
-                src.subscription_update_interval = res.updated_src.subscription_update_interval;
-            }
-
-            if !res.nodes.is_empty() {
-                let nodes_changed = !nodes_materially_equal(&src.cached_nodes, &res.nodes);
-                if nodes_changed {
-                    core_reload_needed = true;
+                        .is_empty()
+                {
+                    src.subscription_update_interval =
+                        update.result.updated_src.subscription_update_interval;
                 }
-                if nodes_changed || static_meta_changed {
-                    persist_needed = true;
+                if !update.result.nodes.is_empty() {
+                    src.cached_nodes = update.result.nodes;
+                    src.last_updated_unix = update.last_updated_unix;
+                    src.sub_last_error.clear();
+                } else {
+                    src.sub_last_error = update.last_error;
                 }
-                src.cached_nodes = res.nodes;
-                src.last_updated_unix = finish_ts;
-                src.sub_last_error.clear();
-                updated_sources += 1;
-            } else {
-                if static_meta_changed {
-                    persist_needed = true;
-                }
-                src.sub_last_error = res.last_fetch_err.unwrap_or_else(|| {
-                    "Не удалось загрузить или разобрать узлы подписки".to_string()
-                });
+                attempted_ids.push(id);
             }
-            mem_updates.push((
-                src.id.clone(),
-                src.last_updated_unix,
-                src.sub_last_error.clone(),
-                src.sub_upload_bytes,
-                src.sub_download_bytes,
-                src.sub_preferred_user_agent.clone(),
-            ));
-        }
-
-        // A discarded response must not delay the next refresh of the edited source.
-        {
-            let mut attempts = self.sub_last_attempt.lock().await;
-            for (id, ..) in &mem_updates {
-                attempts.insert(id.clone(), finish_ts);
-            }
-        }
-
-        if persist_needed {
-            if let Err(e) = transaction::commit_transaction_with_source(
-                &self.state,
-                candidate.clone(),
-                "subscription",
-            )
-            .await
+            if let Err(e) =
+                transaction::commit_transaction_boxed(&self.state, candidate, "subscription").await
             {
                 self.state.live.write().await.push_event(
                     "warn",
@@ -5033,32 +6058,34 @@ impl CoreManager {
                 );
                 return Err(e);
             }
-            crate::ubus_bridge::sync_from_store_to_json_and_cache(&candidate);
-            if core_reload_needed && !self.is_manually_stopped() {
-                let _ = self.apply_or_reload().await;
+            crate::ubus_bridge::sync_app_state_to_json_and_cache(&self.state).await;
+            if core_reload_needed
+                && !self.is_manually_stopped()
+                && let Err(err) = boxed_fut(|| self.apply_or_reload()).await
+            {
+                eprintln!("[tachyon] subscription refresh apply_or_reload failed: {err:#}");
+                self.state.live.write().await.push_event(
+                    "warn",
+                    "subscription",
+                    &format!("Перезагрузка ядра после обновления подписки не выполнена: {err:#}"),
+                );
             }
-        } else if !mem_updates.is_empty() {
-            let mut d = self.state.data.write().await;
-            for (id, ts, err, up, down, pref_ua) in mem_updates {
-                if let Some(src) = d
-                    .outbound_sources
-                    .iter_mut()
-                    .find(|s| s.id == id && s.source_type == "subscription")
-                    && snapshot
-                        .outbound_sources
-                        .iter()
-                        .any(|original| subscription_request_unchanged(original, src))
-                {
-                    src.last_updated_unix = ts;
-                    src.sub_last_error = err;
-                    src.sub_upload_bytes = up;
-                    src.sub_download_bytes = down;
-                    src.sub_preferred_user_agent = pref_ua;
-                }
+        } else if !updates.is_empty() {
+            let mut store = self.state.data.write().await;
+            let (attempts, store_changed) =
+                apply_subscription_memory_only_updates(&mut store, &snapshot, &updates);
+            attempted_ids = attempts;
+            if store_changed {
+                drop(store);
+                self.state.bump_generation();
+                crate::ubus_bridge::sync_app_state_to_json_and_cache(&self.state).await;
             }
-            crate::ubus_bridge::sync_from_store_to_json_and_cache(&d);
-            drop(d);
-            self.state.bump_generation();
+        }
+        if !attempted_ids.is_empty() {
+            let mut attempts = self.sub_last_attempt.lock().await;
+            for id in attempted_ids {
+                attempts.insert(id, finish_ts);
+            }
         }
         Ok(updated_sources)
     }
@@ -5068,8 +6095,19 @@ impl CoreManager {
     }
 
     pub async fn refresh_due_subscriptions(&self, target: Option<&str>) -> anyhow::Result<usize> {
-        let candidate = self.state.data.read().await.clone();
-        let last_attempts = self.sub_last_attempt.lock().await.clone();
+        let candidate = self.state.data.read().await;
+        let mut last_attempts = self.sub_last_attempt.lock().await;
+        if !last_attempts.is_empty() {
+            let active_ids: HashSet<&str> = candidate
+                .outbound_sources
+                .iter()
+                .filter(|src| src.source_type == "subscription")
+                .map(|src| src.id.as_str())
+                .collect();
+            // Disabled subscriptions retain their retry timing. Deleted or converted
+            // sources no longer need entries in the in-memory attempt map.
+            last_attempts.retain(|id, _| active_ids.contains(id.as_str()));
+        }
         let target_ids = target
             .map(|t| t.trim())
             .filter(|t| !t.is_empty())
@@ -5077,41 +6115,44 @@ impl CoreManager {
         let now = unix_now_secs();
         let mut due_ids: Vec<String> = Vec::new();
         for src in &candidate.outbound_sources {
-            if !src.enabled
-                || src.source_type != "subscription"
-                || src.subscription_urls.is_empty()
-                || !src.subscription_update_enabled
-            {
-                continue;
-            }
             if let Some(ref ids) = target_ids
                 && !ids.contains(&src.id)
             {
                 continue;
             }
-            let base_interval = parse_subscription_interval_secs(&src.subscription_update_interval);
-            let jitter_offset = compute_subscription_jitter_offset(
-                base_interval,
-                &src.subscription_update_jitter,
-                &src.id,
-            );
-            let interval_secs = (base_interval as i64 + jitter_offset).max(300);
             let last_attempt = last_attempts.get(&src.id).copied().unwrap_or(0);
-            let effective_last = src.last_updated_unix.max(last_attempt);
-            let is_due = if src.cached_nodes.is_empty() {
-                effective_last <= 0 || now.saturating_sub(effective_last) >= interval_secs.min(900)
-            } else {
-                effective_last <= 0 || now.saturating_sub(effective_last) >= interval_secs
-            };
-            if is_due {
+            if subscription_source_is_due(src, last_attempt, now) {
                 due_ids.push(src.id.clone());
             }
         }
+        drop(last_attempts);
         drop(candidate);
 
         let mut total_updated = 0usize;
         for id in due_ids {
-            if let Ok(cnt) = self.refresh_subscription_source(&id).await {
+            let _guard = self.sub_refresh_lock.lock().await;
+            // A previous tick may have refreshed this source while this tick
+            // waited for the lock; only the first one should go to the network.
+            let last_attempt = self
+                .sub_last_attempt
+                .lock()
+                .await
+                .get(&id)
+                .copied()
+                .unwrap_or(0);
+            let still_due = {
+                let d = self.state.data.read().await;
+                d.outbound_sources
+                    .iter()
+                    .find(|s| s.id == id)
+                    .is_some_and(|src| {
+                        subscription_source_is_due(src, last_attempt, unix_now_secs())
+                    })
+            };
+            if !still_due {
+                continue;
+            }
+            if let Ok(cnt) = boxed_fut(|| self.refresh_subscription_source_locked(&id)).await {
                 total_updated += cnt;
             }
         }
@@ -5486,7 +6527,7 @@ impl CoreManager {
                     let args = build_warp_curl_args(&reg_json, &api_url, transport);
                     let res = tokio::time::timeout(
                         Duration::from_secs(22),
-                        Command::new("curl").args(&args).output(),
+                        Command::new("curl").kill_on_drop(true).args(&args).output(),
                     )
                     .await;
                     match res {
@@ -6041,61 +7082,72 @@ impl CoreManager {
         })
     }
 
-    /// Ensure initial binary backups exist for `tachyon` and `tachyon-core` when `component_backup_enabled` is true.
-    pub async fn ensure_initial_binary_backups(&self) {
-        let (enabled, core_bin_cfg) = {
-            let d = self.state.data.read().await;
-            (
-                d.settings.component_backup_enabled,
-                d.settings.core_bin_path.clone(),
-            )
-        };
-        if !enabled {
-            return;
+    fn lkg_rollback_response(
+        component: &str,
+        commit_result: anyhow::Result<()>,
+        apply_result: Option<anyhow::Result<()>>,
+    ) -> Value {
+        match commit_result {
+            Err(err) => {
+                // A failed persistence rollback means disk and in-memory state may diverge.
+                // Never report "unchanged" unless the transaction confirms restoration.
+                let rollback_confirmed = !format!("{err:#}").contains("store rollback failed");
+                let message = format!("Не удалось сохранить конфигурацию Last Known Good: {err:#}");
+                json!({
+                    "ok": false,
+                    "component": component,
+                    "action": "rollback",
+                    "changed": if rollback_confirmed { Value::Bool(false) } else { Value::Null },
+                    "commit_succeeded": false,
+                    "rollback_confirmed": rollback_confirmed,
+                    "stage": if rollback_confirmed { "commit" } else { "commit_rollback" },
+                    "message": message,
+                    "error": message
+                })
+            }
+            Ok(()) => match apply_result {
+                Some(Ok(())) => json!({
+                    "ok": true,
+                    "component": component,
+                    "action": "rollback",
+                    "changed": true,
+                    "commit_succeeded": true,
+                    "applied": true,
+                    "message": "Выполнен откат к проверенной конфигурации (Last Known Good)"
+                }),
+                Some(Err(err)) => {
+                    let message = format!(
+                        "Конфигурация Last Known Good записана, но её применение не подтверждено: {err:#}"
+                    );
+                    json!({
+                        "ok": false,
+                        "component": component,
+                        "action": "rollback",
+                        "commit_succeeded": true,
+                        "changed": true,
+                        "applied": false,
+                        "stage": "apply",
+                        "message": message,
+                        "error": message
+                    })
+                }
+                None => {
+                    let message =
+                        "Конфигурация Last Known Good записана, но применение не запускалось";
+                    json!({
+                        "ok": false,
+                        "component": component,
+                        "action": "rollback",
+                        "commit_succeeded": true,
+                        "changed": true,
+                        "applied": false,
+                        "stage": "apply",
+                        "message": message,
+                        "error": message
+                    })
+                }
+            },
         }
-        let core_ver = {
-            let live = self.state.live.read().await;
-            if live.core_version.is_empty() {
-                "0.4.8".to_string()
-            } else {
-                live.core_version.clone()
-            }
-        };
-        let data_dir = crate::snapshots::data_dir_for_state(&self.state);
-        let _ = tokio::task::spawn_blocking(move || {
-            if crate::snapshots::read_backup_meta(&data_dir, "tachyon").is_none() {
-                let daemon_bin = crate::snapshots::resolve_tachyon_daemon_bin_path();
-                if daemon_bin.is_file() {
-                    let _ = crate::snapshots::backup_binary(
-                        &data_dir,
-                        "tachyon",
-                        &daemon_bin,
-                        crate::store::TACHYON_VERSION,
-                    );
-                }
-            }
-            if crate::snapshots::read_backup_meta(&data_dir, "tachyon-core").is_none() {
-                let platform_bin = crate::platform::paths().bin_dir.join("tachyon-core");
-                let core_path = if !core_bin_cfg.trim().is_empty()
-                    && Path::new(core_bin_cfg.trim()).is_file()
-                {
-                    Path::new(core_bin_cfg.trim()).to_path_buf()
-                } else if platform_bin.is_file() {
-                    platform_bin
-                } else {
-                    Path::new("/usr/bin/tachyon-core").to_path_buf()
-                };
-                if core_path.is_file() {
-                    let _ = crate::snapshots::backup_binary(
-                        &data_dir,
-                        "tachyon-core",
-                        &core_path,
-                        &core_ver,
-                    );
-                }
-            }
-        })
-        .await;
     }
 
     /// Run a background component/lists update or lifecycle action and record progress in `LiveTelemetry.jobs`.
@@ -6110,7 +7162,7 @@ impl CoreManager {
         action: &str,
         variant: Option<&str>,
     ) -> Value {
-        let Some(_canon) = crate::updater::resolve_known_component(component) else {
+        let Some(canon) = crate::updater::resolve_known_component(component) else {
             return json!({
                 "ok": false,
                 "job_id": "",
@@ -6122,19 +7174,38 @@ impl CoreManager {
                 }
             });
         };
+        // The background install dispatcher acquires the same owner only for
+        // real install actions. Its fallback enters here without holding it.
+        // Legacy update/install/reinstall are rejected by the dispatcher below.
+        // They must not acquire an operation lock or overwrite a useful backup.
+        let _binary_guard = if matches!(canon, "tachyon" | "sing_box")
+            && !matches!(action, "check" | "update" | "install" | "reinstall")
+        {
+            match crate::updater::try_binary_operation() {
+                Ok(guard) => Some(guard),
+                Err(error) => {
+                    return json!({
+                        "ok": false,
+                        "job_id": "",
+                        "result": {
+                            "ok": false,
+                            "component": component,
+                            "action": action,
+                            "error": error
+                        }
+                    });
+                }
+            }
+        } else {
+            None
+        };
         let job_id = self.state.live.write().await.start_job(
             component,
             &format!("Выполнение действия '{action}' для компонента '{component}'"),
         );
 
         let data_dir = crate::snapshots::data_dir_for_state(&self.state);
-        let (backup_enabled, core_bin_cfg) = {
-            let d = self.state.data.read().await;
-            (
-                d.settings.component_backup_enabled,
-                d.settings.core_bin_path.clone(),
-            )
-        };
+        let core_bin_cfg = self.state.data.read().await.settings.core_bin_path.clone();
         let platform_core_bin = crate::platform::paths().bin_dir.join("tachyon-core");
         let core_bin_path =
             if !core_bin_cfg.trim().is_empty() && Path::new(core_bin_cfg.trim()).is_file() {
@@ -6153,41 +7224,24 @@ impl CoreManager {
             }
         };
 
-        if matches!(action, "update" | "install" | "reinstall") && backup_enabled {
-            if component == "tachyon" {
-                let src = crate::snapshots::resolve_tachyon_daemon_bin_path();
-                let dd = data_dir.clone();
-                let _ = tokio::task::spawn_blocking(move || {
-                    crate::snapshots::backup_binary(
-                        &dd,
-                        "tachyon",
-                        &src,
-                        crate::store::TACHYON_VERSION,
-                    )
-                })
-                .await;
-            } else if crate::snapshots::normalize_backup_component(component)
-                == Some("tachyon-core")
-            {
-                let src = core_bin_path.clone();
-                let dd = data_dir.clone();
-                let cv = core_ver.clone();
-                let _ = tokio::task::spawn_blocking(move || {
-                    crate::snapshots::backup_binary(&dd, "tachyon-core", &src, &cv)
-                })
-                .await;
-            }
-        }
-
         let res = match (component, action) {
             ("subscriptions", _) => {
                 let cnt = self.refresh_all_subscriptions().await.unwrap_or(0);
                 json!({ "ok": true, "component": component, "action": action, "updated_subscriptions": cnt, "message": format!("Обновлено подписок: {cnt}") })
             }
             ("lists" | "rulesets", _) => {
-                let (rulesets_dir, github_mirror, list_names, subnet_services, proxy_opt, low_ram) = {
+                let (
+                    rulesets_dir,
+                    github_mirror,
+                    list_names,
+                    subnet_services,
+                    remote_plain_urls,
+                    proxy_opt,
+                    low_ram,
+                ) = {
                     let d = self.state.data.read().await;
                     let (names, subnets) = crate::updater::collect_community_sync_targets(&d);
+                    let plain_urls = crate::updater::collect_remote_plain_list_urls(&d);
                     let px = Self::resolve_lists_download_proxy_url(&self.state, &d);
                     let low_ram = {
                         #[cfg(target_os = "linux")]
@@ -6208,16 +7262,18 @@ impl CoreManager {
                         }
                     };
                     (
-                        crate::diagnostics::effective_rulesets_dir(&d.settings),
+                        crate::updater::effective_rulesets_dir(&d.settings),
                         d.settings.github_mirror.clone(),
                         names,
                         subnets,
+                        plain_urls,
                         px,
                         low_ram,
                     )
                 };
                 let mut any_changed = false;
                 let mut dead_hosts = std::collections::HashSet::new();
+                let mut validators = crate::updater::read_list_validators();
                 let _ = std::fs::create_dir_all(&rulesets_dir);
                 for clean in &list_names {
                     let canonical =
@@ -6227,28 +7283,34 @@ impl CoreManager {
                     );
                     let candidates =
                         crate::updater::build_ruleset_fetch_candidates(&base_url, &github_mirror);
-                    let mut fetched = None;
-                    for cand in &candidates {
-                        match self
-                            .curl_fetch_with_doh_fallback(cand, false, 15, proxy_opt.as_deref())
-                            .await
-                        {
-                            Ok(bytes) if Self::bytes_have_valid_trs_magic(&bytes) => {
-                                fetched = Some(bytes);
-                                break;
-                            }
-                            Ok(_) | Err(_) => {}
-                        }
-                    }
                     let dst = rulesets_dir.join(format!("{clean}.trs"));
                     let stale_srs = rulesets_dir.join(format!("{clean}.srs"));
                     let _ = std::fs::remove_file(&stale_srs);
-                    if let Some(bytes) = fetched {
-                        if matches!(crypto_gen::write_file_if_changed(&dst, &bytes), Ok(true)) {
-                            any_changed = true;
+                    let existing_ok = Self::file_has_valid_trs_magic(&dst);
+                    match crate::updater::fetch_list_conditionally(
+                        self,
+                        &candidates,
+                        &dst,
+                        existing_ok,
+                        proxy_opt.as_deref(),
+                        &mut dead_hosts,
+                        &mut validators,
+                        ".trs",
+                        Self::bytes_have_valid_trs_magic,
+                    )
+                    .await
+                    {
+                        Ok(result @ crate::updater::ListFetchResult::Changed(_)) => {
+                            if crate::updater::apply_list_fetch(&dst, &result) {
+                                any_changed = true;
+                            }
                         }
-                    } else if !Self::file_has_valid_trs_magic(&dst) {
-                        let _ = std::fs::remove_file(&dst);
+                        Ok(_) => {}
+                        Err(_) => {
+                            if !Self::file_has_valid_trs_magic(&dst) {
+                                let _ = std::fs::remove_file(&dst);
+                            }
+                        }
                     }
                 }
                 let sub_outcome = crate::updater::sync_community_subnet_lists(
@@ -6258,9 +7320,21 @@ impl CoreManager {
                     proxy_opt.as_deref(),
                     &subnet_services,
                     &mut dead_hosts,
+                    &mut validators,
                 )
                 .await;
-                if sub_outcome.any_changed {
+                let plain_outcome = crate::updater::sync_remote_plain_lists(
+                    self,
+                    &rulesets_dir,
+                    &github_mirror,
+                    proxy_opt.as_deref(),
+                    &remote_plain_urls,
+                    &mut dead_hosts,
+                    &mut validators,
+                )
+                .await;
+                crate::updater::write_list_validators(&validators);
+                if sub_outcome.any_changed || plain_outcome.any_changed {
                     any_changed = true;
                 }
                 if any_changed {
@@ -6357,20 +7431,53 @@ impl CoreManager {
                     .await
                     {
                         Ok(Ok(meta)) => {
-                            if norm == "tachyon-core" {
-                                let _ = self.stop().await;
-                                let _ = self.start().await;
-                                self.refresh_core_version().await;
+                            let restart_result = if norm == "tachyon-core" {
+                                match self.stop().await {
+                                    Ok(()) => self.start().await,
+                                    Err(err) => Err(err),
+                                }
+                            } else {
+                                Ok(())
+                            };
+                            match restart_result {
+                                Ok(()) => {
+                                    if norm == "tachyon-core" {
+                                        self.refresh_core_version().await;
+                                    }
+                                    json!({
+                                        "ok": true,
+                                        "component": component,
+                                        "action": "rollback",
+                                        "changed": true,
+                                        "binary_restored": true,
+                                        "service_restarted": norm == "tachyon-core",
+                                        "restart_required": norm == "tachyon",
+                                        "current_version": meta.version,
+                                        "sha256": meta.sha256,
+                                        "message": if norm == "tachyon-core" {
+                                            format!("Бинарная версия '{}' восстановлена, ядро перезапущено", norm)
+                                        } else {
+                                            format!("Бинарная версия '{}' восстановлена; для её активации требуется перезапуск службы", norm)
+                                        }
+                                    })
+                                }
+                                Err(err) => {
+                                    let message = format!(
+                                        "Бинарник '{}' восстановлен, но перезапуск ядра не удался: {err:#}",
+                                        norm
+                                    );
+                                    json!({
+                                        "ok": false,
+                                        "component": component,
+                                        "action": "rollback",
+                                        "changed": true,
+                                        "binary_restored": true,
+                                        "service_restarted": false,
+                                        "message": message,
+                                        "error": message
+                                    })
+                                }
                             }
-                            json!({
-                                "ok": true,
-                                "component": component,
-                                "action": "rollback",
-                                "changed": true,
-                                "current_version": meta.version,
-                                "sha256": meta.sha256,
-                                "message": format!("Выполнен откат бинарной версии '{}' к {}", norm, meta.version)
-                            })
                         }
                         Ok(Err(e)) => json!({
                             "ok": false,
@@ -6385,17 +7492,39 @@ impl CoreManager {
                             "error": format!("{e}")
                         }),
                     }
-                } else if let Ok(restored) = transaction::load_known_good(&self.state.lkg_path) {
-                    let _ = transaction::commit_transaction_with_source(
-                        &self.state,
-                        restored,
-                        "rollback",
-                    )
-                    .await;
-                    let _ = self.apply_or_reload().await;
-                    json!({ "ok": true, "component": component, "action": "rollback", "changed": true, "message": "Выполнен откат к проверенной конфигурации (Last Known Good)" })
                 } else {
-                    json!({ "ok": false, "component": component, "error": "Резервная копия или снимок Last Known Good не найдены" })
+                    let base_revision = self.state.data.revision();
+                    match transaction::load_known_good(&self.state.lkg_path) {
+                        Ok(restored) => {
+                            let commit_result = transaction::commit_transaction_replacement(
+                                &self.state,
+                                restored,
+                                base_revision,
+                                "rollback",
+                            )
+                            .await
+                            .map(|_| ());
+                            let apply_result = if commit_result.is_ok() {
+                                Some(self.apply_or_reload().await)
+                            } else {
+                                None
+                            };
+                            Self::lkg_rollback_response(component, commit_result, apply_result)
+                        }
+                        Err(err) => {
+                            let message = format!(
+                                "Не удалось загрузить конфигурацию Last Known Good: {err:#}"
+                            );
+                            json!({
+                                "ok": false,
+                                "component": component,
+                                "action": "rollback",
+                                "changed": false,
+                                "message": message,
+                                "error": message
+                            })
+                        }
+                    }
                 }
             }
             (_, "check") => {
@@ -6441,9 +7570,9 @@ impl CoreManager {
         }
         let mut nodes = Vec::new();
         let mut sub_meta = crate::store::OutboundSource::default();
-        let (fallback_proxy_opt, router_hwid) = {
+        let fallback_proxy_opt = {
             let d = self.state.data.read().await;
-            let px = read_service_mixed_port_from_config(&d.settings.core_config_path)
+            read_service_mixed_port_from_config(&d.settings.core_config_path)
                 .or_else(|| {
                     d.sections
                         .iter()
@@ -6451,22 +7580,13 @@ impl CoreManager {
                         .map(|s| s.mixed_proxy_port)
                         .min()
                 })
-                .map(|p| format!("http://127.0.0.1:{p}"));
-            (px, Self::compute_deterministic_router_hwid())
+                .map(|p| format!("http://127.0.0.1:{p}"))
         };
 
         let entry_whole = Self::strip_sub_entry_label(trimmed);
         if !entry_whole.contains('\n') && Self::is_remote_or_wrapper_sub_entry(entry_whole) {
             let mut res = self
-                .try_core_subscription_fetch(
-                    entry_whole,
-                    None,
-                    true,
-                    Some(&router_hwid),
-                    false,
-                    None,
-                    &[],
-                )
+                .try_core_subscription_fetch(entry_whole, None, true, None, false, None, &[])
                 .await;
             if let Err(ref first_err) = res
                 && let Some(fb_px) = fallback_proxy_opt.as_deref()
@@ -6477,7 +7597,7 @@ impl CoreManager {
                         entry_whole,
                         None,
                         true,
-                        Some(&router_hwid),
+                        None,
                         false,
                         Some(fb_px),
                         &[],
@@ -6493,14 +7613,14 @@ impl CoreManager {
             }
         } else if !trimmed.contains('\n') {
             if let Ok((core_nodes, _, core_meta)) = self
-                .try_core_subscription_parse(trimmed.as_bytes(), "", Some(&router_hwid), None)
+                .try_core_subscription_parse(trimmed.as_bytes(), "", None, None)
                 .await
             {
                 nodes = core_nodes;
                 merge_sub_source_metadata(&mut sub_meta, &core_meta);
             }
         } else if let Ok((core_nodes, _, core_meta)) = self
-            .try_core_subscription_parse(trimmed.as_bytes(), "", Some(&router_hwid), None)
+            .try_core_subscription_parse(trimmed.as_bytes(), "", None, None)
             .await
         {
             nodes = core_nodes;
@@ -6515,15 +7635,7 @@ impl CoreManager {
                 }
                 let fetched_nodes = if Self::is_remote_or_wrapper_sub_entry(entry) {
                     let mut res = self
-                        .try_core_subscription_fetch(
-                            entry,
-                            None,
-                            true,
-                            Some(&router_hwid),
-                            false,
-                            None,
-                            &[],
-                        )
+                        .try_core_subscription_fetch(entry, None, true, None, false, None, &[])
                         .await;
                     if let Err(ref first_err) = res
                         && let Some(fb_px) = fallback_proxy_opt.as_deref()
@@ -6534,7 +7646,7 @@ impl CoreManager {
                                 entry,
                                 None,
                                 true,
-                                Some(&router_hwid),
+                                None,
                                 false,
                                 Some(fb_px),
                                 &[],
@@ -6552,7 +7664,7 @@ impl CoreManager {
                         Err(_) => Vec::new(),
                     }
                 } else if let Ok((core_nodes, _, core_meta)) = self
-                    .try_core_subscription_parse(entry.as_bytes(), "", Some(&router_hwid), None)
+                    .try_core_subscription_parse(entry.as_bytes(), "", None, None)
                     .await
                 {
                     merge_sub_source_metadata(&mut sub_meta, &core_meta);
@@ -6642,7 +7754,7 @@ impl CoreManager {
                 if tick_count == 8 || tick_count.is_multiple_of(100) {
                     let list_mgr = Arc::clone(&mgr);
                     tokio::spawn(async move {
-                        let _ = crate::diagnostics::tick_list_updates_if_due(&list_mgr).await;
+                        let _ = crate::updater::run_list_updates_if_due(&list_mgr).await;
                     });
                 }
                 if tick_count == 10 || tick_count.is_multiple_of(200) {
@@ -6655,23 +7767,139 @@ impl CoreManager {
         });
     }
 
-    pub async fn poll_telemetry_and_reconcile(&self, tick_count: u64) {
-        enum ConnectionsSample {
-            Stopped,
-            PollOk {
-                total_up: u64,
-                total_down: u64,
-                active_conns: usize,
-                up_bps: u64,
-                down_bps: u64,
+    fn build_connections_sample_from_raw(
+        raw_res: anyhow::Result<String>,
+        prev: &mut Option<TrafficSampleBaseline>,
+        pid_opt: Option<u32>,
+        sampled_at: TokioInstant,
+    ) -> ConnectionsSample {
+        match raw_res {
+            Ok(raw_conns) => match try_parse_connections_summary_json(&raw_conns) {
+                Ok((total_up, total_down, active_conns)) => {
+                    let (up_bps, down_bps) = if let Some(base) = prev.as_ref()
+                        && base.pid == pid_opt
+                    {
+                        let elapsed = sampled_at.saturating_duration_since(base.sampled_at);
+                        (
+                            compute_rate_bps(base.total_up, total_up, elapsed),
+                            compute_rate_bps(base.total_down, total_down, elapsed),
+                        )
+                    } else {
+                        (0, 0)
+                    };
+                    *prev = Some(TrafficSampleBaseline {
+                        pid: pid_opt,
+                        total_up,
+                        total_down,
+                        sampled_at,
+                    });
+                    ConnectionsSample::PollOk {
+                        total_up,
+                        total_down,
+                        active_conns,
+                        up_bps,
+                        down_bps,
+                    }
+                }
+                Err(_) => ConnectionsSample::PollErr,
             },
-            PollErr,
-            IdleSkipped,
-            BusySkipped {
-                preserve_recent_bps: bool,
-            },
+            Err(_) => ConnectionsSample::PollErr,
         }
+    }
 
+    fn apply_connections_sample(
+        live: &mut crate::store::LiveTelemetry,
+        sample: ConnectionsSample,
+        pid_changed: bool,
+    ) -> (u64, u64) {
+        match sample {
+            ConnectionsSample::Stopped => {
+                live.core_identity = None;
+                live.total_up_bps = 0;
+                live.total_down_bps = 0;
+                live.total_up_bytes = 0;
+                live.total_down_bytes = 0;
+                live.active_connections = 0;
+                for dev in &mut live.lan_devices {
+                    dev.upload_bps = 0;
+                    dev.download_bps = 0;
+                    dev.active_sessions = 0;
+                }
+                (0, 0)
+            }
+            ConnectionsSample::PollOk {
+                total_up,
+                total_down,
+                active_conns,
+                up_bps,
+                down_bps,
+            } => {
+                live.total_up_bps = up_bps;
+                live.total_down_bps = down_bps;
+                live.total_up_bytes = total_up;
+                live.total_down_bytes = total_down;
+                live.active_connections = active_conns;
+                (up_bps, down_bps)
+            }
+            ConnectionsSample::PollErr => {
+                if pid_changed {
+                    live.total_up_bytes = 0;
+                    live.total_down_bytes = 0;
+                }
+                live.total_up_bps = 0;
+                live.total_down_bps = 0;
+                live.active_connections = 0;
+                for dev in &mut live.lan_devices {
+                    dev.upload_bps = 0;
+                    dev.download_bps = 0;
+                    if pid_changed {
+                        dev.active_sessions = 0;
+                    }
+                }
+                (0, 0)
+            }
+            ConnectionsSample::IdleSkipped => {
+                if pid_changed {
+                    live.total_up_bytes = 0;
+                    live.total_down_bytes = 0;
+                    live.active_connections = 0;
+                }
+                live.total_up_bps = 0;
+                live.total_down_bps = 0;
+                for dev in &mut live.lan_devices {
+                    dev.upload_bps = 0;
+                    dev.download_bps = 0;
+                    if pid_changed {
+                        dev.active_sessions = 0;
+                    }
+                }
+                (0, 0)
+            }
+            ConnectionsSample::BusySkipped {
+                preserve_recent_bps,
+            } => {
+                if pid_changed {
+                    live.total_up_bytes = 0;
+                    live.total_down_bytes = 0;
+                    live.active_connections = 0;
+                }
+                if !preserve_recent_bps {
+                    live.total_up_bps = 0;
+                    live.total_down_bps = 0;
+                    for dev in &mut live.lan_devices {
+                        dev.upload_bps = 0;
+                        dev.download_bps = 0;
+                        if pid_changed {
+                            dev.active_sessions = 0;
+                        }
+                    }
+                }
+                (live.total_up_bps, live.total_down_bps)
+            }
+        }
+    }
+
+    pub async fn poll_telemetry_and_reconcile(&self, tick_count: u64) {
         let now = unix_now_secs();
         let mut core_alive = false;
         let mut pid_opt = None;
@@ -6752,51 +7980,10 @@ impl CoreManager {
             if pid_changed {
                 *self.prev_totals.lock().await = None;
             }
-            match self.clash_request("GET", "/connections", None).await {
-                Ok(conns_val) => {
-                    let sampled_at = TokioInstant::now();
-                    let total_up = conns_val
-                        .get("uploadTotal")
-                        .and_then(Value::as_u64)
-                        .unwrap_or(0);
-                    let total_down = conns_val
-                        .get("downloadTotal")
-                        .and_then(Value::as_u64)
-                        .unwrap_or(0);
-                    let active_conns = conns_val
-                        .get("connections")
-                        .and_then(Value::as_array)
-                        .map(Vec::len)
-                        .unwrap_or(0);
-
-                    let mut prev = self.prev_totals.lock().await;
-                    let (up_bps, down_bps) = if let Some(base) = prev.as_ref()
-                        && base.pid == pid_opt
-                    {
-                        let elapsed = sampled_at.saturating_duration_since(base.sampled_at);
-                        (
-                            compute_rate_bps(base.total_up, total_up, elapsed),
-                            compute_rate_bps(base.total_down, total_down, elapsed),
-                        )
-                    } else {
-                        (0, 0)
-                    };
-                    *prev = Some(TrafficSampleBaseline {
-                        pid: pid_opt,
-                        total_up,
-                        total_down,
-                        sampled_at,
-                    });
-                    ConnectionsSample::PollOk {
-                        total_up,
-                        total_down,
-                        active_conns,
-                        up_bps,
-                        down_bps,
-                    }
-                }
-                Err(_) => ConnectionsSample::PollErr,
-            }
+            let raw_res = self.clash_request_raw("GET", "/connections", None).await;
+            let sampled_at = TokioInstant::now();
+            let mut prev = self.prev_totals.lock().await;
+            Self::build_connections_sample_from_raw(raw_res, &mut prev, pid_opt, sampled_at)
         };
 
         let rss_bytes = pid_opt.map(sys_info::process_rss_bytes).unwrap_or(0);
@@ -6811,91 +7998,8 @@ impl CoreManager {
             live.core_uptime_secs = uptime_secs;
             live.core_rss_bytes = rss_bytes;
 
-            let (pt_up_bps, pt_down_bps) = match sample {
-                ConnectionsSample::Stopped => {
-                    live.core_identity = None;
-                    live.total_up_bps = 0;
-                    live.total_down_bps = 0;
-                    live.total_up_bytes = 0;
-                    live.total_down_bytes = 0;
-                    live.active_connections = 0;
-                    for dev in &mut live.lan_devices {
-                        dev.upload_bps = 0;
-                        dev.download_bps = 0;
-                        dev.active_sessions = 0;
-                    }
-                    (0, 0)
-                }
-                ConnectionsSample::PollOk {
-                    total_up,
-                    total_down,
-                    active_conns,
-                    up_bps,
-                    down_bps,
-                } => {
-                    live.total_up_bps = up_bps;
-                    live.total_down_bps = down_bps;
-                    live.total_up_bytes = total_up;
-                    live.total_down_bytes = total_down;
-                    live.active_connections = active_conns;
-                    (up_bps, down_bps)
-                }
-                ConnectionsSample::PollErr => {
-                    if pid_changed {
-                        live.total_up_bytes = 0;
-                        live.total_down_bytes = 0;
-                    }
-                    live.total_up_bps = 0;
-                    live.total_down_bps = 0;
-                    live.active_connections = 0;
-                    for dev in &mut live.lan_devices {
-                        dev.upload_bps = 0;
-                        dev.download_bps = 0;
-                        if pid_changed {
-                            dev.active_sessions = 0;
-                        }
-                    }
-                    (0, 0)
-                }
-                ConnectionsSample::IdleSkipped => {
-                    if pid_changed {
-                        live.total_up_bytes = 0;
-                        live.total_down_bytes = 0;
-                        live.active_connections = 0;
-                    }
-                    live.total_up_bps = 0;
-                    live.total_down_bps = 0;
-                    for dev in &mut live.lan_devices {
-                        dev.upload_bps = 0;
-                        dev.download_bps = 0;
-                        if pid_changed {
-                            dev.active_sessions = 0;
-                        }
-                    }
-                    (0, 0)
-                }
-                ConnectionsSample::BusySkipped {
-                    preserve_recent_bps,
-                } => {
-                    if pid_changed {
-                        live.total_up_bytes = 0;
-                        live.total_down_bytes = 0;
-                        live.active_connections = 0;
-                    }
-                    if !preserve_recent_bps {
-                        live.total_up_bps = 0;
-                        live.total_down_bps = 0;
-                        for dev in &mut live.lan_devices {
-                            dev.upload_bps = 0;
-                            dev.download_bps = 0;
-                            if pid_changed {
-                                dev.active_sessions = 0;
-                            }
-                        }
-                    }
-                    (live.total_up_bps, live.total_down_bps)
-                }
-            };
+            let (pt_up_bps, pt_down_bps) =
+                Self::apply_connections_sample(&mut live, sample, pid_changed);
 
             if live.throughput_history.len() >= MAX_THROUGHPUT_POINTS {
                 live.throughput_history.remove(0);
@@ -6927,16 +8031,21 @@ impl CoreManager {
                 transaction::promote_to_known_good(&self.state.lkg_path, &d).is_ok()
             };
             if promoted_ok {
-                let target_opt = if promoted_rev_id.trim().is_empty() {
-                    None
-                } else {
-                    Some(promoted_rev_id.as_str())
-                };
-                let _ = crate::config_history::mark_revision_status(
-                    target_opt,
-                    "working",
-                    "Проверен и подтверждён (LKG)",
-                );
+                #[cfg(feature = "config-history")]
+                {
+                    let target_opt = if promoted_rev_id.trim().is_empty() {
+                        None
+                    } else {
+                        Some(promoted_rev_id.as_str())
+                    };
+                    let _ = crate::config_history::mark_revision_status(
+                        target_opt,
+                        "working",
+                        "Проверен и подтверждён (LKG)",
+                    );
+                }
+                #[cfg(not(feature = "config-history"))]
+                let _ = &promoted_rev_id;
                 let mut live = self.state.live.write().await;
                 live.last_auto_rollback_reason.clear();
                 live.last_auto_rollback_ts = 0;
@@ -7065,7 +8174,7 @@ impl CoreManager {
                 }
             }
             if !core_alive && prev_core_pid.is_some() && !self.is_manually_stopped() {
-                let d_snap = self.state.data.read().await.clone();
+                let d_snap = self.state.data.read().await.network_stack_projection();
                 let _ = net_stack::hold_kill_switch(&d_snap).await;
             }
             crate::watchdog::check_and_repair_nft_drift_boxed(
@@ -7163,6 +8272,19 @@ fn encode_query_component(raw: &str) -> String {
         }
     }
     out
+}
+
+/// Build an awaited future inside this helper's own frame. Debug builds keep a
+/// permanent stack slot for every temporary of the calling poll frame, so a
+/// direct `.await` of the subscription/CLASH sub-futures would add ~210 KB to
+/// `refresh_subscription_source` — more than the 512 KB stacks CI test threads
+/// get via `RUST_MIN_STACK=524288`.
+fn boxed_fut<F, Fut>(make: F) -> std::pin::Pin<Box<Fut>>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future,
+{
+    Box::pin(make())
 }
 
 fn merge_sub_source_metadata(
@@ -7324,7 +8446,7 @@ fn is_terminal_subscription_fetch_error(msg: &str) -> bool {
         || lower.contains("тариф истек")
 }
 
-fn split_http_response_bytes(raw: &[u8]) -> (String, &[u8], u16) {
+pub(crate) fn split_http_response_bytes(raw: &[u8]) -> (String, &[u8], u16) {
     let mut rest = raw;
     let mut last_headers: &[u8] = &[];
     let find_subslice = |hay: &[u8], needle: &[u8]| -> Option<usize> {
@@ -7407,6 +8529,339 @@ fn subscription_info_for_source<'a>(listing: &'a Value, source_id: &str) -> Opti
 // Compare the source inputs captured before network I/O, not the fetched
 // metadata or the lossy node-reload fingerprint. This is a source-level
 // guard; it does not replace transaction-level concurrency control.
+#[derive(Clone)]
+struct MergedSubscriptionSourceSnapshot {
+    merged_subscription_ids: Vec<String>,
+    cached_nodes: Vec<crate::store::ParsedProxyNode>,
+}
+
+struct SubscriptionFetchResult {
+    id: String,
+    nodes: Vec<crate::store::ParsedProxyNode>,
+    last_fetch_err: Option<String>,
+    updated_src: Box<crate::store::OutboundSource>,
+}
+
+struct SubscriptionRefreshPlannedUpdate {
+    result: SubscriptionFetchResult,
+    last_updated_unix: i64,
+    last_error: String,
+}
+
+struct SubscriptionRefreshCommitPlan {
+    updates: Vec<SubscriptionRefreshPlannedUpdate>,
+    updated_sources: usize,
+    persist_needed: bool,
+    core_reload_needed: bool,
+}
+
+struct SubscriptionRefreshSnapshot {
+    sources: Vec<Box<crate::store::OutboundSource>>,
+    merged_sources: HashMap<String, MergedSubscriptionSourceSnapshot>,
+    section_proxy_ports: HashMap<String, u16>,
+    download_lists_via_proxy: bool,
+    download_lists_via_proxy_section: String,
+}
+
+type PlannedSubscriptionMemoryOnlyUpdate<'a> = (
+    usize,
+    &'a SubscriptionRefreshPlannedUpdate,
+    &'a crate::store::OutboundSource,
+    bool,
+);
+
+fn plan_subscription_memory_only_updates<'a>(
+    store: &crate::store::RouterStoreData,
+    snapshot: &'a SubscriptionRefreshSnapshot,
+    updates: &'a [SubscriptionRefreshPlannedUpdate],
+) -> Vec<PlannedSubscriptionMemoryOnlyUpdate<'a>> {
+    // Match each response to the exact source whose request produced it. An
+    // unrelated Store revision must not discard a valid telemetry-only refresh.
+    updates
+        .iter()
+        .filter_map(|update| {
+            let original = snapshot
+                .sources
+                .iter()
+                .find(|original| original.id == update.result.id)?;
+            let index = store.outbound_sources.iter().position(|source| {
+                source.id == update.result.id
+                    && source.source_type == "subscription"
+                    && subscription_request_unchanged(original.as_ref(), source)
+            })?;
+            let current = &store.outbound_sources[index];
+            let has_store_change = (current.last_updated_unix == original.last_updated_unix
+                && current.last_updated_unix != update.last_updated_unix)
+                || (current.sub_last_error == original.sub_last_error
+                    && current.sub_last_error != update.last_error)
+                || (current.sub_upload_bytes == original.sub_upload_bytes
+                    && current.sub_upload_bytes != update.result.updated_src.sub_upload_bytes)
+                || (current.sub_download_bytes == original.sub_download_bytes
+                    && current.sub_download_bytes != update.result.updated_src.sub_download_bytes)
+                || (current.sub_preferred_user_agent == original.sub_preferred_user_agent
+                    && current.sub_preferred_user_agent
+                        != update.result.updated_src.sub_preferred_user_agent);
+            Some((index, update, original.as_ref(), has_store_change))
+        })
+        .collect()
+}
+
+fn apply_subscription_memory_only_updates_plan(
+    store: &mut crate::store::RouterStoreData,
+    applicable: Vec<PlannedSubscriptionMemoryOnlyUpdate<'_>>,
+) -> (Vec<String>, bool) {
+    let mut attempted_ids = Vec::with_capacity(applicable.len());
+    let mut store_changed = false;
+    for (index, update, original, has_store_change) in applicable {
+        // A no-op response is still a completed attempt. The caller advances retry
+        // scheduling even when every telemetry field already has the returned value.
+        attempted_ids.push(update.result.id.clone());
+        if !has_store_change {
+            continue;
+        }
+
+        // Three-way merge: apply fetched telemetry only if no newer writer has
+        // changed that field since this request's snapshot was captured.
+        let source = &mut store.outbound_sources[index];
+        if source.last_updated_unix == original.last_updated_unix {
+            source.last_updated_unix = update.last_updated_unix;
+        }
+        if source.sub_last_error == original.sub_last_error {
+            source.sub_last_error.clone_from(&update.last_error);
+        }
+        if source.sub_upload_bytes == original.sub_upload_bytes {
+            source.sub_upload_bytes = update.result.updated_src.sub_upload_bytes;
+        }
+        if source.sub_download_bytes == original.sub_download_bytes {
+            source.sub_download_bytes = update.result.updated_src.sub_download_bytes;
+        }
+        if source.sub_preferred_user_agent == original.sub_preferred_user_agent {
+            source
+                .sub_preferred_user_agent
+                .clone_from(&update.result.updated_src.sub_preferred_user_agent);
+        }
+        store_changed = true;
+    }
+    (attempted_ids, store_changed)
+}
+
+fn apply_subscription_memory_only_updates(
+    store: &mut crate::store::StoreDataWriteGuard<'_>,
+    snapshot: &SubscriptionRefreshSnapshot,
+    updates: &[SubscriptionRefreshPlannedUpdate],
+) -> (Vec<String>, bool) {
+    // Preflight through Deref (shared access) first: DerefMut marks the guard as
+    // mutated even when the update plan contains only no-op telemetry.
+    let applicable = plan_subscription_memory_only_updates(store, snapshot, updates);
+    if !applicable
+        .iter()
+        .any(|(_, _, _, has_store_change)| *has_store_change)
+    {
+        return (
+            applicable
+                .into_iter()
+                .map(|(_, update, _, _)| update.result.id.clone())
+                .collect(),
+            false,
+        );
+    }
+
+    apply_subscription_memory_only_updates_plan(store, applicable)
+}
+
+fn build_subscription_refresh_commit_plan(
+    store: &crate::store::RouterStoreData,
+    snapshot: &SubscriptionRefreshSnapshot,
+    fetched_results: Vec<SubscriptionFetchResult>,
+    finish_ts: i64,
+) -> SubscriptionRefreshCommitPlan {
+    let mut updates = Vec::new();
+    let mut updated_sources = 0usize;
+    let mut persist_needed = false;
+    let mut core_reload_needed = false;
+
+    for result in fetched_results {
+        let Some(src) = store
+            .outbound_sources
+            .iter()
+            .find(|src| src.id == result.id && src.source_type == "subscription")
+        else {
+            continue;
+        };
+        // A request may have been in flight while its source was edited.
+        if !snapshot
+            .sources
+            .iter()
+            .any(|original| subscription_request_unchanged(original.as_ref(), src))
+        {
+            continue;
+        }
+
+        let static_meta_changed = src.sub_title != result.updated_src.sub_title
+            || src.sub_support_url != result.updated_src.sub_support_url
+            || src.sub_web_page_url != result.updated_src.sub_web_page_url
+            || src.sub_announce != result.updated_src.sub_announce
+            || src.sub_total_bytes != result.updated_src.sub_total_bytes
+            || src.sub_expire_unix != result.updated_src.sub_expire_unix
+            || src.sub_preferred_user_agent != result.updated_src.sub_preferred_user_agent
+            || (src.subscription_update_interval.trim().is_empty()
+                && !result
+                    .updated_src
+                    .subscription_update_interval
+                    .trim()
+                    .is_empty());
+        let has_nodes = !result.nodes.is_empty();
+        let nodes_changed = has_nodes && !nodes_materially_equal(&src.cached_nodes, &result.nodes);
+        if nodes_changed {
+            core_reload_needed = true;
+        }
+        if nodes_changed || static_meta_changed {
+            persist_needed = true;
+        }
+        if has_nodes {
+            updated_sources += 1;
+        }
+
+        let last_updated_unix = if has_nodes {
+            finish_ts
+        } else {
+            src.last_updated_unix
+        };
+        let last_error = if has_nodes {
+            String::new()
+        } else {
+            result
+                .last_fetch_err
+                .clone()
+                .unwrap_or_else(|| "Не удалось загрузить или разобрать узлы подписки".to_string())
+        };
+        updates.push(SubscriptionRefreshPlannedUpdate {
+            result,
+            last_updated_unix,
+            last_error,
+        });
+    }
+
+    SubscriptionRefreshCommitPlan {
+        updates,
+        updated_sources,
+        persist_needed,
+        core_reload_needed,
+    }
+}
+
+/// Copy only the fields used by the subscription fetch and stale-request guard.
+/// In particular, cached_nodes is intentionally omitted: merged dependencies
+/// carry their own node snapshot, and the selected source cache is read at commit.
+fn snapshot_subscription_source_for_refresh(
+    src: &crate::store::OutboundSource,
+) -> Box<crate::store::OutboundSource> {
+    Box::new(crate::store::OutboundSource {
+        id: src.id.clone(),
+        enabled: src.enabled,
+        source_type: src.source_type.clone(),
+        subscription_urls: src.subscription_urls.clone(),
+        merged_subscription_ids: src.merged_subscription_ids.clone(),
+        subscription_update_interval: src.subscription_update_interval.clone(),
+        subscription_update_jitter: src.subscription_update_jitter.clone(),
+        subscription_engine: src.subscription_engine.clone(),
+        subscription_insecure: src.subscription_insecure,
+        sub_title: src.sub_title.clone(),
+        sub_support_url: src.sub_support_url.clone(),
+        sub_web_page_url: src.sub_web_page_url.clone(),
+        sub_announce: src.sub_announce.clone(),
+        subscription_filter_include_keywords: src.subscription_filter_include_keywords.clone(),
+        subscription_filter_exclude_keywords: src.subscription_filter_exclude_keywords.clone(),
+        subscription_update_enabled: src.subscription_update_enabled,
+        download_via_proxy_enabled: src.download_via_proxy_enabled,
+        download_via_proxy_section: src.download_via_proxy_section.clone(),
+        auto_user_agent: src.auto_user_agent,
+        user_agent: src.user_agent.clone(),
+        auto_hwid: src.auto_hwid,
+        hwid: src.hwid.clone(),
+        custom_device_headers: src.custom_device_headers,
+        device_os: src.device_os.clone(),
+        ver_os: src.ver_os.clone(),
+        device_model: src.device_model.clone(),
+        device_locale: src.device_locale.clone(),
+        app_version: src.app_version.clone(),
+        accept_language: src.accept_language.clone(),
+        sub_preferred_user_agent: src.sub_preferred_user_agent.clone(),
+        sub_upload_bytes: src.sub_upload_bytes,
+        sub_download_bytes: src.sub_download_bytes,
+        sub_total_bytes: src.sub_total_bytes,
+        sub_expire_unix: src.sub_expire_unix,
+        ..Default::default()
+    })
+}
+
+fn build_subscription_refresh_snapshot(
+    store: &crate::store::RouterStoreData,
+    source_id: &str,
+) -> SubscriptionRefreshSnapshot {
+    let target_ids = resolve_subscription_target_ids(store, source_id);
+    let sources_by_id: HashMap<&str, &crate::store::OutboundSource> = store
+        .outbound_sources
+        .iter()
+        .map(|src| (src.id.as_str(), src))
+        .collect();
+    let sources: Vec<Box<crate::store::OutboundSource>> = store
+        .outbound_sources
+        .iter()
+        .filter(|src| {
+            src.source_type == "subscription"
+                && target_ids.as_ref().is_none_or(|ids| ids.contains(&src.id))
+        })
+        .map(snapshot_subscription_source_for_refresh)
+        .collect();
+
+    let mut pending_dependency_ids = Vec::new();
+    for src in &sources {
+        let has_entries = src
+            .subscription_urls
+            .iter()
+            .any(|raw| !CoreManager::strip_sub_entry_label(raw).is_empty());
+        if !has_entries {
+            pending_dependency_ids.extend(src.merged_subscription_ids.iter().cloned());
+        }
+    }
+
+    let mut visited = HashSet::new();
+    let mut merged_sources = HashMap::new();
+    while let Some(dep_id) = pending_dependency_ids.pop() {
+        if !visited.insert(dep_id.clone()) {
+            continue;
+        }
+        if let Some(dep_src) = sources_by_id.get(dep_id.as_str()) {
+            pending_dependency_ids.extend(dep_src.merged_subscription_ids.iter().cloned());
+            merged_sources.insert(
+                dep_src.id.clone(),
+                MergedSubscriptionSourceSnapshot {
+                    merged_subscription_ids: dep_src.merged_subscription_ids.clone(),
+                    cached_nodes: dep_src.cached_nodes.clone(),
+                },
+            );
+        }
+    }
+
+    let section_proxy_ports = store
+        .sections
+        .iter()
+        .filter(|section| {
+            section.enabled && section.mixed_proxy_enabled && section.mixed_proxy_port > 0
+        })
+        .map(|section| (section.id.clone(), section.mixed_proxy_port))
+        .collect();
+
+    SubscriptionRefreshSnapshot {
+        sources,
+        merged_sources,
+        section_proxy_ports,
+        download_lists_via_proxy: store.settings.download_lists_via_proxy,
+        download_lists_via_proxy_section: store.settings.download_lists_via_proxy_section.clone(),
+    }
+}
+
 fn subscription_request_unchanged(
     original: &crate::store::OutboundSource,
     current: &crate::store::OutboundSource,
@@ -7415,6 +8870,7 @@ fn subscription_request_unchanged(
         && original.source_type == current.source_type
         && original.enabled == current.enabled
         && original.subscription_urls == current.subscription_urls
+        && original.merged_subscription_ids == current.merged_subscription_ids
         && original.subscription_update_interval == current.subscription_update_interval
         && original.subscription_update_jitter == current.subscription_update_jitter
         && original.subscription_update_enabled == current.subscription_update_enabled
@@ -7631,15 +9087,23 @@ fn resolve_subscription_target_ids(
     if t.is_empty() || t.eq_ignore_ascii_case("all") || t == "*" {
         return None;
     }
-    if candidate.outbound_sources.iter().any(|s| s.id == t) {
-        return Some(HashSet::from([t.to_string()]));
+    if let Some(src) = candidate.outbound_sources.iter().find(|s| s.id == t) {
+        let mut ids = HashSet::from([src.id.clone()]);
+        for dep in &src.merged_subscription_ids {
+            ids.insert(dep.clone());
+        }
+        return Some(ids);
     }
     if let Some(src_ci) = candidate
         .outbound_sources
         .iter()
         .find(|s| s.id.eq_ignore_ascii_case(t))
     {
-        return Some(HashSet::from([src_ci.id.clone()]));
+        let mut ids = HashSet::from([src_ci.id.clone()]);
+        for dep in &src_ci.merged_subscription_ids {
+            ids.insert(dep.clone());
+        }
+        return Some(ids);
     }
     if let Some(sec) = candidate
         .sections
@@ -7688,6 +9152,33 @@ fn compute_subscription_jitter_offset(interval_secs: u64, raw_jitter: &str, seed
     }
     let span = max_jitter.saturating_mul(2).saturating_add(1);
     (hash % span) as i64 - max_jitter as i64
+}
+
+/// Whether an enabled subscription source is due for its next network check.
+/// `last_attempt` is the in-memory timestamp of the previous attempt, which
+/// keeps an unchanged body from being fetched again before the interval ends.
+fn subscription_source_is_due(
+    src: &crate::store::OutboundSource,
+    last_attempt: i64,
+    now: i64,
+) -> bool {
+    if !src.enabled
+        || src.source_type != "subscription"
+        || (src.subscription_urls.is_empty() && src.merged_subscription_ids.is_empty())
+        || !src.subscription_update_enabled
+    {
+        return false;
+    }
+    let base_interval = parse_subscription_interval_secs(&src.subscription_update_interval);
+    let jitter_offset =
+        compute_subscription_jitter_offset(base_interval, &src.subscription_update_jitter, &src.id);
+    let interval_secs = (base_interval as i64 + jitter_offset).max(300);
+    let effective_last = src.last_updated_unix.max(last_attempt);
+    if src.cached_nodes.is_empty() {
+        effective_last <= 0 || now.saturating_sub(effective_last) >= interval_secs.min(900)
+    } else {
+        effective_last <= 0 || now.saturating_sub(effective_last) >= interval_secs
+    }
 }
 
 fn read_inbound_port_from_config(config_path: &str, tag: &str) -> Option<u16> {
@@ -7772,6 +9263,518 @@ mod core_mgr_tests {
         assert!(subscription_info_for_source(&listing, "missing").is_none());
         assert!(subscription_info_for_source(&listing, "no_info").is_none());
         assert!(subscription_info_for_source(&json!({"providers": []}), "0").is_none());
+    }
+
+    #[tokio::test]
+    async fn rejected_legacy_binary_actions_preserve_existing_backups() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-rejected-binary-action-{}",
+            crate::crypto_gen::generate_hex(8)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let state = AppState::load_or_create(dir.join("store.json")).unwrap();
+        let binary = dir.join("core");
+        std::fs::write(&binary, b"previous").unwrap();
+        for component in ["tachyon", "tachyon-core"] {
+            crate::snapshots::backup_binary(&dir, component, &binary, "1.0.0").unwrap();
+        }
+        let backups = crate::snapshots::backups_dir(&dir);
+        let before: Vec<_> = ["tachyon", "tachyon-core"]
+            .into_iter()
+            .map(|component| {
+                let folder = backups.join(component);
+                (
+                    folder.clone(),
+                    std::fs::read(folder.join("binary")).unwrap(),
+                    std::fs::read(folder.join("meta.json")).unwrap(),
+                )
+            })
+            .collect();
+
+        std::fs::write(&binary, b"installed").unwrap();
+        {
+            let mut data = state.data.write().await;
+            data.settings.core_bin_path = binary.to_string_lossy().into_owned();
+            data.settings.component_backup_enabled = true;
+        }
+        let core = CoreManager::new(Arc::clone(&state));
+        for component in ["tachyon", "tachyon-core", "sing_box", "sing-box"] {
+            for action in ["update", "install", "reinstall"] {
+                let result = boxed_fut(|| core.component_action(component, action, None)).await;
+                assert_eq!(result["ok"], false);
+                assert!(
+                    result["result"]["message"]
+                        .as_str()
+                        .is_some_and(|msg| msg.contains("updater"))
+                );
+            }
+        }
+        for (folder, binary_bytes, meta_bytes) in before {
+            assert_eq!(std::fs::read(folder.join("binary")).unwrap(), binary_bytes);
+            assert_eq!(std::fs::read(folder.join("meta.json")).unwrap(), meta_bytes);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn refresh_subscription_source_parses_single_node_local_file() {
+        let _test_uci_guard = crate::ubus_bridge::test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon_sub_local_file_{}_{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let sub_path = dir.join("one.txt");
+        std::fs::write(
+            &sub_path,
+            "vless://11111111-1111-1111-1111-111111111111@198.51.100.1:443?security=reality&sni=example.com&fp=chrome&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&sid=abcd&type=tcp&flow=xtls-rprx-vision#Denmark%20Node%201",
+        )
+        .expect("write subscription file");
+
+        let store_path = dir.join("store.json");
+        let state = AppState::load_or_create(&store_path).expect("load store");
+        {
+            let mut d = state.data.write().await;
+            d.settings.core_config_path =
+                dir.join("core-config.json").to_string_lossy().into_owned();
+            d.settings.core_bin_path = dir.join("no-such-core").to_string_lossy().into_owned();
+            d.outbound_sources.push(crate::store::OutboundSource {
+                id: "sub_local_file".to_string(),
+                enabled: true,
+                source_type: "subscription".to_string(),
+                subscription_urls: vec![sub_path.to_string_lossy().into_owned()],
+                ..Default::default()
+            });
+        }
+        let core = CoreManager::new(Arc::clone(&state));
+        boxed_fut(|| core.refresh_subscription_source("sub_local_file"))
+            .await
+            .expect("refresh");
+        {
+            let d = state.data.read().await;
+            let src = d
+                .outbound_sources
+                .iter()
+                .find(|s| s.id == "sub_local_file")
+                .expect("source present");
+            assert_eq!(
+                src.cached_nodes.len(),
+                1,
+                "single-node local subscription file must be cached, last_error={:?}",
+                src.sub_last_error
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn subscription_due_respects_interval_and_empty_cache_retry() {
+        let mut src = crate::store::OutboundSource {
+            id: "sub_due".to_string(),
+            enabled: true,
+            subscription_update_enabled: true,
+            source_type: "subscription".to_string(),
+            subscription_urls: vec!["https://example.org/sub".to_string()],
+            subscription_update_interval: "1h".to_string(),
+            last_updated_unix: 1_000,
+            ..Default::default()
+        };
+        // No cached nodes: the retry window is capped at 15 minutes.
+        assert!(!subscription_source_is_due(&src, 0, 1_899));
+        assert!(subscription_source_is_due(&src, 0, 1_900));
+
+        src.cached_nodes.push(ParsedProxyNode {
+            tag: "node".to_string(),
+            ..Default::default()
+        });
+        assert!(!subscription_source_is_due(&src, 0, 4_599));
+        assert!(subscription_source_is_due(&src, 0, 4_600));
+        // A completed attempt brings the source back under the interval even
+        // when the body did not change.
+        assert!(!subscription_source_is_due(&src, 4_600, 4_601));
+
+        src.subscription_update_enabled = false;
+        assert!(!subscription_source_is_due(&src, 0, 100_000));
+    }
+
+    #[tokio::test]
+    async fn refresh_due_subscriptions_prunes_retired_attempts() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon_subscription_retired_{}_{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("store.json")).expect("load store");
+        {
+            let mut data = state.data.write().await;
+            data.outbound_sources = vec![
+                crate::store::OutboundSource {
+                    id: "disabled".into(),
+                    source_type: "subscription".into(),
+                    enabled: false,
+                    ..Default::default()
+                },
+                crate::store::OutboundSource {
+                    id: "converted".into(),
+                    source_type: "proxy_links".into(),
+                    ..Default::default()
+                },
+            ];
+        }
+        let core = CoreManager::new(Arc::clone(&state));
+        {
+            let mut attempts = core.sub_last_attempt.lock().await;
+            attempts.insert("disabled".into(), 100);
+            attempts.insert("converted".into(), 200);
+            attempts.insert("deleted".into(), 300);
+        }
+
+        assert_eq!(core.refresh_due_subscriptions(None).await.unwrap(), 0);
+        {
+            let attempts = core.sub_last_attempt.lock().await;
+            assert_eq!(attempts.len(), 1);
+            assert_eq!(attempts.get("disabled"), Some(&100));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn subscription_refresh_plan_skips_full_store_persistence_for_telemetry_only_updates() {
+        let node = ParsedProxyNode {
+            tag: "cached-node".to_string(),
+            ..Default::default()
+        };
+        let source = crate::store::OutboundSource {
+            id: "sub-main".to_string(),
+            enabled: true,
+            source_type: "subscription".to_string(),
+            subscription_urls: vec!["https://example.org/sub".to_string()],
+            subscription_update_enabled: true,
+            sub_upload_bytes: 10,
+            sub_download_bytes: 20,
+            cached_nodes: vec![node.clone()],
+            ..Default::default()
+        };
+        let mut store = crate::store::RouterStoreData::default();
+        store.outbound_sources.push(source.clone());
+        let snapshot = build_subscription_refresh_snapshot(&store, "sub-main");
+        let mut updated_src = Box::new(source.clone());
+        updated_src.sub_upload_bytes = 100;
+        updated_src.sub_download_bytes = 200;
+
+        let plan = build_subscription_refresh_commit_plan(
+            &store,
+            &snapshot,
+            vec![SubscriptionFetchResult {
+                id: "sub-main".to_string(),
+                nodes: vec![node.clone()],
+                last_fetch_err: None,
+                updated_src,
+            }],
+            9_999,
+        );
+
+        assert!(!plan.persist_needed);
+        assert!(!plan.core_reload_needed);
+        assert_eq!(plan.updated_sources, 1);
+        assert_eq!(plan.updates.len(), 1);
+        assert_eq!(plan.updates[0].last_updated_unix, 9_999);
+        assert!(plan.updates[0].last_error.is_empty());
+
+        let mut metadata_src = Box::new(source.clone());
+        metadata_src.sub_total_bytes = 300;
+        let metadata_plan = build_subscription_refresh_commit_plan(
+            &store,
+            &snapshot,
+            vec![SubscriptionFetchResult {
+                id: "sub-main".to_string(),
+                nodes: vec![node.clone()],
+                last_fetch_err: None,
+                updated_src: metadata_src,
+            }],
+            10_000,
+        );
+        assert!(metadata_plan.persist_needed);
+        assert!(!metadata_plan.core_reload_needed);
+
+        let mut changed_node = node.clone();
+        changed_node.tag = "updated-node".to_string();
+        let node_plan = build_subscription_refresh_commit_plan(
+            &store,
+            &snapshot,
+            vec![SubscriptionFetchResult {
+                id: "sub-main".to_string(),
+                nodes: vec![changed_node],
+                last_fetch_err: None,
+                updated_src: Box::new(source),
+            }],
+            10_001,
+        );
+        assert!(node_plan.persist_needed);
+        assert!(node_plan.core_reload_needed);
+    }
+
+    #[tokio::test]
+    async fn subscription_memory_only_updates_merge_unrelated_changes_and_skip_stale_sources() {
+        let node = ParsedProxyNode {
+            tag: "cached-node".to_string(),
+            ..Default::default()
+        };
+        let source = crate::store::OutboundSource {
+            id: "sub-main".to_string(),
+            enabled: true,
+            source_type: "subscription".to_string(),
+            subscription_urls: vec!["https://example.org/sub".to_string()],
+            subscription_update_enabled: true,
+            sub_upload_bytes: 10,
+            sub_download_bytes: 20,
+            cached_nodes: vec![node.clone()],
+            ..Default::default()
+        };
+        let store = crate::store::RouterStoreData {
+            outbound_sources: vec![source.clone()],
+            base_revision: 10,
+            ..Default::default()
+        };
+        let snapshot = build_subscription_refresh_snapshot(&store, "sub-main");
+        let mut updated_src = Box::new(source.clone());
+        updated_src.sub_upload_bytes = 100;
+        updated_src.sub_download_bytes = 200;
+
+        let plan = build_subscription_refresh_commit_plan(
+            &store,
+            &snapshot,
+            vec![SubscriptionFetchResult {
+                id: "sub-main".to_string(),
+                nodes: vec![node.clone()],
+                last_fetch_err: None,
+                updated_src,
+            }],
+            9_999,
+        );
+        assert!(!plan.persist_needed);
+
+        let mut concurrent_store = store.clone();
+        concurrent_store.settings.listen_port = 1081;
+        concurrent_store.outbound_sources[0].sub_upload_bytes = 500;
+        concurrent_store.outbound_sources[0].sub_download_bytes = 600;
+        concurrent_store.outbound_sources[0].sub_last_error = "newer concurrent status".to_string();
+        let concurrent_lock = crate::store::StoreDataLock::new(concurrent_store);
+        let mut concurrent_guard = concurrent_lock.write().await;
+
+        let (attempted, store_changed) =
+            apply_subscription_memory_only_updates(&mut concurrent_guard, &snapshot, &plan.updates);
+        assert_eq!(attempted, vec!["sub-main".to_string()]);
+        assert!(store_changed);
+        assert_eq!(concurrent_guard.settings.listen_port, 1081);
+        assert_eq!(concurrent_guard.outbound_sources[0].sub_upload_bytes, 500);
+        assert_eq!(concurrent_guard.outbound_sources[0].sub_download_bytes, 600);
+        assert_eq!(
+            concurrent_guard.outbound_sources[0].sub_last_error,
+            "newer concurrent status"
+        );
+        assert_eq!(
+            concurrent_guard.outbound_sources[0].last_updated_unix,
+            9_999
+        );
+
+        let mut edited_store = store.clone();
+        edited_store.outbound_sources[0].subscription_urls =
+            vec!["https://example.net/edited".to_string()];
+        let edited_lock = crate::store::StoreDataLock::new(edited_store);
+        let mut edited_guard = edited_lock.write().await;
+        let (skipped, store_changed) =
+            apply_subscription_memory_only_updates(&mut edited_guard, &snapshot, &plan.updates);
+        assert!(skipped.is_empty());
+        assert!(!store_changed);
+        assert_eq!(
+            edited_guard.outbound_sources[0].sub_upload_bytes,
+            source.sub_upload_bytes
+        );
+
+        let removed_snapshot = build_subscription_refresh_snapshot(&store, "removed-source");
+        let removed_plan = build_subscription_refresh_commit_plan(
+            &store,
+            &removed_snapshot,
+            vec![SubscriptionFetchResult {
+                id: "removed-source".to_string(),
+                nodes: vec![node],
+                last_fetch_err: None,
+                updated_src: Box::new(source),
+            }],
+            10_000,
+        );
+        assert!(removed_plan.updates.is_empty());
+        let (removed_attempts, store_changed) = apply_subscription_memory_only_updates(
+            &mut concurrent_guard,
+            &removed_snapshot,
+            &removed_plan.updates,
+        );
+        assert!(removed_attempts.is_empty());
+        assert!(!store_changed);
+    }
+
+    #[test]
+    fn subscription_refresh_snapshot_keeps_only_fetch_inputs_and_merge_dependencies() {
+        let cached_node = ParsedProxyNode {
+            tag: "cached-node".to_string(),
+            ..Default::default()
+        };
+        let mut store = crate::store::RouterStoreData::default();
+        store.settings.download_lists_via_proxy = true;
+        store.settings.download_lists_via_proxy_section = "main".to_string();
+        store.sections.push(crate::store::RoutingSection {
+            id: "main".to_string(),
+            enabled: true,
+            mixed_proxy_enabled: true,
+            mixed_proxy_port: 7890,
+            ..Default::default()
+        });
+        store.outbound_sources = vec![
+            crate::store::OutboundSource {
+                id: "sub-main".to_string(),
+                enabled: true,
+                source_type: "subscription".to_string(),
+                merged_subscription_ids: vec!["dep-a".to_string()],
+                subscription_update_interval: "6h".to_string(),
+                subscription_update_jitter: "10%".to_string(),
+                subscription_engine: "tachyon-core".to_string(),
+                subscription_insecure: true,
+                sub_title: "Subscription".to_string(),
+                sub_support_url: "https://example.org/support".to_string(),
+                sub_web_page_url: "https://example.org".to_string(),
+                sub_announce: "Notice".to_string(),
+                subscription_filter_include_keywords: vec!["keep".to_string()],
+                subscription_filter_exclude_keywords: vec!["drop".to_string()],
+                subscription_update_enabled: true,
+                download_via_proxy_enabled: true,
+                download_via_proxy_section: "main".to_string(),
+                auto_user_agent: false,
+                user_agent: "custom-agent".to_string(),
+                auto_hwid: true,
+                hwid: "test-hwid".to_string(),
+                custom_device_headers: true,
+                device_os: "linux".to_string(),
+                ver_os: "1".to_string(),
+                device_model: "router".to_string(),
+                device_locale: "en".to_string(),
+                app_version: "2".to_string(),
+                accept_language: "en-US".to_string(),
+                sub_preferred_user_agent: "preferred-agent".to_string(),
+                sub_upload_bytes: 1,
+                sub_download_bytes: 2,
+                sub_total_bytes: 3,
+                sub_expire_unix: 4,
+                cached_nodes: vec![cached_node.clone()],
+                ..Default::default()
+            },
+            crate::store::OutboundSource {
+                id: "dep-a".to_string(),
+                source_type: "proxy_links".to_string(),
+                merged_subscription_ids: vec!["dep-b".to_string()],
+                cached_nodes: vec![cached_node.clone()],
+                ..Default::default()
+            },
+            crate::store::OutboundSource {
+                id: "dep-b".to_string(),
+                source_type: "proxy_links".to_string(),
+                cached_nodes: vec![cached_node.clone()],
+                ..Default::default()
+            },
+            crate::store::OutboundSource {
+                id: "unrelated".to_string(),
+                source_type: "proxy_links".to_string(),
+                cached_nodes: vec![cached_node],
+                ..Default::default()
+            },
+        ];
+
+        let snapshot = build_subscription_refresh_snapshot(&store, "sub-main");
+        assert_eq!(snapshot.sources.len(), 1);
+        assert_eq!(snapshot.sources[0].id, "sub-main");
+        assert!(snapshot.sources[0].cached_nodes.is_empty());
+        assert!(subscription_request_unchanged(
+            snapshot.sources[0].as_ref(),
+            &store.outbound_sources[0]
+        ));
+        assert_eq!(snapshot.merged_sources.len(), 2);
+        assert_eq!(snapshot.merged_sources["dep-a"].cached_nodes.len(), 1);
+        assert_eq!(snapshot.merged_sources["dep-b"].cached_nodes.len(), 1);
+        assert!(!snapshot.merged_sources.contains_key("unrelated"));
+        assert_eq!(snapshot.section_proxy_ports.get("main"), Some(&7890));
+        assert!(snapshot.download_lists_via_proxy);
+        assert_eq!(snapshot.download_lists_via_proxy_section, "main");
+
+        let mut edited = store.outbound_sources[0].clone();
+        edited.user_agent = "changed-agent".to_string();
+        assert!(!subscription_request_unchanged(
+            snapshot.sources[0].as_ref(),
+            &edited
+        ));
+    }
+
+    #[tokio::test]
+    async fn refresh_due_subscriptions_skips_source_refreshed_while_waiting_for_lock() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon_sub_due_lock_{}_{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let sub_path = dir.join("one.txt");
+        std::fs::write(
+            &sub_path,
+            "vless://11111111-1111-1111-1111-111111111111@198.51.100.1:443?security=reality&sni=example.com&fp=chrome&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&sid=abcd&type=tcp&flow=xtls-rprx-vision#Denmark%20Node%201",
+        )
+        .expect("write subscription file");
+
+        let store_path = dir.join("store.json");
+        let state = AppState::load_or_create(&store_path).expect("load store");
+        {
+            let mut d = state.data.write().await;
+            d.settings.core_config_path =
+                dir.join("core-config.json").to_string_lossy().into_owned();
+            d.settings.core_bin_path = dir.join("no-such-core").to_string_lossy().into_owned();
+            d.outbound_sources.push(crate::store::OutboundSource {
+                id: "sub_wait".to_string(),
+                enabled: true,
+                source_type: "subscription".to_string(),
+                subscription_urls: vec![sub_path.to_string_lossy().into_owned()],
+                subscription_update_enabled: true,
+                subscription_update_interval: "1h".to_string(),
+                last_updated_unix: unix_now_secs().saturating_sub(7_200),
+                cached_nodes: vec![ParsedProxyNode {
+                    tag: "cached".to_string(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            });
+        }
+        let core = CoreManager::new(Arc::clone(&state));
+
+        let guard = core.sub_refresh_lock.lock().await;
+        let task = tokio::spawn({
+            let core = Arc::clone(&core);
+            async move { core.refresh_due_subscriptions(None).await }
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        // Simulate a concurrent tick that finished its refresh while this one
+        // was waiting for the lock.
+        {
+            let mut d = state.data.write().await;
+            if let Some(src) = d.outbound_sources.iter_mut().find(|s| s.id == "sub_wait") {
+                src.last_updated_unix = unix_now_secs();
+            }
+        }
+        drop(guard);
+
+        let updated = task.await.expect("join").expect("refresh_due");
+        assert_eq!(
+            updated, 0,
+            "a source refreshed while another tick waited for the lock must not be fetched twice"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -7895,6 +9898,8 @@ mod core_mgr_tests {
         put_in_flight: std::sync::atomic::AtomicUsize,
         put_max_in_flight: std::sync::atomic::AtomicUsize,
         put_delay: Duration,
+        delay_batch_available: AtomicBool,
+        delay_single_hits: std::sync::atomic::AtomicUsize,
     }
 
     async fn spawn_test_mock_clash_server(
@@ -7950,6 +9955,26 @@ mod core_mgr_tests {
                             "connections": connections
                         })
                         .to_string()
+                    } else if method == "POST" && path == "/tachyon/delay-batch" {
+                        if mock.delay_batch_available.load(Ordering::SeqCst) {
+                            json!({
+                                "results": {
+                                    "NodeA": {"delay": 12},
+                                    "NodeB": {"delay": 0},
+                                    "Unexpected": {"delay": 5}
+                                }
+                            })
+                            .to_string()
+                        } else {
+                            "{}".to_string()
+                        }
+                    } else if method == "GET" && path.starts_with("/proxies/") {
+                        mock.delay_single_hits.fetch_add(1, Ordering::SeqCst);
+                        if path.starts_with("/proxies/NodeA/delay?") {
+                            json!({"delay": 34}).to_string()
+                        } else {
+                            "{}".to_string()
+                        }
                     } else if method == "GET" && path == "/tachyon/devices" {
                         mock.dev_hits
                             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -8002,6 +10027,143 @@ mod core_mgr_tests {
             .expect("spawn dummy long-lived child")
     }
 
+    #[test]
+    fn lkg_rollback_response_rejects_commit_failure() {
+        let response = CoreManager::lkg_rollback_response(
+            "tachyon",
+            Err(anyhow::anyhow!("validation failed")),
+            None,
+        );
+        assert_eq!(response["ok"], false);
+        assert_eq!(response["changed"], false);
+        assert_eq!(response["commit_succeeded"], false);
+        assert_eq!(response["rollback_confirmed"], true);
+        assert_eq!(response["stage"], "commit");
+        assert!(
+            response["error"]
+                .as_str()
+                .is_some_and(|message| message.contains("validation failed"))
+        );
+    }
+
+    #[test]
+    fn lkg_rollback_response_reports_unknown_state_when_persistence_rollback_fails() {
+        let response = CoreManager::lkg_rollback_response(
+            "tachyon",
+            Err(anyhow::anyhow!(
+                "Transaction commit failed writing core config: disk error; store rollback failed: read-only filesystem"
+            )),
+            None,
+        );
+        assert_eq!(response["ok"], false);
+        assert!(response["changed"].is_null());
+        assert_eq!(response["commit_succeeded"], false);
+        assert_eq!(response["rollback_confirmed"], false);
+        assert_eq!(response["stage"], "commit_rollback");
+    }
+
+    #[test]
+    fn lkg_rollback_response_rejects_apply_failure_after_commit() {
+        let response = CoreManager::lkg_rollback_response(
+            "tachyon",
+            Ok(()),
+            Some(Err(anyhow::anyhow!("core binary missing"))),
+        );
+        assert_eq!(response["ok"], false);
+        assert_eq!(response["changed"], true);
+        assert_eq!(response["commit_succeeded"], true);
+        assert_eq!(response["applied"], false);
+        assert_eq!(response["stage"], "apply");
+        assert!(
+            response["error"]
+                .as_str()
+                .is_some_and(|message| message.contains("core binary missing"))
+        );
+    }
+
+    #[test]
+    fn lkg_rollback_response_succeeds_only_after_commit_and_apply() {
+        let response = CoreManager::lkg_rollback_response("tachyon", Ok(()), Some(Ok(())));
+        assert_eq!(response["ok"], true);
+        assert_eq!(response["changed"], true);
+        assert_eq!(response["commit_succeeded"], true);
+        assert_eq!(response["applied"], true);
+    }
+
+    #[test]
+    fn lkg_rollback_response_rejects_missing_apply_receipt() {
+        let response = CoreManager::lkg_rollback_response("tachyon", Ok(()), None);
+        assert_eq!(response["ok"], false);
+        assert_eq!(response["changed"], true);
+        assert_eq!(response["commit_succeeded"], true);
+        assert_eq!(response["applied"], false);
+    }
+
+    #[tokio::test]
+    async fn test_native_url_probe_preserves_missing_results_and_api_fallback() {
+        let mock = Arc::new(MockClashState::default());
+        mock.delay_batch_available.store(true, Ordering::SeqCst);
+        let (port, server) = spawn_test_mock_clash_server(Arc::clone(&mock)).await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon_native_url_probe_{}_{:08x}",
+            std::process::id(),
+            rand::random::<u32>()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg = dir.join("core-cfg.json");
+        std::fs::write(
+            &cfg,
+            json!({
+                "experimental": {
+                    "clash_api": {
+                        "external_controller": format!("127.0.0.1:{port}"),
+                        "secret": ""
+                    }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let state = AppState::load_or_create(dir.join("store.json")).unwrap();
+        {
+            let mut d = state.data.write().await;
+            d.settings.clash_api_addr = format!("127.0.0.1:{port}");
+            d.settings.clash_api_secret.clear();
+            d.settings.core_config_path = cfg.to_string_lossy().to_string();
+        }
+        let mgr = CoreManager::new(Arc::clone(&state));
+        let targets = vec!["NodeA".into(), "NodeB".into(), "Missing".into()];
+        let delays = mgr
+            .probe_outbound_url_delays(&targets, "https://example.invalid/", 1000)
+            .await;
+        assert_eq!(
+            delays,
+            HashMap::from([
+                ("NodeA".to_string(), Some(12)),
+                ("NodeB".to_string(), None),
+                ("Missing".to_string(), None),
+            ])
+        );
+        assert_eq!(mock.delay_single_hits.load(Ordering::SeqCst), 0);
+
+        mock.delay_batch_available.store(false, Ordering::SeqCst);
+        let fallback = mgr
+            .probe_outbound_url_delays(&targets, "https://example.invalid/", 1000)
+            .await;
+        assert_eq!(
+            fallback,
+            HashMap::from([
+                ("NodeA".to_string(), Some(34)),
+                ("NodeB".to_string(), None),
+                ("Missing".to_string(), None),
+            ])
+        );
+        assert_eq!(mock.delay_single_hits.load(Ordering::SeqCst), 3);
+        assert!(state.live.read().await.node_latencies_ms.is_empty());
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[tokio::test]
     async fn test_telemetry_interval_uses_missed_tick_behavior_skip_and_rate_math() {
         let prod_iv = telemetry_poll_interval();
@@ -8010,15 +10172,29 @@ mod core_mgr_tests {
             tokio::time::MissedTickBehavior::Skip
         );
 
-        let mut iv = telemetry_poll_interval_with(Duration::from_millis(80));
-        iv.tick().await;
-        // Miss >3 periods while busy: Skip must drop missed ticks instead of bursting.
+        let period = Duration::from_millis(80);
+        let mut iv = telemetry_poll_interval_with(period);
+        let t1 = iv.tick().await;
+        // Miss >3 periods while busy: the late poll falls back to the missed
+        // grid slot, and the next poll waits for a FUTURE boundary instead of
+        // replaying the remaining missed slots (no catch-up burst).
         tokio::time::sleep(Duration::from_millis(260)).await;
-        iv.tick().await;
-        let burst = tokio::time::timeout(Duration::from_millis(25), iv.tick()).await;
-        assert!(burst.is_err(), "expected Skip behavior to suppress burst");
-        let next = tokio::time::timeout(Duration::from_millis(160), iv.tick()).await;
-        assert!(next.is_ok(), "expected next tick after one period");
+        let t2 = iv.tick().await;
+        assert_eq!(
+            t2.duration_since(t1),
+            period,
+            "late poll must return exactly one missed slot"
+        );
+        let polled_at = tokio::time::Instant::now();
+        let t3 = iv.tick().await;
+        assert!(
+            t3.duration_since(t2).as_millis() % period.as_millis() == 0,
+            "ticks must stay on the grid"
+        );
+        assert!(
+            t3 >= polled_at,
+            "Skip must wait for a future boundary, not replay stale slots"
+        );
 
         assert_eq!(compute_rate_bps(1000, 7000, Duration::from_secs(6)), 1000);
         assert_eq!(compute_rate_bps(1000, 500, Duration::from_secs(3)), 0);
@@ -8408,7 +10584,7 @@ mod core_mgr_tests {
             Some("77.88.8.8:53".parse().unwrap())
         );
 
-        let pkt = crate::diagnostics::build_dns_query_packet("sub.skytunnel.pw", 1)
+        let pkt = crate::dns_packet::build_dns_query_packet("sub.skytunnel.pw", 1)
             .expect("dns query packet");
         assert!(pkt.len() > 20);
         // Simulate FakeIP vs Real IP response rejection
@@ -8425,7 +10601,7 @@ mod core_mgr_tests {
             198, 18, 0, 7, // FakeIP
         ]);
         let (is_fake, ip, rcode) =
-            crate::diagnostics::parse_dns_fakeip_response(&fake_resp, "198.18.0.0/15", "fc00::/18");
+            crate::dns_packet::parse_dns_fakeip_response(&fake_resp, "198.18.0.0/15", "fc00::/18");
         assert_eq!(rcode, 0);
         assert!(is_fake);
         assert_eq!(ip, "198.18.0.7");
@@ -8620,6 +10796,7 @@ mod core_mgr_tests {
         assert!(nodes_materially_equal(&parsed, &parsed_reordered));
     }
 
+    #[cfg(feature = "config-history")]
     #[tokio::test]
     async fn test_auto_rollback_marks_failed_revision_and_restores_working_config() {
         #[inline(never)]
@@ -9611,6 +11788,142 @@ mod core_mgr_tests {
         );
     }
 
+    #[test]
+    fn adopt_runtime_selector_state_takes_selection_from_core_runtime() {
+        // External PUT /proxies/sel-* changed only the Core runtime; the store
+        // still holds the old tag. Apply must adopt the runtime value instead
+        // of regenerating the config with the stale one.
+        let mut d = crate::store::RouterStoreData::default();
+        d.sections.clear();
+        d.sections.push(crate::store::RoutingSection {
+            id: "Main".to_string(),
+            enabled: true,
+            active_selected_tag: "OldNode".to_string(),
+            ..Default::default()
+        });
+        d.sections.push(crate::store::RoutingSection {
+            id: "Off".to_string(),
+            enabled: false,
+            active_selected_tag: "KeepMe".to_string(),
+            ..Default::default()
+        });
+        let proxies = json!({
+            "proxies": {
+                "sel-Main": { "type": "Selector", "now": "NewNode", "all": ["NewNode", "OldNode"] },
+                "sel-Off": { "type": "Selector", "now": "OtherNode", "all": ["OtherNode"] }
+            }
+        });
+
+        let changed = CoreManager::adopt_runtime_selector_state(&mut d, &proxies);
+        assert_eq!(
+            changed,
+            vec![("Main".to_string(), "NewNode".to_string())],
+            "enabled section must adopt the runtime selection"
+        );
+        assert_eq!(d.sections[0].active_selected_tag, "NewNode");
+        assert_eq!(
+            d.sections[1].active_selected_tag, "KeepMe",
+            "disabled sections must not be touched"
+        );
+
+        // No divergence -> no changes, no writes.
+        let again = CoreManager::adopt_runtime_selector_state(&mut d, &proxies);
+        assert!(again.is_empty(), "idempotent sync must report no changes");
+
+        // Non-selector groups and missing entries are ignored.
+        let not_selector = json!({"proxies": {"Main": {"type": "Fallback", "now": "X"}}});
+        let mut d2 = crate::store::RouterStoreData::default();
+        d2.sections.clear();
+        d2.sections.push(crate::store::RoutingSection {
+            id: "Main".to_string(),
+            enabled: true,
+            active_selected_tag: "OldNode".to_string(),
+            ..Default::default()
+        });
+        let unchanged = CoreManager::adopt_runtime_selector_state(&mut d2, &not_selector);
+        assert!(unchanged.is_empty());
+        assert_eq!(d2.sections[0].active_selected_tag, "OldNode");
+    }
+
+    #[test]
+    fn adopt_runtime_selector_state_ignores_stale_renamed_masque_tag() {
+        const PRIV1: &str = "MHcCAQEEIOd1qcwKASKZvJb1uDMVnmaIysWqdGoALfrCSnbKcuDIoAoGCCqGSM49AwEHoUQDQgAE2GhRYmZqGqYy6FMv1Lm8GFLFFP3wiGLd81r8+JguIDITzOL293GUkdrLQdBAdu43GY89iH40I/Me72aCh8GKQw==";
+        const PUB1: &str = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE2GhRYmZqGqYy6FMv1Lm8GFLFFP3wiGLd81r8+JguIDITzOL293GUkdrLQdBAdu43GY89iH40I/Me72aCh8GKQw==";
+        const PRIV2: &str = "MHcCAQEEIMNOrLCYlFD7TROC2drDrarmI6DnrLDCzqJJ7zYlIBGcoAoGCCqGSM49AwEHoUQDQgAEY2H4RoLQA0qtqxrrSYcx8OqFI6wpLm2ecrC/zRzftjh/tzMatJ3j8IcQ73OgGlz0/sxZIfAonBZ2FvKGDZwpxA==";
+        const PUB2: &str = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEY2H4RoLQA0qtqxrrSYcx8OqFI6wpLm2ecrC/zRzftjh/tzMatJ3j8IcQ73OgGlz0/sxZIfAonBZ2FvKGDZwpxA==";
+
+        let mk_entry = |name: &str, ip: &str, priv_k: &str, pub_k: &str| {
+            serde_json::json!({
+                "name": name,
+                "server": ip,
+                "server_port": 4443,
+                "profile": "cloudflare",
+                "private_key": priv_k,
+                "public_key": pub_k,
+                "ip": "172.16.0.2/32",
+                "mtu": 1280,
+                "vhttp": "auto"
+            })
+            .to_string()
+        };
+
+        let mut d = crate::store::RouterStoreData::default();
+        d.sections.clear();
+        d.outbound_sources.push(crate::store::OutboundSource {
+            id: "src_mq".to_string(),
+            enabled: true,
+            name: "MASQUE".to_string(),
+            source_type: "masque".to_string(),
+            masque_configs: vec![
+                mk_entry("Edge-AMS-Renamed", "162.159.198.1", PRIV1, PUB1),
+                mk_entry("warp-FRA", "162.159.198.2", PRIV2, PUB2),
+            ],
+            ..Default::default()
+        });
+        d.sections.push(crate::store::RoutingSection {
+            id: "Main".to_string(),
+            enabled: true,
+            action: "proxy".to_string(),
+            outbound_source_refs: vec!["src_mq".to_string()],
+            active_selected_tag: "Edge-AMS-Renamed".to_string(),
+            ..Default::default()
+        });
+
+        // Old running Core still reports the pre-rename tag "SingleScalar".
+        let stale_proxies = json!({
+            "proxies": {
+                "sel-Main": {
+                    "type": "Selector",
+                    "now": "SingleScalar",
+                    "all": ["SingleScalar", "warp-FRA"]
+                }
+            }
+        });
+        let changed = CoreManager::adopt_runtime_selector_state(&mut d, &stale_proxies);
+        assert!(
+            changed.is_empty(),
+            "stale pre-rename runtime tag must not overwrite renamed active_selected_tag"
+        );
+        assert_eq!(d.sections[0].active_selected_tag, "Edge-AMS-Renamed");
+
+        // When runtime reports a tag that actually exists in the new selector, adopt it normally.
+        let valid_proxies = json!({
+            "proxies": {
+                "sel-Main": {
+                    "type": "Selector",
+                    "now": "warp-FRA",
+                    "all": ["Edge-AMS-Renamed", "warp-FRA"]
+                }
+            }
+        });
+        let changed_valid = CoreManager::adopt_runtime_selector_state(&mut d, &valid_proxies);
+        assert_eq!(
+            changed_valid,
+            vec![("Main".to_string(), "warp-FRA".to_string())]
+        );
+        assert_eq!(d.sections[0].active_selected_tag, "warp-FRA");
+    }
+
     #[tokio::test]
     async fn test_clash_request_raw_and_restore_saved_selectors_skip_unready_or_unchanged() {
         let mock = Arc::new(MockClashState::default());
@@ -9909,5 +12222,808 @@ mod core_mgr_tests {
             "desired-old",
             "desired-new",
         ));
+    }
+
+    #[test]
+    fn test_parse_connections_summary_json_matches_value_dom_across_edge_cases() {
+        let reference = |raw: &str| -> Result<(u64, u64, usize), ()> {
+            let v: Value = serde_json::from_str(raw).map_err(|_| ())?;
+            Ok((
+                v.get("uploadTotal").and_then(Value::as_u64).unwrap_or(0),
+                v.get("downloadTotal").and_then(Value::as_u64).unwrap_or(0),
+                v.get("connections")
+                    .and_then(Value::as_array)
+                    .map(Vec::len)
+                    .unwrap_or(0),
+            ))
+        };
+
+        let samples = [
+            "",
+            "{",
+            "{\"uploadTotal\":12",
+            "null",
+            "[]",
+            "\"str\"",
+            "42",
+            "{}",
+            "{\"uploadTotal\":null,\"downloadTotal\":null,\"connections\":null}",
+            "{\"uploadTotal\":\"bad\",\"downloadTotal\":true,\"connections\":123}",
+            "{\"uploadTotal\":-5,\"downloadTotal\":12.5,\"connections\":{\"a\":1},\"extra\":[1,2]}",
+            "{\"uploadTotal\":100,\"uploadTotal\":555,\"downloadTotal\":200,\"downloadTotal\":777,\"connections\":[{\"id\":\"1\"},{\"id\":\"2\"}]}",
+            "{\"connections\":[{\"rule\":\"Кириллица 🛡️ \\\"quoted\\\" [brackets]\"}],\"downloadTotal\":999,\"uploadTotal\":111}",
+        ];
+        for raw in samples {
+            let got = try_parse_connections_summary_json(raw).map_err(|_| ());
+            let exp = reference(raw);
+            assert_eq!(got, exp, "differential mismatch on input: {raw}");
+            assert_eq!(
+                parse_connections_summary_json(raw),
+                exp.unwrap_or((0, 0, 0))
+            );
+        }
+
+        // Large 1000-connection synthetic payload differential check
+        let mut big = String::from(
+            "{\"uploadTotal\":123456789,\"downloadTotal\":987654321,\"connections\":[",
+        );
+        for i in 0..1000 {
+            if i > 0 {
+                big.push(',');
+            }
+            big.push_str(&format!(
+                "{{\"id\":\"c-{i}\",\"chains\":[\"sec_000\"],\"metadata\":{{\"host\":\"h-{i}.example\",\"port\":\"443\"}}}}"
+            ));
+        }
+        big.push_str("]}");
+        assert_eq!(
+            try_parse_connections_summary_json(&big).expect("1000-conn parse"),
+            reference(&big).expect("1000-conn reference")
+        );
+    }
+
+    #[test]
+    fn test_malformed_connections_json_triggers_poll_err_and_preserves_totals_downstream() {
+        let t0 = TokioInstant::now();
+        let mut prev = None;
+        let mut live = crate::store::LiveTelemetry::default();
+        live.lan_devices.push(crate::sys_info::LanDevice {
+            ip: "192.168.1.10".into(),
+            upload_bps: 111,
+            download_bps: 222,
+            active_sessions: 3,
+            ..Default::default()
+        });
+
+        let ok1 = CoreManager::build_connections_sample_from_raw(
+            Ok(
+                "{\"uploadTotal\":1000,\"downloadTotal\":2000,\"connections\":[{\"id\":\"1\"}]}"
+                    .into(),
+            ),
+            &mut prev,
+            Some(42),
+            t0,
+        );
+        CoreManager::apply_connections_sample(&mut live, ok1, false);
+        assert_eq!(live.total_up_bytes, 1000);
+        assert_eq!(live.total_down_bytes, 2000);
+        assert_eq!(live.active_connections, 1);
+
+        // Malformed or empty 200 OK body must produce PollErr, zero instantaneous bps, and retain
+        // cumulative counters & prev_totals baseline for the next valid sample.
+        for bad in ["", "{\"uploadTotal\":12"] {
+            let err_sample = CoreManager::build_connections_sample_from_raw(
+                Ok(bad.to_string()),
+                &mut prev,
+                Some(42),
+                t0 + Duration::from_secs(1),
+            );
+            assert_eq!(err_sample, ConnectionsSample::PollErr);
+            let pts = CoreManager::apply_connections_sample(&mut live, err_sample, false);
+            assert_eq!(pts, (0, 0));
+            assert_eq!(live.total_up_bytes, 1000);
+            assert_eq!(live.total_down_bytes, 2000);
+            assert_eq!(live.total_up_bps, 0);
+            assert_eq!(live.total_down_bps, 0);
+            assert_eq!(live.active_connections, 0);
+            assert_eq!(live.lan_devices[0].upload_bps, 0);
+            assert_eq!(live.lan_devices[0].download_bps, 0);
+            assert_eq!(live.lan_devices[0].active_sessions, 3);
+        }
+
+        // Next valid sample resumes delta calculation from t0 baseline cleanly.
+        let ok2 = CoreManager::build_connections_sample_from_raw(
+            Ok("{\"uploadTotal\":3000,\"downloadTotal\":6000,\"connections\":[{\"id\":\"1\"},{\"id\":\"2\"}]}".into()),
+            &mut prev,
+            Some(42),
+            t0 + Duration::from_secs(2),
+        );
+        let (up_bps, down_bps) = CoreManager::apply_connections_sample(&mut live, ok2, false);
+        assert_eq!(up_bps, 1000);
+        assert_eq!(down_bps, 2000);
+        assert_eq!(live.total_up_bytes, 3000);
+        assert_eq!(live.total_down_bytes, 6000);
+        assert_eq!(live.active_connections, 2);
+
+        // When pid_changed is true on PollErr, cumulative totals and active_sessions reset.
+        let err_pid_changed = CoreManager::build_connections_sample_from_raw(
+            Ok("truncated".into()),
+            &mut prev,
+            Some(99),
+            t0 + Duration::from_secs(3),
+        );
+        CoreManager::apply_connections_sample(&mut live, err_pid_changed, true);
+        assert_eq!(live.total_up_bytes, 0);
+        assert_eq!(live.total_down_bytes, 0);
+        assert_eq!(live.lan_devices[0].active_sessions, 0);
+    }
+
+    #[test]
+    fn test_parse_connections_summary_json_generative_10000_differential() {
+        let reference = |raw: &str| -> Result<(u64, u64, usize), ()> {
+            let v: Value = serde_json::from_str(raw).map_err(|_| ())?;
+            Ok((
+                v.get("uploadTotal").and_then(Value::as_u64).unwrap_or(0),
+                v.get("downloadTotal").and_then(Value::as_u64).unwrap_or(0),
+                v.get("connections")
+                    .and_then(Value::as_array)
+                    .map(Vec::len)
+                    .unwrap_or(0),
+            ))
+        };
+
+        let gen_val = |seed: &mut u64, depth: usize| -> String {
+            let mut next = || -> u64 {
+                *seed = seed
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                *seed >> 16
+            };
+            match next() % if depth >= 3 { 9 } else { 13 } {
+                0 => "null".to_string(),
+                1 => "true".to_string(),
+                2 => "false".to_string(),
+                3 => format!("{}", next() % 10_000_000),
+                4 => format!("-{}", 1 + (next() % 1000)),
+                5 => format!("{}.{}", next() % 500, 1 + (next() % 9)),
+                6 => format!("{}", u64::MAX - (next() % 3)),
+                7 => "18446744073709551616".to_string(),
+                8 => "\"тест-\\u0020-\\\"q\\\"\"".to_string(),
+                9 => {
+                    let len = (next() % 5) as usize;
+                    let elems: Vec<String> = (0..len)
+                        .map(|j| format!("{{\"id\":\"{j}\",\"ok\":true}}"))
+                        .collect();
+                    format!("[{}]", elems.join(","))
+                }
+                10 => "[]".to_string(),
+                11 => format!("{{\"k\":{},\"nested\":[1,false,null]}}", next() % 99),
+                _ => "{}".to_string(),
+            }
+        };
+
+        let keys = [
+            "uploadTotal",
+            "downloadTotal",
+            "connections",
+            "extra",
+            "memory",
+            "dup\\nkey",
+        ];
+
+        let next_rng = |s: &mut u64| -> u64 {
+            *s = s
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            *s >> 16
+        };
+
+        for case_idx in 0..10_500u64 {
+            let mut rng = case_idx.wrapping_add(0x9e37_79b9_7f4a_7c15);
+
+            let mut raw = if case_idx % 25 == 0 {
+                gen_val(&mut rng, 0)
+            } else {
+                let n_fields = (next_rng(&mut rng) % 8) as usize;
+                let mut pairs = Vec::with_capacity(n_fields);
+                for _ in 0..n_fields {
+                    let k = keys[(next_rng(&mut rng) % keys.len() as u64) as usize];
+                    let v = gen_val(&mut rng, 0);
+                    pairs.push(format!("\"{k}\":{v}"));
+                }
+                format!("{{{}}}", pairs.join(","))
+            };
+
+            // Inject controlled mutations (truncation, trailing garbage, nesting, whitespace)
+            match case_idx % 10 {
+                0 if raw.len() > 2 => {
+                    let cut = 1 + ((next_rng(&mut rng) as usize) % (raw.len() - 1));
+                    let mut c = cut;
+                    while c > 0 && !raw.is_char_boundary(c) {
+                        c -= 1;
+                    }
+                    raw.truncate(c);
+                }
+                1 => raw.push_str(",}"),
+                2 => raw = format!("  \n\t{raw}  "),
+                3 if case_idx % 30 == 3 => {
+                    // Nesting near (within) serde_json::Value's 128-frame recursion cap
+                    let depth = 100 + ((next_rng(&mut rng) % 24) as usize);
+                    raw = format!(
+                        "{{\"uploadTotal\":77,\"extra\":{}{},\"downloadTotal\":88}}",
+                        "[".repeat(depth),
+                        "]".repeat(depth)
+                    );
+                }
+                _ => {}
+            }
+
+            let got = try_parse_connections_summary_json(&raw).map_err(|_| ());
+            let exp = reference(&raw);
+            assert_eq!(got, exp, "generative mismatch at case {case_idx}: {raw}");
+            assert_eq!(
+                parse_connections_summary_json(&raw),
+                exp.unwrap_or((0, 0, 0)),
+                "lossy mismatch at case {case_idx}: {raw}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_core_log_rotating_writer_rotates_recovers_deletion_and_handles_errors() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon_log_rot_{}_{:08x}",
+            std::process::id(),
+            rand::random::<u32>()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log_path = dir.join("tachyon-core.log");
+        let prev_path = dir.join("tachyon-core.log.prev");
+
+        let mut writer = CoreLogRotatingWriter::new(log_path.clone());
+        let line = "x".repeat(1023); // + '\n' == 1024 bytes
+
+        // Write 512 KiB using a single open handle (open_count == 1)
+        for _ in 0..512 {
+            writer.append_line(&line);
+        }
+        assert_eq!(writer.open_count, 1);
+        assert_eq!(
+            std::fs::metadata(&log_path).unwrap().len(),
+            CoreManager::MAX_CORE_LOG_BYTES
+        );
+        assert!(!prev_path.exists());
+
+        // Next write triggers rotation into .prev and opens new file (open_count == 2)
+        writer.append_line("after-first-rot");
+        assert_eq!(writer.open_count, 2);
+        assert!(prev_path.exists());
+        assert_eq!(
+            std::fs::metadata(&prev_path).unwrap().len(),
+            CoreManager::MAX_CORE_LOG_BYTES
+        );
+        assert_eq!(
+            std::fs::read_to_string(&log_path).unwrap(),
+            "after-first-rot\n"
+        );
+
+        // Overwrite .prev on second rotation
+        for _ in 0..512 {
+            writer.append_line(&line);
+        }
+        writer.append_line("after-second-rot");
+        assert!(std::fs::metadata(&prev_path).unwrap().len() >= CoreManager::MAX_CORE_LOG_BYTES);
+        assert_eq!(
+            std::fs::read_to_string(&log_path).unwrap(),
+            "after-second-rot\n"
+        );
+
+        // External deletion during runtime triggers clean reopen on next append
+        std::fs::remove_file(&log_path).unwrap();
+        assert!(!log_path.exists());
+        writer.append_line("recovered-after-delete");
+        assert_eq!(
+            std::fs::read_to_string(&log_path).unwrap(),
+            "recovered-after-delete\n"
+        );
+
+        // External rename (e.g. mv log log.ext) must reopen new file at original path rather than writing into moved inode
+        let moved_path = dir.join("tachyon-core.log.moved");
+        std::fs::rename(&log_path, &moved_path).unwrap();
+        writer.append_line("written-after-external-rename");
+        assert_eq!(
+            std::fs::read_to_string(&moved_path).unwrap(),
+            "recovered-after-delete\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&log_path).unwrap(),
+            "written-after-external-rename\n"
+        );
+
+        // External atomic replace (same path, new inode, nlink==1 on both old and new!) must switch to new inode
+        let replace_tmp = dir.join("replace.tmp");
+        std::fs::write(&replace_tmp, "replaced-header\n").unwrap();
+        std::fs::rename(&replace_tmp, &log_path).unwrap();
+        writer.append_line("appended-to-replaced-inode");
+        assert_eq!(
+            std::fs::read_to_string(&log_path).unwrap(),
+            "replaced-header\nappended-to-replaced-inode\n"
+        );
+
+        // External truncate (same inode, smaller len) syncs written_bytes cleanly without premature rotation
+        {
+            let f = std::fs::OpenOptions::new()
+                .write(true)
+                .open(&log_path)
+                .unwrap();
+            f.set_len(0).unwrap();
+        }
+        writer.append_line("after-external-truncate");
+        assert_eq!(
+            std::fs::read_to_string(&log_path).unwrap(),
+            "after-external-truncate\n"
+        );
+        assert!(writer.written_bytes < CoreManager::MAX_CORE_LOG_BYTES);
+
+        // Recreated full-size file followed by one more append still rotates cleanly into .prev
+        std::fs::write(
+            &log_path,
+            "y".repeat(CoreManager::MAX_CORE_LOG_BYTES as usize),
+        )
+        .unwrap();
+        writer.append_line("triggers-rotation-from-external-size");
+        assert_eq!(
+            std::fs::read_to_string(&log_path).unwrap(),
+            "triggers-rotation-from-external-size\n"
+        );
+
+        // Unwritable directory path does not panic
+        let bad_path = dir.join("nonexistent_subdir").join("tachyon-core.log");
+        let mut bad_writer = CoreLogRotatingWriter::new(bad_path.clone());
+        bad_writer.append_line("should-not-panic");
+        assert!(!bad_path.exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "current_thread")]
+    async fn test_core_log_concurrent_stdout_stderr_and_restart_stale_drain_tasks() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon_log_restart_{}_{:08x}",
+            std::process::id(),
+            rand::random::<u32>()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store_path = dir.join("tachyon.json");
+        let state = crate::store::AppState::load_or_create(store_path).unwrap();
+        let core_mgr = CoreManager::new(Arc::clone(&state));
+        let log_dir = dir.join("logs");
+
+        // Instance 1: start log + shared writer + concurrent stdout/stderr streams
+        let log_path_1 = CoreManager::rotate_core_log_on_start(&log_dir);
+        let writer_1 = core_mgr.shared_log_writer_for(log_path_1.clone());
+        let (tx_out_1, rx_out_1) = tokio::io::duplex(4096);
+        let (tx_err_1, rx_err_1) = tokio::io::duplex(4096);
+        let h_out_1 = tokio::spawn(CoreManager::drain_core_log_stream_to_writer(
+            rx_out_1,
+            Arc::clone(&state),
+            Some(Arc::clone(&writer_1)),
+        ));
+        let h_err_1 = tokio::spawn(CoreManager::drain_core_log_stream_to_writer(
+            rx_err_1,
+            Arc::clone(&state),
+            Some(Arc::clone(&writer_1)),
+        ));
+
+        use tokio::io::AsyncWriteExt as _;
+        let mut tx_out_1 = tx_out_1;
+        let mut tx_err_1 = tx_err_1;
+        tx_out_1.write_all(b"core1 stdout line 1\n").await.unwrap();
+        tx_err_1.write_all(b"core1 stderr line 1\n").await.unwrap();
+        tokio::time::sleep(Duration::from_millis(30)).await;
+
+        // Simulate Core restart BEFORE old drain tasks finish: rotate creates a NEW inode at log_path
+        let log_path_2 = CoreManager::rotate_core_log_on_start(&log_dir);
+        let writer_2 = core_mgr.shared_log_writer_for(log_path_2.clone());
+        assert!(Arc::ptr_eq(&writer_1, &writer_2));
+
+        let (mut tx_out_2, rx_out_2) = tokio::io::duplex(4096);
+        let h_out_2 = tokio::spawn(CoreManager::drain_core_log_stream_to_writer(
+            rx_out_2,
+            Arc::clone(&state),
+            Some(writer_2),
+        ));
+
+        // Now BOTH stale core1 drain tasks and new core2 drain task flush lines after restart
+        tx_out_1
+            .write_all(b"core1 stale trailing line\n")
+            .await
+            .unwrap();
+        drop(tx_out_1);
+        drop(tx_err_1);
+        tx_out_2
+            .write_all(b"core2 fresh stdout line\n")
+            .await
+            .unwrap();
+        drop(tx_out_2);
+
+        h_out_1.await.unwrap();
+        h_err_1.await.unwrap();
+        h_out_2.await.unwrap();
+
+        let prev_body = std::fs::read_to_string(log_dir.join("tachyon-core.log.prev")).unwrap();
+        assert!(prev_body.contains("core1 stdout line 1"));
+        assert!(prev_body.contains("core1 stderr line 1"));
+
+        let cur_body = std::fs::read_to_string(&log_path_2).unwrap();
+        assert!(cur_body.contains("tachyon-core started"));
+        assert!(cur_body.contains("core2 fresh stdout line"));
+        assert!(cur_body.contains("core1 stale trailing line"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn test_bug006_manual_stop_waits_for_reload_lock() {
+        let dir = std::env::temp_dir().join(format!("tachyon_bug006_lock_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let state = AppState::load_or_create(dir.join("store.json")).expect("load state");
+        {
+            let mut d = state.data.write().await;
+            d.settings.proxy_mode = "socks".to_string();
+            d.settings.core_bin_path = dir
+                .join("missing-tachyon-core")
+                .to_string_lossy()
+                .to_string();
+        }
+        let mgr = Arc::new(CoreManager::new(state));
+        mgr.set_manual_stop(true);
+
+        let guard = mgr.reload_lock.lock().await;
+        let mgr_start = Arc::clone(&mgr);
+        let start_handle = tokio::spawn(async move {
+            let _ = mgr_start.start().await;
+        });
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        assert!(
+            mgr.is_manually_stopped(),
+            "start() cleared manual_stop before acquiring reload_lock"
+        );
+        start_handle.abort();
+        drop(guard);
+
+        mgr.set_manual_stop(false);
+        let guard2 = mgr.reload_lock.lock().await;
+        let mgr_stop = Arc::clone(&mgr);
+        let stop_handle = tokio::spawn(async move {
+            let _ = mgr_stop.stop().await;
+        });
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        assert!(
+            !mgr.is_manually_stopped(),
+            "stop() set manual_stop before acquiring reload_lock"
+        );
+        drop(guard2);
+        let _ = stop_handle.await;
+        assert!(mgr.is_manually_stopped());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_bug006_should_sigkill_verified_pid_checks_identity() {
+        assert!(!CoreManager::should_sigkill_verified_pid(4242, |_| false));
+        assert!(CoreManager::should_sigkill_verified_pid(4242, |p| p == 4242));
+    }
+
+    #[test]
+    fn test_clash_request_read_timeout_address_check() {
+        assert_eq!(
+            clash_request_read_timeout("GET", "/tachyon/health", None),
+            Duration::from_secs(2)
+        );
+        assert_eq!(
+            clash_request_read_timeout(
+                "POST",
+                "/tachyon/address-check",
+                Some("{\"host\":\"youtube.com\"}")
+            ),
+            Duration::from_secs(30)
+        );
+        assert_eq!(
+            clash_request_read_timeout(
+                "POST",
+                "/tachyon/address-check",
+                Some("{\"host\":\"youtube.com\",\"timeout_ms\":10000}")
+            ),
+            Duration::from_secs(40)
+        );
+    }
+
+    #[test]
+    fn test_subscription_auto_hwid_delegates_to_native_core_without_override() {
+        let auto_src = crate::store::OutboundSource {
+            auto_hwid: true,
+            hwid: String::new(),
+            ..Default::default()
+        };
+        assert_eq!(
+            CoreManager::resolve_subscription_hwid_args(&auto_src),
+            (true, None)
+        );
+
+        let custom_src = crate::store::OutboundSource {
+            auto_hwid: true,
+            hwid: "  custom-hwid-777  ".to_string(),
+            ..Default::default()
+        };
+        assert_eq!(
+            CoreManager::resolve_subscription_hwid_args(&custom_src),
+            (true, Some("custom-hwid-777".to_string()))
+        );
+
+        let disabled_src = crate::store::OutboundSource {
+            auto_hwid: false,
+            hwid: String::new(),
+            ..Default::default()
+        };
+        assert_eq!(
+            CoreManager::resolve_subscription_hwid_args(&disabled_src),
+            (false, None)
+        );
+    }
+
+    #[test]
+    fn test_core_subscription_selector_exposed_urltest_members_remain_visible() {
+        let outbounds = vec![
+            json!({
+                "type": "urltest",
+                "tag": "auto",
+                "outbounds": ["DE-1", "NL-2"]
+            }),
+            json!({
+                "type": "vless",
+                "tag": "DE-1",
+                "server": "de1.example.net",
+                "server_port": 443,
+                "uuid": "11111111-1111-4111-8111-111111111111"
+            }),
+            json!({
+                "type": "vless",
+                "tag": "NL-2",
+                "server": "nl2.example.net",
+                "server_port": 443,
+                "uuid": "11111111-1111-4111-8111-111111111112"
+            }),
+        ];
+        // Case 1: Panel selector exposes auto + DE-1 + NL-2 -> all 3 visible with default flags
+        let exposed_primary =
+            HashSet::from(["auto".to_string(), "DE-1".to_string(), "NL-2".to_string()]);
+        let nodes_exposed =
+            CoreManager::normalize_core_subscription_outbounds(&outbounds, &exposed_primary);
+        let src_exposed = crate::store::OutboundSource {
+            id: "sub_sb".to_string(),
+            enabled: true,
+            source_type: "subscription".to_string(),
+            include_urltest_groups: true,
+            hide_urltest_group_outbounds: true,
+            cached_nodes: nodes_exposed,
+            ..Default::default()
+        };
+        let built_exposed = config_gen::build_source_outbounds(&src_exposed);
+        let visible_exposed: Vec<&str> = built_exposed
+            .iter()
+            .filter(|(_, _, vis)| *vis)
+            .map(|(tag, _, _)| tag.as_str())
+            .collect();
+        assert!(visible_exposed.contains(&"auto"));
+        assert!(visible_exposed.contains(&"DE-1"));
+        assert!(visible_exposed.contains(&"NL-2"));
+
+        // Case 2: Panel selector only exposes urltest group ("auto") -> DE-1 & NL-2 remain hidden
+        let group_only_primary = HashSet::from(["auto".to_string()]);
+        let nodes_hidden =
+            CoreManager::normalize_core_subscription_outbounds(&outbounds, &group_only_primary);
+        let src_hidden = crate::store::OutboundSource {
+            cached_nodes: nodes_hidden,
+            ..src_exposed
+        };
+        let built_hidden = config_gen::build_source_outbounds(&src_hidden);
+        let visible_hidden: Vec<&str> = built_hidden
+            .iter()
+            .filter(|(_, _, vis)| *vis)
+            .map(|(tag, _, _)| tag.as_str())
+            .collect();
+        assert_eq!(visible_hidden, vec!["auto"]);
+    }
+
+    #[test]
+    fn test_ensure_no_safe_minimal_downgrade_preserves_reason() {
+        let mut quarantined = BTreeMap::new();
+        quarantined.insert(
+            "_core_runtime".to_string(),
+            "tachyon-core check timed out after 15s".to_string(),
+        );
+        assert!(CoreManager::ensure_no_safe_minimal_downgrade(&quarantined, false).is_ok());
+
+        let err = CoreManager::ensure_no_safe_minimal_downgrade(&quarantined, true)
+            .expect_err("reject_safe_minimal=true must reject _core_runtime quarantine");
+        let msg = err.to_string();
+        assert!(
+            msg.contains("config downgraded to safe_minimal during reload")
+                && msg.contains("timed out after 15s"),
+            "unexpected error message: {msg}"
+        );
+
+        let mut partial = BTreeMap::new();
+        partial.insert(
+            "outbound:sub_1".to_string(),
+            "one invalid node skipped".to_string(),
+        );
+        assert!(CoreManager::ensure_no_safe_minimal_downgrade(&partial, true).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod subscription_memory_update_tests {
+    use super::{
+        SubscriptionFetchResult, SubscriptionRefreshPlannedUpdate,
+        apply_subscription_memory_only_updates, build_subscription_refresh_snapshot,
+    };
+    use crate::store::{OutboundSource, RouterStoreData, StoreDataLock};
+
+    fn test_source() -> OutboundSource {
+        OutboundSource {
+            id: "sub-main".to_string(),
+            enabled: true,
+            source_type: "subscription".to_string(),
+            subscription_urls: vec!["https://example.org/sub".to_string()],
+            subscription_update_enabled: true,
+            sub_upload_bytes: 10,
+            sub_download_bytes: 20,
+            sub_preferred_user_agent: "old-agent".to_string(),
+            ..Default::default()
+        }
+    }
+
+    fn test_update(id: &str) -> SubscriptionRefreshPlannedUpdate {
+        let mut updated_src = test_source();
+        updated_src.sub_upload_bytes = 100;
+        updated_src.sub_download_bytes = 200;
+        updated_src.sub_preferred_user_agent = "new-agent".to_string();
+        SubscriptionRefreshPlannedUpdate {
+            result: SubscriptionFetchResult {
+                id: id.to_string(),
+                nodes: Vec::new(),
+                last_fetch_err: None,
+                updated_src: Box::new(updated_src),
+            },
+            last_updated_unix: 9_999,
+            last_error: "new error".to_string(),
+        }
+    }
+
+    #[tokio::test]
+    async fn unrelated_store_changes_do_not_discard_refresh_or_overwrite_newer_telemetry() {
+        let initial = RouterStoreData {
+            outbound_sources: vec![test_source()],
+            ..Default::default()
+        };
+        let snapshot = build_subscription_refresh_snapshot(&initial, "sub-main");
+        let lock = StoreDataLock::new(initial);
+
+        {
+            let mut store = lock.write().await;
+            store.settings.listen_port = 1081;
+            let source = &mut store.outbound_sources[0];
+            source.sub_upload_bytes = 500;
+            source.sub_download_bytes = 600;
+            source.sub_last_error = "newer concurrent status".to_string();
+        }
+        let revision_after_unrelated_write = lock.revision();
+
+        let mut store = lock.write().await;
+        let (attempted, store_changed) = apply_subscription_memory_only_updates(
+            &mut store,
+            &snapshot,
+            &[test_update("sub-main")],
+        );
+        assert_eq!(attempted, vec!["sub-main".to_string()]);
+        assert!(store_changed);
+        drop(store);
+
+        assert!(
+            lock.revision() > revision_after_unrelated_write,
+            "the valid telemetry update should advance the Store revision"
+        );
+        let store = lock.read().await;
+        assert_eq!(store.settings.listen_port, 1081);
+        assert_eq!(store.outbound_sources[0].sub_upload_bytes, 500);
+        assert_eq!(store.outbound_sources[0].sub_download_bytes, 600);
+        assert_eq!(
+            store.outbound_sources[0].sub_last_error,
+            "newer concurrent status"
+        );
+        assert_eq!(store.outbound_sources[0].last_updated_unix, 9_999);
+        assert_eq!(
+            store.outbound_sources[0].sub_preferred_user_agent,
+            "new-agent"
+        );
+    }
+
+    #[tokio::test]
+    async fn unchanged_failed_refresh_still_records_attempt_without_store_mutation() {
+        let initial = RouterStoreData {
+            outbound_sources: vec![test_source()],
+            ..Default::default()
+        };
+        let snapshot = build_subscription_refresh_snapshot(&initial, "sub-main");
+        let lock = StoreDataLock::new(initial);
+        let source = lock.read().await.outbound_sources[0].clone();
+
+        let mut update = test_update("sub-main");
+        update.last_updated_unix = source.last_updated_unix;
+        update.last_error = source.sub_last_error.clone();
+        update.result.updated_src.sub_upload_bytes = source.sub_upload_bytes;
+        update.result.updated_src.sub_download_bytes = source.sub_download_bytes;
+        update.result.updated_src.sub_preferred_user_agent =
+            source.sub_preferred_user_agent.clone();
+
+        let revision = lock.revision();
+        let mut store = lock.write().await;
+        let (attempted, store_changed) =
+            apply_subscription_memory_only_updates(&mut store, &snapshot, &[update]);
+        assert_eq!(attempted, vec!["sub-main".to_string()]);
+        assert!(!store_changed);
+        drop(store);
+        assert_eq!(
+            lock.revision(),
+            revision,
+            "a no-op fetch result must not mutate the Store revision"
+        );
+    }
+
+    #[tokio::test]
+    async fn changed_request_and_removed_source_are_noops_without_revision_changes() {
+        let initial = RouterStoreData {
+            outbound_sources: vec![test_source()],
+            ..Default::default()
+        };
+        let snapshot = build_subscription_refresh_snapshot(&initial, "sub-main");
+        let lock = StoreDataLock::new(initial);
+
+        {
+            let mut store = lock.write().await;
+            store.outbound_sources[0].subscription_urls =
+                vec!["https://example.net/edited".to_string()];
+        }
+        let revision = lock.revision();
+        let mut store = lock.write().await;
+        let (attempted, store_changed) = apply_subscription_memory_only_updates(
+            &mut store,
+            &snapshot,
+            &[test_update("sub-main")],
+        );
+        assert!(attempted.is_empty());
+        assert!(!store_changed);
+        drop(store);
+        assert_eq!(lock.revision(), revision);
+
+        let removed_lock = StoreDataLock::new(RouterStoreData::default());
+        let removed_snapshot =
+            build_subscription_refresh_snapshot(&RouterStoreData::default(), "removed-source");
+        let mut removed_store = removed_lock.write().await;
+        let removed_revision = removed_store.current_revision();
+        let (attempted, store_changed) = apply_subscription_memory_only_updates(
+            &mut removed_store,
+            &removed_snapshot,
+            &[test_update("removed-source")],
+        );
+        assert!(attempted.is_empty());
+        assert!(!store_changed);
+        drop(removed_store);
+        assert_eq!(removed_lock.revision(), removed_revision);
     }
 }

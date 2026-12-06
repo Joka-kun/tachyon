@@ -5,6 +5,7 @@
 //! have strict capacity caps and automatic TTL eviction.
 
 use std::collections::{HashMap, HashSet};
+use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,11 +13,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
-use tokio::sync::RwLock;
+use serde_json::{Map, Value, json};
+use tokio::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 
-use crate::config_gen;
 use crate::crypto_gen;
+
+pub use crate::sync_primitives::PortableAtomicU64;
 use crate::sys_info::{LanDevice, ProcessIdentity};
 
 pub const MAX_THROUGHPUT_POINTS: usize = 60;
@@ -30,69 +32,6 @@ pub const MAX_JOBS: usize = 16;
 pub const LEGACY_UCI_BACKUP_PATH: &str = "/etc/tachyon/backup-pre-2.0/tachyon.uci";
 pub const LEGACY_UCI_IMPORTED_MIGRATION: &str = "legacy_uci_imported_v1";
 
-#[cfg(any(not(target_has_atomic = "64"), test))]
-struct FallbackAtomicU64(std::sync::Mutex<u64>);
-
-#[cfg(any(not(target_has_atomic = "64"), test))]
-impl FallbackAtomicU64 {
-    const fn new(val: u64) -> Self {
-        Self(std::sync::Mutex::new(val))
-    }
-
-    fn load(&self, _order: Ordering) -> u64 {
-        *self.0.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    fn store(&self, val: u64, _order: Ordering) {
-        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = val;
-    }
-
-    fn fetch_add(&self, val: u64, _order: Ordering) -> u64 {
-        let mut guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        let prev = *guard;
-        *guard = prev.wrapping_add(val);
-        prev
-    }
-}
-
-/// Drop-in `AtomicU64` wrapper that uses native `std::sync::atomic::AtomicU64`
-/// when `target_has_atomic = "64"` and falls back to `Mutex<u64>` on MIPS32.
-pub struct PortableAtomicU64(
-    #[cfg(target_has_atomic = "64")] std::sync::atomic::AtomicU64,
-    #[cfg(not(target_has_atomic = "64"))] FallbackAtomicU64,
-);
-
-impl Default for PortableAtomicU64 {
-    fn default() -> Self {
-        Self::new(0)
-    }
-}
-
-impl PortableAtomicU64 {
-    pub const fn new(val: u64) -> Self {
-        #[cfg(target_has_atomic = "64")]
-        {
-            Self(std::sync::atomic::AtomicU64::new(val))
-        }
-        #[cfg(not(target_has_atomic = "64"))]
-        {
-            Self(FallbackAtomicU64::new(val))
-        }
-    }
-
-    pub fn load(&self, order: Ordering) -> u64 {
-        self.0.load(order)
-    }
-
-    pub fn store(&self, val: u64, order: Ordering) {
-        self.0.store(val, order);
-    }
-
-    pub fn fetch_add(&self, val: u64, order: Ordering) -> u64 {
-        self.0.fetch_add(val, order)
-    }
-}
-
 /// Effective Tachyon daemon version (supports prerelease SemVer via `TACHYON_BUILD_VERSION`).
 pub const TACHYON_VERSION: &str = match option_env!("TACHYON_BUILD_VERSION") {
     Some(v) if !v.is_empty() => v,
@@ -104,6 +43,42 @@ pub const TACHYON_COMMIT_SHA: &str = match option_env!("TACHYON_BUILD_COMMIT") {
     Some(v) if !v.is_empty() => v,
     _ => "",
 };
+
+/// Build edition (`"full"` or `"light"`).
+pub const TACHYON_EDITION: &str = if cfg!(feature = "full") {
+    "full"
+} else {
+    "light"
+};
+
+pub const HAS_SERVER_INBOUNDS: bool = cfg!(feature = "server-inbounds");
+pub const HAS_TG_BOT: bool = cfg!(feature = "tg-bot");
+pub const HAS_AI_DOCTOR: bool = cfg!(feature = "ai-doctor");
+pub const HAS_MCP: bool = cfg!(feature = "mcp");
+pub const HAS_PARENTAL: bool = cfg!(feature = "parental");
+pub const HAS_ADGUARD_HOSTS: bool = cfg!(feature = "adguard-hosts");
+pub const HAS_FUZZER: bool = cfg!(feature = "fuzzer");
+pub const HAS_SMART_DETECT: bool = cfg!(feature = "smart-detect");
+pub const HAS_SWITCH_HISTORY: bool = cfg!(feature = "switch-history");
+pub const HAS_CONFIG_HISTORY: bool = cfg!(feature = "config-history");
+pub const HAS_MONITORING_FULL: bool = cfg!(feature = "monitoring-full");
+
+pub fn edition_capabilities_json() -> Value {
+    json!({
+        "edition": TACHYON_EDITION,
+        "server_inbounds": HAS_SERVER_INBOUNDS,
+        "tg_bot": HAS_TG_BOT,
+        "ai_doctor": HAS_AI_DOCTOR,
+        "mcp": HAS_MCP,
+        "parental": HAS_PARENTAL,
+        "adguard_hosts": HAS_ADGUARD_HOSTS,
+        "fuzzer": HAS_FUZZER,
+        "smart_detect": HAS_SMART_DETECT,
+        "switch_history": HAS_SWITCH_HISTORY,
+        "config_history": HAS_CONFIG_HISTORY,
+        "monitoring_full": HAS_MONITORING_FULL,
+    })
+}
 
 pub fn unix_now_secs() -> i64 {
     SystemTime::now()
@@ -255,7 +230,7 @@ fn default_tun_stack() -> String {
 }
 
 fn default_tun_mtu() -> u16 {
-    9000
+    1400
 }
 
 fn default_dns_type() -> String {
@@ -361,10 +336,12 @@ fn default_routing_strategy() -> String {
     "split".to_string()
 }
 
+#[cfg(feature = "tg-bot")]
 fn default_quiet_start() -> String {
     "23:00".to_string()
 }
 
+#[cfg(feature = "tg-bot")]
 fn default_quiet_end() -> String {
     "07:00".to_string()
 }
@@ -779,10 +756,26 @@ pub fn probe_wan6_runtime_state() -> RuntimeIpv6Cache {
         cache.wan_ipv6 = wan_addrs;
         cache.lan_ipv6 = lan_addrs;
         cache.wan6_prefixes = prefixes;
-        let path = runtime_state_dir().join("ipv6-state.json");
-        let _ = crate::crypto_gen::write_json_if_changed(path, &cache);
+        persist_wan6_runtime_cache(&runtime_state_dir().join("ipv6-state.json"), &mut cache);
     }
     cache
+}
+
+/// Write the IPv6 probe result only when the observed addresses changed. The
+/// watchdog calls this every 15 s; a fresh `updated_at` must not turn an
+/// otherwise identical snapshot into a write.
+#[cfg(any(test, all(target_os = "linux", not(test))))]
+fn persist_wan6_runtime_cache(path: &std::path::Path, cache: &mut RuntimeIpv6Cache) {
+    if let Ok(raw) = std::fs::read_to_string(path)
+        && let Ok(prev) = serde_json::from_str::<RuntimeIpv6Cache>(&raw)
+        && prev.wan6_available == cache.wan6_available
+        && prev.wan_ipv6 == cache.wan_ipv6
+        && prev.lan_ipv6 == cache.lan_ipv6
+        && prev.wan6_prefixes == cache.wan6_prefixes
+    {
+        cache.updated_at = prev.updated_at;
+    }
+    let _ = crate::crypto_gen::write_json_if_changed(path, cache);
 }
 
 pub fn load_cached_wan6_runtime_state() -> RuntimeIpv6Cache {
@@ -810,9 +803,25 @@ pub fn resolve_effective_ipv6_state(
     settings: &GlobalSettings,
     wan6_available: bool,
 ) -> EffectiveIpv6State {
-    match normalize_ipv6_mode(&settings.ipv6_mode).as_str() {
+    resolve_effective_ipv6_state_from_values(
+        &settings.ipv6_mode,
+        settings.ipv6_leak_guard,
+        settings.enable_ipv6,
+        wan6_available,
+    )
+}
+
+/// Resolve IPv6 mode from the three settings that determine the effective state.
+/// This value-based boundary lets read-only operations snapshot only the fields they use.
+pub(crate) fn resolve_effective_ipv6_state_from_values(
+    ipv6_mode: &str,
+    ipv6_leak_guard: bool,
+    enable_ipv6: bool,
+    wan6_available: bool,
+) -> EffectiveIpv6State {
+    match normalize_ipv6_mode(ipv6_mode).as_str() {
         "off" => {
-            if settings.ipv6_leak_guard {
+            if ipv6_leak_guard {
                 EffectiveIpv6State::LeakGuard
             } else {
                 EffectiveIpv6State::Disabled
@@ -822,10 +831,10 @@ pub fn resolve_effective_ipv6_state(
         "tunnel_over_v4" => EffectiveIpv6State::TunnelOverV4,
         _ => {
             // In "auto" mode: active when upstream WAN6 exists, or when legacy callers/tests
-            // explicitly set `settings.enable_ipv6 = true`.
-            if wan6_available || settings.enable_ipv6 {
+            // explicitly set enable_ipv6 = true.
+            if wan6_available || enable_ipv6 {
                 EffectiveIpv6State::Full
-            } else if settings.ipv6_leak_guard {
+            } else if ipv6_leak_guard {
                 EffectiveIpv6State::LeakGuard
             } else {
                 EffectiveIpv6State::Disabled
@@ -983,6 +992,22 @@ fn default_ai_max_tokens() -> u32 {
     2048
 }
 
+fn default_ai_doctor_timeout() -> u64 {
+    30
+}
+
+fn default_dns_fastest_ip_timeout_ms() -> u64 {
+    200
+}
+
+fn default_desync_addr_fail_threshold() -> u32 {
+    3
+}
+
+fn default_desync_addr_quarantine_secs() -> u64 {
+    600
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GlobalSettings {
     pub config_version: String,
@@ -1059,7 +1084,7 @@ pub struct GlobalSettings {
     pub default_tunnel_section: String,
     #[serde(default = "default_proxy_mode")]
     pub proxy_mode: String,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub selective_tproxy: bool,
     #[serde(default = "default_tun_iface")]
     pub tun_interface: String,
@@ -1105,6 +1130,8 @@ pub struct GlobalSettings {
     #[serde(default)]
     pub enable_badwan_interface_monitoring: bool,
     #[serde(default)]
+    pub show_router_connections: bool,
+    #[serde(default)]
     pub badwan_monitored_interfaces: Vec<String>,
     #[serde(default = "default_threshold_5")]
     pub badwan_reload_delay: u32,
@@ -1140,6 +1167,10 @@ pub struct GlobalSettings {
     pub route_router_traffic_section: String,
     #[serde(default)]
     pub wifi_calling_direct: bool,
+    #[serde(default)]
+    pub corporate_vpn_direct: bool,
+    #[serde(default)]
+    pub corporate_vpn_gateways: Vec<String>,
     #[serde(default, alias = "torrent_isolation")]
     pub isolate_p2p: bool,
     #[serde(default = "default_off_str")]
@@ -1205,6 +1236,10 @@ pub struct GlobalSettings {
     pub dns_turbo_cache: bool,
     #[serde(default)]
     pub dns_cache_size: u32,
+    #[serde(default = "default_true")]
+    pub dns_strip_svcb_hints: bool,
+    #[serde(default)]
+    pub dns_desync_doh_dot: bool,
     #[serde(default = "default_true")]
     pub fakeip_enabled: bool,
     #[serde(default = "default_fakeip_v4")]
@@ -1305,7 +1340,7 @@ pub struct GlobalSettings {
     pub component_auto_update_max_clients: u32,
     #[serde(default)]
     pub component_auto_update_targets: Vec<String>,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub component_backup_enabled: bool,
     #[serde(default = "default_latency_url")]
     pub latency_test_url: String,
@@ -1403,48 +1438,198 @@ pub struct GlobalSettings {
     pub ai_temperature: f32,
     #[serde(default = "default_ai_max_tokens")]
     pub ai_max_tokens: u32,
+    #[serde(default = "default_ai_doctor_timeout")]
+    pub ai_doctor_timeout: u64,
+    #[serde(default)]
+    pub dns_fastest_ip: bool,
+    #[serde(default = "default_dns_fastest_ip_timeout_ms")]
+    pub dns_fastest_ip_timeout_ms: u64,
+    #[serde(default)]
+    pub desync_addr_health: bool,
+    #[serde(default = "default_desync_addr_fail_threshold")]
+    pub desync_addr_fail_threshold: u32,
+    #[serde(default = "default_desync_addr_quarantine_secs")]
+    pub desync_addr_quarantine_secs: u64,
+    #[serde(default = "default_true")]
+    pub desync_addr_probe_attribution: bool,
+    #[serde(default)]
+    pub desync_extra: String,
     #[serde(default = "default_entware_dns_mode")]
     pub entware_dns_mode: String,
     #[serde(default = "default_entware_dns_port")]
     pub entware_dns_port: u16,
+    #[serde(default)]
+    pub preferred_edition: String,
+    #[serde(default)]
+    pub preferred_core_edition: String,
 }
 
-impl Default for GlobalSettings {
-    fn default() -> Self {
-        let salt = crypto_gen::generate_hex(8);
-        let pass_hash = crypto_gen::hash_password("admin", &salt);
-        #[cfg(target_os = "linux")]
-        let (default_core_bin, default_core_cfg, default_rulesets, default_lan) = {
-            let p = crate::platform::paths();
-            (
-                p.bin_dir
-                    .join("tachyon-core")
-                    .to_string_lossy()
-                    .into_owned(),
-                p.core_config_dir
-                    .join("config.json")
-                    .to_string_lossy()
-                    .into_owned(),
-                p.rulesets_dir.to_string_lossy().into_owned(),
-                crate::platform::detect_default_lan_iface(),
-            )
-        };
-        #[cfg(not(target_os = "linux"))]
-        let (default_core_bin, default_core_cfg, default_rulesets, default_lan) = (
-            "/usr/bin/tachyon-core".to_string(),
-            "/etc/tachyon-core/config.json".to_string(),
-            "/etc/tachyon/rulesets".to_string(),
-            "br-lan".to_string(),
+impl GlobalSettings {
+    pub(crate) fn projection_base() -> Self {
+        Self::build_with_runtime_defaults(false)
+    }
+
+    pub(crate) fn config_validation_projection(&self) -> Self {
+        let mut projection = Self::projection_base();
+
+        macro_rules! copy_fields {
+            (copy: $($copy:ident),*; clone: $($clone:ident),* $(,)?) => {
+                $(
+                    projection.$copy = self.$copy;
+                )*
+                $(
+                    projection.$clone.clone_from(&self.$clone);
+                )*
+            };
+        }
+
+        copy_fields!(
+            copy: block_doh,
+            corporate_vpn_direct,
+            desync_addr_fail_threshold,
+            desync_addr_health,
+            desync_addr_probe_attribution,
+            desync_addr_quarantine_secs,
+            direct_bypass_enabled,
+            direct_bypass_port,
+            disable_quic,
+            download_lists_via_proxy,
+            dns_desync_doh_dot,
+            dns_detour_enabled,
+            dns_doq_ech,
+            dns_fastest_ip,
+            dns_fastest_ip_timeout_ms,
+            dns_intercept_all,
+            dns_rewrite_ttl,
+            dns_strip_svcb_hints,
+            dont_touch_dhcp,
+            emergency_direct_bypass,
+            enable_ipv6,
+            enable_output_network_interface,
+            enable_yacd,
+            enable_yacd_wan_access,
+            entware_dns_port,
+            fakeip_enabled,
+            fallback_wan_bootstrap,
+            fallback_wan_main,
+            game_console_optimizer,
+            ipv6_leak_guard,
+            isolate_p2p,
+            listen_port,
+            tun_auto_route,
+            tun_endpoint_independent_nat,
+            tun_gso,
+            tun_mtu,
+            wifi_calling_direct;
+            clone: bittorrent_policy,
+            bootstrap_dns_servers,
+            cache_path,
+            clash_api_addr,
+            clash_api_secret,
+            core_bin_path,
+            corporate_vpn_gateways,
+            default_tunnel_section,
+            download_lists_via_proxy_section,
+            desync_extra,
+            disable_quic_mode,
+            dns_detour_section,
+            dns_fallback_servers,
+            dns_intercept_all_mode,
+            dns_servers,
+            dns_strategy,
+            dns_type,
+            engine_variant,
+            entware_dns_mode,
+            excluded_ips,
+            fakeip_exclude,
+            fakeip_inet4_range,
+            fakeip_inet6_range,
+            fallback_dns_server,
+            game_console_ips,
+            github_mirror,
+            ipv6_mode,
+            log_level,
+            output_network_interface,
+            p2p_ports,
+            proxy_mode,
+            routing_strategy,
+            rulesets_dir,
+            selective_tproxy,
+            smart_detect,
+            source_network_interfaces,
+            static_hosts,
+            tcp_profile,
+            tun_inet4,
+            tun_inet6,
+            tun_interface,
+            tun_stack,
+            tun_udp_timeout,
+            warp_proxy_section,
+            yacd_secret_key,
         );
+
+        projection
+    }
+
+    fn build_with_runtime_defaults(runtime_defaults: bool) -> Self {
+        let salt = if runtime_defaults {
+            crypto_gen::generate_hex(8)
+        } else {
+            String::new()
+        };
+        let pass_hash = if runtime_defaults {
+            crypto_gen::hash_password("admin", &salt)
+        } else {
+            String::new()
+        };
+        #[cfg(target_os = "linux")]
+        let (default_core_bin, default_core_cfg, default_rulesets, default_lan) =
+            if runtime_defaults {
+                let p = crate::platform::paths();
+                (
+                    p.bin_dir
+                        .join("tachyon-core")
+                        .to_string_lossy()
+                        .into_owned(),
+                    p.core_config_dir
+                        .join("config.json")
+                        .to_string_lossy()
+                        .into_owned(),
+                    p.rulesets_dir.to_string_lossy().into_owned(),
+                    crate::platform::detect_default_lan_iface(),
+                )
+            } else {
+                (String::new(), String::new(), String::new(), String::new())
+            };
+        #[cfg(not(target_os = "linux"))]
+        let (default_core_bin, default_core_cfg, default_rulesets, default_lan) =
+            if runtime_defaults {
+                (
+                    "/usr/bin/tachyon-core".to_string(),
+                    "/etc/tachyon-core/config.json".to_string(),
+                    "/etc/tachyon/rulesets".to_string(),
+                    "br-lan".to_string(),
+                )
+            } else {
+                (String::new(), String::new(), String::new(), String::new())
+            };
         Self {
             config_version: "2.0.0".to_string(),
             listen_addr: "0.0.0.0".to_string(),
             listen_port: 1680,
             web_base_path: "/".to_string(),
-            admin_user: "admin".to_string(),
+            admin_user: if runtime_defaults {
+                "admin".to_string()
+            } else {
+                String::new()
+            },
             admin_pass_hash: pass_hash,
             admin_pass_salt: salt,
-            session_secret: crypto_gen::generate_hex(32),
+            session_secret: if runtime_defaults {
+                crypto_gen::generate_hex(32)
+            } else {
+                String::new()
+            },
             panel_auth_enabled: true,
             panel_auth_mode: "luci".to_string(),
             ui_mode: "simple".to_string(),
@@ -1488,16 +1673,24 @@ impl Default for GlobalSettings {
             cache_path: "/tmp/tachyon-core/cache.db".to_string(),
             rulesets_dir: default_rulesets,
             clash_api_addr: "127.0.0.1:9090".to_string(),
-            clash_api_secret: crypto_gen::generate_alnum(24),
-            agent_api_token: crypto_gen::generate_alnum(32),
+            clash_api_secret: if runtime_defaults {
+                crypto_gen::generate_alnum(24)
+            } else {
+                String::new()
+            },
+            agent_api_token: if runtime_defaults {
+                crypto_gen::generate_alnum(32)
+            } else {
+                String::new()
+            },
             routing_strategy: "split".to_string(),
             default_tunnel_section: "Main".to_string(),
             proxy_mode: "tproxy".to_string(),
-            selective_tproxy: false,
+            selective_tproxy: true,
             tun_interface: "tun0".to_string(),
             tun_stack: "mixed".to_string(),
             tun_auto_route: true,
-            tun_mtu: 9000,
+            tun_mtu: 1400,
             tun_inet4: "172.19.0.1/30".to_string(),
             tun_inet6: String::new(),
             tun_gso: false,
@@ -1511,13 +1704,18 @@ impl Default for GlobalSettings {
             tcp_profile: "default".to_string(),
             tcp_bbr: true,
             selector_auto_failover: true,
-            source_network_interfaces: vec![default_lan],
+            source_network_interfaces: if runtime_defaults {
+                vec![default_lan]
+            } else {
+                Vec::new()
+            },
             enable_output_network_interface: false,
             excluded_ips: Vec::new(),
             output_network_interface: String::new(),
             enable_badwan_interface_monitoring: false,
+            show_router_connections: false,
             badwan_monitored_interfaces: Vec::new(),
-            badwan_reload_delay: 5,
+            badwan_reload_delay: 2000,
             ipv6_mode: "auto".to_string(),
             ipv6_leak_guard: true,
             enable_ipv6: false,
@@ -1534,6 +1732,8 @@ impl Default for GlobalSettings {
             route_router_traffic: false,
             route_router_traffic_section: String::new(),
             wifi_calling_direct: false,
+            corporate_vpn_direct: false,
+            corporate_vpn_gateways: Vec::new(),
             isolate_p2p: false,
             bittorrent_policy: "off".to_string(),
             p2p_ports: "tcp:6881,udp:6881-6889".to_string(),
@@ -1567,6 +1767,8 @@ impl Default for GlobalSettings {
             dns_local_cache: true,
             dns_turbo_cache: true,
             dns_cache_size: 10000,
+            dns_strip_svcb_hints: true,
+            dns_desync_doh_dot: false,
             fakeip_enabled: true,
             fakeip_inet4_range: "198.18.0.0/15".to_string(),
             fakeip_inet6_range: "fc00::/18".to_string(),
@@ -1615,12 +1817,16 @@ impl Default for GlobalSettings {
             component_auto_update_max_connections: 0,
             component_auto_update_max_clients: 0,
             component_auto_update_targets: Vec::new(),
-            component_backup_enabled: true,
+            component_backup_enabled: false,
             latency_test_url: "https://www.gstatic.com/generate_204".to_string(),
             latency_test_mode: "standard".to_string(),
             engine_variant: "tachyon-core".to_string(),
             server_subscription_enabled: true,
-            server_subscription_token: crypto_gen::generate_hex(24),
+            server_subscription_token: if runtime_defaults {
+                crypto_gen::generate_hex(24)
+            } else {
+                String::new()
+            },
             server_subscription_host: String::new(),
             server_subscription_format: "base64".to_string(),
             server_subscription_title: "Tachyon Router".to_string(),
@@ -1662,12 +1868,27 @@ impl Default for GlobalSettings {
             session_ttl_secs: 86_400,
             ai_temperature: 0.3,
             ai_max_tokens: 2048,
+            ai_doctor_timeout: 30,
+            dns_fastest_ip: false,
+            dns_fastest_ip_timeout_ms: 200,
+            desync_addr_health: false,
+            desync_addr_fail_threshold: 3,
+            desync_addr_quarantine_secs: 600,
+            desync_addr_probe_attribution: true,
+            desync_extra: String::new(),
             entware_dns_mode: default_entware_dns_mode(),
             entware_dns_port: default_entware_dns_port(),
+            preferred_edition: String::new(),
+            preferred_core_edition: String::new(),
         }
     }
 }
 
+impl Default for GlobalSettings {
+    fn default() -> Self {
+        Self::build_with_runtime_defaults(true)
+    }
+}
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct RoutingSection {
     pub id: String,
@@ -1764,6 +1985,8 @@ pub struct RoutingSection {
     pub output_interface: String,
     #[serde(default)]
     pub server_domain_rules: Vec<String>,
+    #[serde(default)]
+    pub anycast_ip_overrides: Vec<String>,
 
     // Section-level server pool narrowing & dashboard filter
     #[serde(default)]
@@ -2285,6 +2508,8 @@ pub struct OutboundSource {
     #[serde(default)]
     pub subscription_urls: Vec<String>,
     #[serde(default)]
+    pub merged_subscription_ids: Vec<String>,
+    #[serde(default)]
     pub subscription_update_interval: String,
     #[serde(default)]
     pub subscription_update_jitter: String,
@@ -2637,6 +2862,8 @@ pub struct OutboundSource {
     pub masque_mtu: u16,
     #[serde(default)]
     pub masque_sni: String,
+    #[serde(default)]
+    pub masque_configs: Vec<String>,
 
     /// OpenConnect
     #[serde(default)]
@@ -3219,6 +3446,7 @@ impl Default for OutboundGroup {
     }
 }
 
+#[cfg(feature = "server-inbounds")]
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct InboundClient {
     #[serde(default)]
@@ -3253,6 +3481,7 @@ pub struct InboundClient {
     pub wg_client_ip: String,
 }
 
+#[cfg(feature = "server-inbounds")]
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct InboundServer {
     pub id: String,
@@ -3582,6 +3811,7 @@ pub struct InboundServer {
     pub inbound_json: String,
 }
 
+#[cfg(feature = "parental")]
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ParentalProfile {
     pub id: String,
@@ -3631,6 +3861,7 @@ pub struct DeviceMeta {
     pub limit_down_bps: u64,
 }
 
+#[cfg(feature = "parental")]
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ScheduleRule {
     pub id: String,
@@ -3670,6 +3901,7 @@ pub struct ScheduleRule {
     pub notify: bool,
 }
 
+#[cfg(feature = "parental")]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GuestModeConfig {
     #[serde(default)]
@@ -3708,6 +3940,7 @@ pub struct GuestModeConfig {
     pub notify: bool,
 }
 
+#[cfg(feature = "parental")]
 impl Default for GuestModeConfig {
     fn default() -> Self {
         Self {
@@ -3732,6 +3965,7 @@ impl Default for GuestModeConfig {
     }
 }
 
+#[cfg(feature = "tg-bot")]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct ManagedRouter {
     pub id: String,
@@ -3742,6 +3976,7 @@ pub struct ManagedRouter {
     pub enabled: bool,
 }
 
+#[cfg(feature = "tg-bot")]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TgBotConfig {
     #[serde(default)]
@@ -3808,6 +4043,7 @@ pub struct TgBotConfig {
     pub managed_routers: Vec<ManagedRouter>,
 }
 
+#[cfg(feature = "tg-bot")]
 impl Default for TgBotConfig {
     fn default() -> Self {
         Self {
@@ -3855,26 +4091,182 @@ pub struct RouterStoreData {
     pub balancers: Vec<BalancerConfig>,
     #[serde(default)]
     pub outbound_groups: Vec<OutboundGroup>,
+    #[cfg(feature = "server-inbounds")]
     #[serde(default)]
     pub servers: Vec<InboundServer>,
+    #[cfg(not(feature = "server-inbounds"))]
+    #[serde(default)]
+    pub servers: Vec<Value>,
+    #[cfg(feature = "parental")]
     #[serde(default)]
     pub profiles: Vec<ParentalProfile>,
+    #[cfg(not(feature = "parental"))]
+    #[serde(default)]
+    pub profiles: Vec<Value>,
+    #[cfg(feature = "parental")]
     #[serde(default)]
     pub schedules: Vec<ScheduleRule>,
+    #[cfg(not(feature = "parental"))]
+    #[serde(default)]
+    pub schedules: Vec<Value>,
+    #[cfg(feature = "parental")]
     #[serde(default)]
     pub guest_mode: GuestModeConfig,
+    #[cfg(not(feature = "parental"))]
+    #[serde(default)]
+    pub guest_mode: Value,
+    #[cfg(feature = "tg-bot")]
     #[serde(default)]
     pub telegram: TgBotConfig,
+    #[cfg(not(feature = "tg-bot"))]
+    #[serde(default)]
+    pub telegram: Value,
     #[serde(default)]
     pub device_registry: HashMap<String, DeviceMeta>,
     #[serde(default)]
     pub applied_migrations: Vec<String>,
+    /// In-memory revision from which this transaction candidate was cloned.
+    /// Never serialized: it is process-local concurrency metadata, not config schema.
+    #[serde(skip)]
+    pub(crate) base_revision: u64,
 }
 
 impl RouterStoreData {
-    fn empty_base() -> Self {
+    /// Create an inert empty store for projections and test fixtures.
+    ///
+    /// Unlike the Default constructor, this does not generate runtime credentials or probe platform paths.
+    pub fn empty_base() -> Self {
+        Self::base_with_settings(GlobalSettings::projection_base())
+    }
+
+    /// Detached store snapshot for Core configuration and read-model projections.
+    ///
+    /// Keeps the relevant settings and collections while leaving unrelated runtime
+    /// state at defaults. Available in both full and light builds.
+    pub(crate) fn core_config_projection(&self) -> Self {
+        self.projection_with_settings(self.settings.clone())
+    }
+
+    /// Detached store snapshot for config validation and compilation.
+    ///
+    /// Copies only the transitive settings and Store collections used by the
+    /// compiler and config planner. UI and route-trace paths retain their existing
+    /// full-store read model.
+    pub(crate) fn config_validation_projection(&self) -> Self {
+        self.projection_with_settings(self.settings.config_validation_projection())
+    }
+
+    fn projection_with_settings(&self, settings: GlobalSettings) -> Self {
+        let mut projection = Self::base_with_settings(settings);
+        projection.sections.clone_from(&self.sections);
+        projection.conditions.clone_from(&self.conditions);
+        projection
+            .outbound_sources
+            .clone_from(&self.outbound_sources);
+        projection.balancers.clone_from(&self.balancers);
+        projection.outbound_groups.clone_from(&self.outbound_groups);
+        projection.servers.clone_from(&self.servers);
+        projection.profiles.clone_from(&self.profiles);
+        projection.schedules.clone_from(&self.schedules);
+        #[cfg(feature = "tg-bot")]
+        projection
+            .telegram
+            .bot_proxy_section
+            .clone_from(&self.telegram.bot_proxy_section);
+        projection
+    }
+
+    /// Server-fleet views use the same four collections as section-cache views.
+    pub(crate) fn server_fleet_projection(&self) -> Self {
+        self.section_cache_projection()
+    }
+
+    /// Owned inputs required to publish the JSON/UCI mirror and section caches.
+    ///
+    /// Reuses the config projection for section-cache inputs, then adds the fields
+    /// serialized by sync_store_to_json_sections. The LAN device registry is
+    /// intentionally excluded: neither mirror serialization nor section-cache
+    /// generation reads it.
+    pub(crate) fn mirror_sync_projection(&self) -> Self {
+        let mut projection = self.core_config_projection();
+        projection.guest_mode.clone_from(&self.guest_mode);
+        projection.telegram.clone_from(&self.telegram);
+        projection
+            .applied_migrations
+            .clone_from(&self.applied_migrations);
+        projection
+    }
+
+    /// Detached inputs consumed by nftables/iptables reconciliation.
+    ///
+    /// The firewall compiler reads settings, sections, conditions, sources,
+    /// profiles, servers and guest-mode rules. It does not need UI-only device
+    /// metadata, migration markers, Telegram state, balancers or schedules.
+    pub(crate) fn network_stack_projection(&self) -> Self {
+        let mut projection = Self::empty_base();
+        projection.settings.clone_from(&self.settings);
+        projection.sections.clone_from(&self.sections);
+        projection.conditions.clone_from(&self.conditions);
+        projection
+            .outbound_sources
+            .clone_from(&self.outbound_sources);
+        projection.profiles.clone_from(&self.profiles);
+        projection.servers.clone_from(&self.servers);
+        projection.guest_mode.clone_from(&self.guest_mode);
+        projection
+    }
+
+    /// Detached inputs required by the complete Core startup and reload paths.
+    ///
+    /// These paths consume both Core-config and network-stack inputs. Reuse the
+    /// Core-config projection and add guest-mode rules for firewall compilation;
+    /// UI device metadata, migration history and unrelated Telegram state remain
+    /// out of the snapshot.
+    pub(crate) fn startup_projection(&self) -> Self {
+        let mut projection = self.core_config_projection();
+        projection.guest_mode.clone_from(&self.guest_mode);
+        projection
+    }
+
+    /// Detached lookup snapshot for Clash proxy-group resolution.
+    ///
+    /// The resolver and its leaf-tag fallback read only these four collections.
+    /// Keep unrelated settings, condition graphs, inbound/parental/Telegram state,
+    /// device metadata and migration markers out of this request-path snapshot.
+    pub(crate) fn clash_proxy_lookup_projection(&self) -> Self {
+        self.section_cache_projection()
+    }
+
+    /// Detached inputs required by the JSON two-mode route tracer.
+    ///
+    /// The analyzer reads only conditions, sections and balancer labels.
+    pub(crate) fn trace_rules_projection(&self) -> Self {
+        let mut projection = Self::empty_base();
+        projection.sections.clone_from(&self.sections);
+        projection.conditions.clone_from(&self.conditions);
+        projection.balancers.clone_from(&self.balancers);
+        projection
+    }
+
+    /// Detached inputs used by `sync_section_cache`.
+    ///
+    /// The cache builder and its transitive helpers read only these four collections:
+    /// sections, outbound sources, outbound groups and balancers. Keep unrelated
+    /// settings, runtime state and the LAN device registry out of this copy.
+    pub(crate) fn section_cache_projection(&self) -> Self {
+        let mut projection = Self::empty_base();
+        projection.sections.clone_from(&self.sections);
+        projection
+            .outbound_sources
+            .clone_from(&self.outbound_sources);
+        projection.outbound_groups.clone_from(&self.outbound_groups);
+        projection.balancers.clone_from(&self.balancers);
+        projection
+    }
+
+    fn base_with_settings(settings: GlobalSettings) -> Self {
         Self {
-            settings: GlobalSettings::default(),
+            settings,
             sections: Vec::new(),
             conditions: Vec::new(),
             outbound_sources: Vec::new(),
@@ -3883,18 +4275,125 @@ impl RouterStoreData {
             servers: Vec::new(),
             profiles: Vec::new(),
             schedules: Vec::new(),
+            #[cfg(feature = "parental")]
             guest_mode: GuestModeConfig::default(),
+            #[cfg(not(feature = "parental"))]
+            guest_mode: Value::Object(serde_json::Map::new()),
+            #[cfg(feature = "tg-bot")]
             telegram: TgBotConfig::default(),
+            #[cfg(not(feature = "tg-bot"))]
+            telegram: Value::Object(serde_json::Map::new()),
             device_registry: HashMap::new(),
             applied_migrations: Vec::new(),
+            base_revision: 0,
+        }
+    }
+
+    pub fn preserved_servers_counts(&self) -> (usize, usize) {
+        #[cfg(feature = "server-inbounds")]
+        {
+            (
+                self.servers.len(),
+                self.servers.iter().filter(|s| s.enabled).count(),
+            )
+        }
+        #[cfg(not(feature = "server-inbounds"))]
+        {
+            let enabled = self
+                .servers
+                .iter()
+                .filter(|s| s.get("enabled").and_then(Value::as_bool).unwrap_or(true))
+                .count();
+            (self.servers.len(), enabled)
+        }
+    }
+
+    pub fn preserved_profiles_count(&self) -> usize {
+        self.profiles.len()
+    }
+
+    pub fn preserved_enabled_profiles_count(&self) -> usize {
+        #[cfg(feature = "parental")]
+        {
+            self.profiles.iter().filter(|p| p.enabled).count()
+        }
+        #[cfg(not(feature = "parental"))]
+        {
+            self.profiles
+                .iter()
+                .filter(|p| p.get("enabled").and_then(Value::as_bool).unwrap_or(true))
+                .count()
+        }
+    }
+
+    pub fn preserved_schedules_count(&self) -> usize {
+        self.schedules.len()
+    }
+
+    pub fn preserved_enabled_schedules_count(&self) -> usize {
+        #[cfg(feature = "parental")]
+        {
+            self.schedules.iter().filter(|s| s.enabled).count()
+        }
+        #[cfg(not(feature = "parental"))]
+        {
+            self.schedules
+                .iter()
+                .filter(|s| s.get("enabled").and_then(Value::as_bool).unwrap_or(true))
+                .count()
+        }
+    }
+
+    pub fn is_guest_mode_enabled(&self) -> bool {
+        #[cfg(feature = "parental")]
+        {
+            self.guest_mode.enabled
+        }
+        #[cfg(not(feature = "parental"))]
+        {
+            self.guest_mode
+                .get("enabled")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+        }
+    }
+
+    pub fn is_telegram_enabled(&self) -> bool {
+        #[cfg(feature = "tg-bot")]
+        {
+            self.telegram.enabled
+        }
+        #[cfg(not(feature = "tg-bot"))]
+        {
+            self.telegram
+                .get("enabled")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+        }
+    }
+
+    pub fn preserved_telegram_router_name(&self) -> String {
+        #[cfg(feature = "tg-bot")]
+        {
+            self.telegram.router_name.trim().to_string()
+        }
+        #[cfg(not(feature = "tg-bot"))]
+        {
+            self.telegram
+                .get("router_name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string()
         }
     }
 
     pub fn factory_defaults() -> Self {
-        let mut s = Self::empty_base();
+        let mut s = Self::base_with_settings(GlobalSettings::default());
         s.seed_defaults();
         s.apply_relax_probe_intervals_v1();
         s.apply_fail_closed_auto_defaults();
+        s.apply_selective_tproxy_default_v1();
         s.apply_ai_lists_1_8();
         s.apply_strip_redundant_composite_parent_domains_v1();
         s.apply_separate_condition_domains_v1(None);
@@ -3904,12 +4403,13 @@ impl RouterStoreData {
 
 impl Default for RouterStoreData {
     fn default() -> Self {
-        let mut s = Self::empty_base();
+        let mut s = Self::base_with_settings(GlobalSettings::default());
         if s.import_legacy_router_files() == 0 {
             s.seed_defaults();
         }
         s.apply_relax_probe_intervals_v1();
         s.apply_fail_closed_auto_defaults();
+        s.apply_selective_tproxy_default_v1();
         s.apply_ai_lists_1_8();
         s.apply_strip_redundant_composite_parent_domains_v1();
         s.apply_separate_condition_domains_v1(None);
@@ -4243,6 +4743,7 @@ impl RoutingSection {
     }
 }
 
+#[cfg(feature = "server-inbounds")]
 impl InboundServer {
     pub fn is_tailscale(&self) -> bool {
         self.protocol.trim().eq_ignore_ascii_case("tailscale")
@@ -4399,6 +4900,19 @@ impl RouterStoreData {
         if !self.settings.webrtc_leak_protect {
             self.settings.webrtc_leak_protect_mode = "auto".to_string();
         }
+        self.applied_migrations.push(MIGRATION_ID.to_string());
+        true
+    }
+
+    /// One-shot migration enabling `selective_tproxy` by default so direct LAN/WAN
+    /// traffic (including game console STUN/P2P UDP for NAT Type 2) stays on native
+    /// kernel forwarding and preserves Flow Offloading unless explicitly disabled.
+    pub fn apply_selective_tproxy_default_v1(&mut self) -> bool {
+        const MIGRATION_ID: &str = "selective_tproxy_default_v1";
+        if self.applied_migrations.iter().any(|m| m == MIGRATION_ID) {
+            return false;
+        }
+        self.settings.selective_tproxy = true;
         self.applied_migrations.push(MIGRATION_ID.to_string());
         true
     }
@@ -5138,8 +5652,11 @@ impl RouterStoreData {
         self.conditions.clear();
         self.outbound_groups.clear();
         self.balancers.clear();
+        #[cfg(feature = "server-inbounds")]
         self.servers.clear();
+        #[cfg(feature = "parental")]
         self.profiles.clear();
+        #[cfg(feature = "parental")]
         self.schedules.clear();
         self.applied_migrations.clear();
 
@@ -5297,6 +5814,9 @@ impl RouterStoreData {
                     if let Some(v) = b.opt("enable_output_network_interface") {
                         self.settings.enable_output_network_interface = parse_bool(v);
                     }
+                    if let Some(v) = b.opt("show_router_connections") {
+                        self.settings.show_router_connections = parse_bool(v);
+                    }
                     if let Some(v) = b.opt("output_network_interface") {
                         self.settings.output_network_interface = v.to_string();
                     }
@@ -5396,6 +5916,12 @@ impl RouterStoreData {
                     if let Some(v) = b.opt("dns_doq_ech") {
                         self.settings.dns_doq_ech = parse_bool(v);
                     }
+                    if let Some(v) = b.opt("dns_strip_svcb_hints") {
+                        self.settings.dns_strip_svcb_hints = parse_bool(v);
+                    }
+                    if let Some(v) = b.opt("dns_desync_doh_dot") {
+                        self.settings.dns_desync_doh_dot = parse_bool(v);
+                    }
                     if let Some(v) = b.opt("fakeip_enabled") {
                         self.settings.fakeip_enabled = parse_bool(v);
                     }
@@ -5479,19 +6005,13 @@ impl RouterStoreData {
                     {
                         self.settings.show_tab_section = parse_bool(v);
                     }
-                    if let Some(v) = b
-                        .opt("show_tab_server")
-                        .or_else(|| b.opt("show_tab_servers"))
-                    {
+                    if let Some(v) = b.opt_any(&["show_tab_servers", "show_tab_server"]) {
                         self.settings.show_tab_server = parse_bool(v);
                     }
-                    if let Some(v) = b
-                        .opt("show_tab_profile")
-                        .or_else(|| b.opt("show_tab_profiles"))
-                    {
+                    if let Some(v) = b.opt_any(&["show_tab_profiles", "show_tab_profile"]) {
                         self.settings.show_tab_profile = parse_bool(v);
                     }
-                    if let Some(v) = b.opt("show_tab_schedule") {
+                    if let Some(v) = b.opt_any(&["show_tab_parental", "show_tab_schedule"]) {
                         self.settings.show_tab_schedule = parse_bool(v);
                     }
                     if let Some(v) = b.opt("show_tab_guest_mode") {
@@ -5579,6 +6099,15 @@ impl RouterStoreData {
                     }
                     if let Some(v) = b.opt("wifi_calling_direct") {
                         self.settings.wifi_calling_direct = parse_bool(v);
+                    }
+                    if let Some(v) = b.opt("corporate_vpn_direct") {
+                        self.settings.corporate_vpn_direct = parse_bool(v);
+                    }
+                    let corp_gws = b.list("corporate_vpn_gateways");
+                    if !corp_gws.is_empty()
+                        || (reset_omitted_fields && has_key("corporate_vpn_gateways"))
+                    {
+                        self.settings.corporate_vpn_gateways = corp_gws;
                     }
                     if let Some(v) = b.opt("isolate_p2p").or_else(|| b.opt("torrent_isolation")) {
                         self.settings.isolate_p2p = parse_bool(v);
@@ -5799,10 +6328,120 @@ impl RouterStoreData {
                         self.settings.ai_max_tokens = v;
                     }
                     if let Some(v) = b
+                        .opt("ai_doctor_timeout")
+                        .and_then(|s| s.parse::<u64>().ok())
+                    {
+                        self.settings.ai_doctor_timeout = v.clamp(10, 300);
+                    }
+                    if let Some(v) = b.opt("dns_fastest_ip") {
+                        self.settings.dns_fastest_ip = parse_bool(v);
+                    }
+                    if let Some(v) = b
+                        .opt("dns_fastest_ip_timeout_ms")
+                        .and_then(|s| s.parse::<u64>().ok())
+                    {
+                        self.settings.dns_fastest_ip_timeout_ms = v.clamp(50, 5000);
+                    }
+                    if let Some(v) = b.opt("desync_addr_health") {
+                        self.settings.desync_addr_health = parse_bool(v);
+                    }
+                    if let Some(v) = b
+                        .opt("desync_addr_fail_threshold")
+                        .and_then(|s| s.parse::<u32>().ok())
+                    {
+                        self.settings.desync_addr_fail_threshold = v.clamp(1, 10);
+                    }
+                    if let Some(v) = b
+                        .opt("desync_addr_quarantine_secs")
+                        .and_then(|s| s.parse::<u64>().ok())
+                    {
+                        self.settings.desync_addr_quarantine_secs = v.clamp(60, 7200);
+                    }
+                    if let Some(v) = b.opt("desync_addr_probe_attribution") {
+                        self.settings.desync_addr_probe_attribution = parse_bool(v);
+                    }
+                    if let Some(v) = b.opt("desync_extra") {
+                        self.settings.desync_extra = v.to_string();
+                    }
+                    if let Some(v) = b
                         .opt("ai_metrics_retention_hours")
                         .and_then(|s| s.parse().ok())
                     {
                         self.settings.ai_metrics_retention_hours = v;
+                    }
+                    if let Some(v) = b.opt("ai_reload_dedup_enabled") {
+                        self.settings.ai_reload_dedup_enabled = parse_bool(v);
+                    }
+                    if let Some(v) = b.opt("ai_metrics_enabled") {
+                        self.settings.ai_metrics_enabled = parse_bool(v);
+                    }
+                    if let Some(v) = b.opt("ai_smart_cooldowns_enabled") {
+                        self.settings.ai_smart_cooldowns_enabled = parse_bool(v);
+                    }
+                    if let Some(v) = b.opt("ai_config_validation_enabled") {
+                        self.settings.ai_config_validation_enabled = parse_bool(v);
+                    }
+                    if let Some(v) = b.opt("ai_graceful_degradation_enabled") {
+                        self.settings.ai_graceful_degradation_enabled = parse_bool(v);
+                    }
+                    if let Some(v) = b.opt("ai_adaptive_intervals_enabled") {
+                        self.settings.ai_adaptive_intervals_enabled = parse_bool(v);
+                    }
+                    if let Some(v) = b.opt("ai_anomaly_detection_enabled") {
+                        self.settings.ai_anomaly_detection_enabled = parse_bool(v);
+                    }
+                    if let Some(v) = b
+                        .opt("ai_anomaly_reconnect_threshold")
+                        .and_then(|s| s.parse::<u32>().ok())
+                    {
+                        self.settings.ai_anomaly_reconnect_threshold = v.clamp(1, 1000);
+                    }
+                    if let Some(v) = b.opt("enable_rag") {
+                        self.settings.enable_rag = parse_bool(v);
+                    }
+                    if let Some(v) = b.opt("qos_priority_engine") {
+                        self.settings.qos_priority_engine = v.to_string();
+                    }
+                    if let Some(v) = b.opt("honeypot_enabled") {
+                        self.settings.honeypot_enabled = parse_bool(v);
+                    }
+                    if let Some(v) = b.opt("decoy_mode") {
+                        self.settings.decoy_mode = v.to_string();
+                    }
+                    if let Some(v) = b.opt("enable_badwan_interface_monitoring") {
+                        self.settings.enable_badwan_interface_monitoring = parse_bool(v);
+                    }
+                    let badwan_ifaces = b.list("badwan_monitored_interfaces");
+                    if !badwan_ifaces.is_empty()
+                        || (reset_omitted_fields && has_key("badwan_monitored_interfaces"))
+                    {
+                        self.settings.badwan_monitored_interfaces = badwan_ifaces;
+                    }
+                    if let Some(v) = b
+                        .opt("badwan_reload_delay")
+                        .and_then(|s| s.parse::<u32>().ok())
+                    {
+                        self.settings.badwan_reload_delay = v;
+                    }
+                    let torr_ports: Vec<u16> = b
+                        .list("torrserver_ports")
+                        .into_iter()
+                        .flat_map(|s| {
+                            s.split([',', ' '])
+                                .filter_map(|p| p.trim().parse::<u16>().ok())
+                                .collect::<Vec<_>>()
+                        })
+                        .collect();
+                    if !torr_ports.is_empty()
+                        || (reset_omitted_fields && has_key("torrserver_ports"))
+                    {
+                        self.settings.torrserver_ports = torr_ports;
+                    }
+                    if let Some(v) = b.opt("tailscale_enabled") {
+                        self.settings.tailscale_enabled = parse_bool(v);
+                    }
+                    if let Some(v) = b.opt("download_all_presets") {
+                        self.settings.download_all_presets = parse_bool(v);
                     }
                     if let Some(v) = b.opt("ai_proxy_health_enabled") {
                         self.settings.ai_proxy_health_enabled = parse_bool(v);
@@ -5870,6 +6509,7 @@ impl RouterStoreData {
                     self.settings.subscription_engine = "core".to_string();
                     imported += 1;
                 }
+                #[cfg(feature = "tg-bot")]
                 "telegram" => {
                     if reset_omitted_fields {
                         let prev_managed_routers =
@@ -5998,6 +6638,15 @@ impl RouterStoreData {
                             comm_lists.push(c);
                         }
                     }
+                    // The UCI mirror uses `source_ip_cidr`. A stale `client_ips` key
+                    // left by older builds must not resurrect removed addresses.
+                    let client_ip_tokens = if b.lists.contains_key("source_ip_cidr")
+                        || b.options.contains_key("source_ip_cidr")
+                    {
+                        b.clean_tokens(&["source_ip_cidr"])
+                    } else {
+                        b.clean_tokens(&["client_ips", "source_ip_cidr"])
+                    };
                     self.conditions.push(TrafficCondition {
                         id: b.name.clone(),
                         enabled: b.opt("enabled").is_none_or(parse_bool),
@@ -6042,10 +6691,10 @@ impl RouterStoreData {
                         geoip_codes: b.clean_tokens(&["geoip_country", "geoip_codes"]),
                         geoip_mode: b.opt("geoip_mode").unwrap_or("include").to_string(),
                         geosite_codes: b.clean_tokens(&["geosite_codes"]),
-                        client_ips: b
-                            .clean_tokens(&["client_ips", "source_ip_cidr"])
-                            .into_iter()
+                        client_ips: client_ip_tokens
+                            .iter()
                             .filter(|t| !is_mac_address(t))
+                            .cloned()
                             .collect(),
                         exclude_client_ips: b.clean_tokens(&["excluded_ips"]),
                         ports: b.list("ports"),
@@ -6066,8 +6715,8 @@ impl RouterStoreData {
                                 .filter(|t| is_mac_address(t))
                                 .map(|t| t.to_ascii_lowercase())
                                 .collect();
-                            for t in b.clean_tokens(&["client_ips", "source_ip_cidr"]) {
-                                if is_mac_address(&t) {
+                            for t in &client_ip_tokens {
+                                if is_mac_address(t) {
                                     let m = t.to_ascii_lowercase();
                                     if !macs.contains(&m) {
                                         macs.push(m);
@@ -6287,6 +6936,7 @@ impl RouterStoreData {
                         name: b.opt("name").unwrap_or(&b.name).to_string(),
                         source_type: stype.clone(),
                         subscription_urls: urls,
+                        merged_subscription_ids: b.list("merged_subscription_ids"),
                         subscription_update_enabled: b
                             .opt("subscription_update_enabled")
                             .is_none_or(parse_bool),
@@ -6546,6 +7196,7 @@ impl RouterStoreData {
                             .and_then(|s| s.parse().ok())
                             .unwrap_or(0),
                         masque_sni: b.opt("masque_sni").unwrap_or("").to_string(),
+                        masque_configs: b.raw_list("masque_configs"),
                         openconnect_authgroup: b
                             .opt("openconnect_authgroup")
                             .unwrap_or("")
@@ -7006,6 +7657,7 @@ impl RouterStoreData {
                         interfaces: b.list("interfaces"),
                         output_interface: b.opt("output_interface").unwrap_or("").to_string(),
                         server_domain_rules: b.list("server_domain_rules"),
+                        anycast_ip_overrides: b.raw_list("anycast_ip_overrides"),
                         balancer_settings: b.opt("balancer_settings").unwrap_or("").to_string(),
                         section_filter_mode: b
                             .opt("section_filter_mode")
@@ -7403,6 +8055,7 @@ impl RouterStoreData {
                     });
                     imported += 1;
                 }
+                #[cfg(feature = "server-inbounds")]
                 "server" => {
                     let proto = b.opt("protocol").unwrap_or("vless").to_string();
                     let default_port_str = if proto == "wdtt" {
@@ -7700,10 +8353,15 @@ impl RouterStoreData {
                         mtproto_auto_update: b.opt("mtproto_auto_update").is_some_and(parse_bool),
                         mtproto_allow_fallback_on_unknown_dc: b
                             .opt("mtproto_allow_fallback_on_unknown_dc")
-                            .is_some_and(parse_bool),
+                            .map(parse_bool)
+                            .unwrap_or(true),
                         mtproto_tolerate_time_skewness: b
                             .opt("mtproto_tolerate_time_skewness")
-                            .is_some_and(parse_bool),
+                            .map(|raw| {
+                                let t = raw.trim().to_ascii_lowercase();
+                                !t.is_empty() && !matches!(t.as_str(), "0" | "false" | "no" | "off")
+                            })
+                            .unwrap_or(true),
                         mtproto_idle_timeout: b
                             .opt("mtproto_idle_timeout")
                             .unwrap_or("")
@@ -7873,6 +8531,7 @@ impl RouterStoreData {
                     });
                     imported += 1;
                 }
+                #[cfg(feature = "parental")]
                 "profile" | "parental_profile" => {
                     let mut device_ips = b.list("device_ip");
                     for extra in b.list("device_ips") {
@@ -7921,6 +8580,7 @@ impl RouterStoreData {
                     });
                     imported += 1;
                 }
+                #[cfg(feature = "parental")]
                 "schedule" | "parental_schedule" => {
                     let mut profile_refs = b.list("profile");
                     for extra in b.list("profile_refs") {
@@ -7967,6 +8627,7 @@ impl RouterStoreData {
                     });
                     imported += 1;
                 }
+                #[cfg(feature = "parental")]
                 "guest_mode" => {
                     self.guest_mode = GuestModeConfig {
                         enabled: b.opt("enabled").is_some_and(parse_bool),
@@ -8027,8 +8688,10 @@ impl RouterStoreData {
             }
         }
         imported += self.apply_legacy_priority_and_links_migration(blocks, &balancer_section_links);
+        self.reconcile_masque_node_renames(&prev_sources);
         self.apply_relax_probe_intervals_v1();
         self.apply_fail_closed_auto_defaults();
+        self.apply_selective_tproxy_default_v1();
         self.apply_ai_lists_1_8();
         self.apply_strip_redundant_composite_parent_domains_v1();
         self.apply_separate_condition_domains_v1(None);
@@ -8319,11 +8982,11 @@ impl RouterStoreData {
                 push_unique(&mut include_countries, c);
             }
             let exclude_countries = b.merge_lists("exclude_countries", "exclude_country_flags");
-            let mut include_servers = b.merge_lists("include_outbounds", "server_name");
-            for s in b.list("include_servers") {
+            let mut include_servers = b.merge_raw_lists("include_outbounds", "server_name");
+            for s in b.raw_list("include_servers") {
                 push_unique(&mut include_servers, s);
             }
-            let exclude_servers = b.merge_lists("exclude_outbounds", "exclude_servers");
+            let exclude_servers = b.merge_raw_lists("exclude_outbounds", "exclude_servers");
             let mut include_regex = b.raw_list("include_regex");
             for r in b.raw_list("regex") {
                 push_unique(&mut include_regex, r);
@@ -8459,6 +9122,312 @@ impl RouterStoreData {
             added += 1;
         }
         added
+    }
+
+    /// Propagates MASQUE node renames across section/balancer/group references and persisted
+    /// Dashboard selection (`active_selected_tag`) when `masque_configs` entries are renamed.
+    pub fn reconcile_masque_node_renames(
+        &mut self,
+        prev_sources: &HashMap<String, OutboundSource>,
+    ) {
+        #[derive(Clone)]
+        struct MasqueSnapshotEntry {
+            raw_name: String,
+            eff_tag: String,
+            identity_key: String,
+        }
+
+        fn norm_key_b64(raw: &str) -> String {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return String::new();
+            }
+            if trimmed.contains("-----BEGIN") {
+                trimmed
+                    .lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty() && !l.starts_with("-----"))
+                    .collect::<Vec<_>>()
+                    .concat()
+            } else {
+                trimmed.split_whitespace().collect::<Vec<_>>().concat()
+            }
+        }
+
+        fn extract_snapshot(src: &OutboundSource) -> Vec<MasqueSnapshotEntry> {
+            let pfx = if src.prefix_nodes {
+                src.node_prefix.trim()
+            } else {
+                ""
+            };
+            let mut out = Vec::new();
+            for (idx, raw) in src.masque_configs.iter().enumerate() {
+                let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(raw.trim()) else {
+                    continue;
+                };
+                let fallback = if idx == 0 {
+                    format!("masque-{}", src.id)
+                } else {
+                    format!("masque-{}-{idx}", src.id)
+                };
+                let raw_name = obj
+                    .get("tag")
+                    .or_else(|| obj.get("name"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(&fallback)
+                    .to_string();
+                let eff_tag = if !pfx.is_empty() && !raw_name.starts_with(pfx) {
+                    format!("{pfx} {raw_name}")
+                } else {
+                    raw_name.clone()
+                };
+                let ep = obj
+                    .get("server")
+                    .or_else(|| obj.get("endpoint_v4"))
+                    .or_else(|| obj.get("endpoint_v6"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_ascii_lowercase();
+                let port = obj
+                    .get("server_port")
+                    .or_else(|| obj.get("port"))
+                    .or_else(|| obj.get("endpoint_port"))
+                    .and_then(|v| {
+                        v.as_u64()
+                            .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
+                    })
+                    .unwrap_or(443);
+                let priv_k = obj
+                    .get("private_key")
+                    .and_then(Value::as_str)
+                    .map(norm_key_b64)
+                    .unwrap_or_default();
+                let pub_k = obj
+                    .get("public_key")
+                    .or_else(|| obj.get("endpoint_pub_key"))
+                    .and_then(Value::as_str)
+                    .map(norm_key_b64)
+                    .unwrap_or_default();
+                let ip4 = obj
+                    .get("ip")
+                    .or_else(|| obj.get("ipv4"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                let ip6 = obj
+                    .get("ipv6")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                let identity_key = format!("{ep}|{port}|{priv_k}|{pub_k}|{ip4}|{ip6}");
+                out.push(MasqueSnapshotEntry {
+                    raw_name,
+                    eff_tag,
+                    identity_key,
+                });
+            }
+            out
+        }
+
+        let mut renames: HashMap<String, String> = HashMap::new();
+        for new_src in &self.outbound_sources {
+            if new_src.source_type != "masque" || new_src.masque_configs.is_empty() {
+                continue;
+            }
+            let Some(prev_src) = prev_sources.get(&new_src.id) else {
+                continue;
+            };
+            if prev_src.source_type != "masque" || prev_src.masque_configs.is_empty() {
+                continue;
+            }
+            let old_entries = extract_snapshot(prev_src);
+            let new_entries = extract_snapshot(new_src);
+            if old_entries.is_empty() || new_entries.is_empty() {
+                continue;
+            }
+
+            let old_eff_set: std::collections::HashSet<&str> =
+                old_entries.iter().map(|e| e.eff_tag.as_str()).collect();
+            let new_raw_set: std::collections::HashSet<&str> =
+                new_entries.iter().map(|e| e.raw_name.as_str()).collect();
+            let new_eff_set: std::collections::HashSet<&str> =
+                new_entries.iter().map(|e| e.eff_tag.as_str()).collect();
+
+            let mut old_by_id: HashMap<&str, Vec<&MasqueSnapshotEntry>> = HashMap::new();
+            for e in &old_entries {
+                old_by_id
+                    .entry(e.identity_key.as_str())
+                    .or_default()
+                    .push(e);
+            }
+            let mut new_by_id: HashMap<&str, Vec<&MasqueSnapshotEntry>> = HashMap::new();
+            for e in &new_entries {
+                new_by_id
+                    .entry(e.identity_key.as_str())
+                    .or_default()
+                    .push(e);
+            }
+
+            let mut record_pair = |o: &MasqueSnapshotEntry, n: &MasqueSnapshotEntry| {
+                if o.eff_tag != n.eff_tag
+                    && !new_eff_set.contains(o.eff_tag.as_str())
+                    && new_eff_set.contains(n.eff_tag.as_str())
+                {
+                    renames.insert(o.eff_tag.clone(), n.eff_tag.clone());
+                }
+                if o.raw_name != n.raw_name
+                    && !new_raw_set.contains(o.raw_name.as_str())
+                    && new_raw_set.contains(n.raw_name.as_str())
+                {
+                    renames.insert(o.raw_name.clone(), n.raw_name.clone());
+                }
+            };
+
+            for (id_key, olds) in &old_by_id {
+                if olds.len() == 1
+                    && let Some(news) = new_by_id.get(id_key)
+                    && news.len() == 1
+                {
+                    record_pair(olds[0], news[0]);
+                }
+            }
+
+            // Positional fallback when a single entry changed both name and endpoint/key simultaneously.
+            if old_entries.len() == new_entries.len() {
+                let changed_indices: Vec<usize> = old_entries
+                    .iter()
+                    .zip(new_entries.iter())
+                    .enumerate()
+                    .filter(|(_, (o, n))| {
+                        o.eff_tag != n.eff_tag
+                            && !new_eff_set.contains(o.eff_tag.as_str())
+                            && !old_eff_set.contains(n.eff_tag.as_str())
+                            && !new_by_id.contains_key(o.identity_key.as_str())
+                            && !old_by_id.contains_key(n.identity_key.as_str())
+                    })
+                    .map(|(i, _)| i)
+                    .collect();
+                if changed_indices.len() == 1 {
+                    let idx = changed_indices[0];
+                    record_pair(&old_entries[idx], &new_entries[idx]);
+                }
+            }
+        }
+
+        if renames.is_empty() {
+            return;
+        }
+
+        let rewrite_ref = |raw: &str| -> Option<String> {
+            let trimmed = raw.trim();
+            if let Some(inner) = trimmed.strip_prefix("srv:") {
+                renames
+                    .get(inner.trim())
+                    .map(|mapped| format!("srv:{mapped}"))
+            } else {
+                renames.get(trimmed).cloned()
+            }
+        };
+        let rewrite_vec = |list: &mut Vec<String>| -> bool {
+            let mut changed = false;
+            for item in list.iter_mut() {
+                if let Some(next) = rewrite_ref(item) {
+                    *item = next;
+                    changed = true;
+                }
+            }
+            changed
+        };
+        let rewrite_val_list = |val: &mut Value| -> bool {
+            match val {
+                Value::Array(arr) => {
+                    let mut changed = false;
+                    for item in arr.iter_mut() {
+                        if let Some(s) = item.as_str()
+                            && let Some(next) = rewrite_ref(s)
+                        {
+                            *item = Value::String(next);
+                            changed = true;
+                        }
+                    }
+                    changed
+                }
+                Value::String(s) => {
+                    if let Some(next) = rewrite_ref(s) {
+                        *s = next;
+                        true
+                    } else {
+                        false
+                    }
+                }
+                _ => false,
+            }
+        };
+
+        for sec in &mut self.sections {
+            if !sec.active_selected_tag.trim().is_empty()
+                && let Some(next) = rewrite_ref(&sec.active_selected_tag)
+            {
+                sec.active_selected_tag = next;
+            }
+            rewrite_vec(&mut sec.outbound_group_levels);
+            rewrite_vec(&mut sec.dashboard_include_outbounds);
+            rewrite_vec(&mut sec.dashboard_exclude_outbounds);
+            for rule in &mut sec.server_domain_rules {
+                if let Some((lhs, rhs)) = rule.split_once('=')
+                    && let Some(mapped) = renames.get(lhs.trim())
+                {
+                    *rule = format!("{mapped}={rhs}");
+                }
+            }
+            if !sec.balancer_settings.trim().is_empty()
+                && let Ok(Value::Object(mut root)) =
+                    serde_json::from_str::<Value>(sec.balancer_settings.trim())
+            {
+                let mut changed = false;
+                for cfg in root.values_mut() {
+                    if let Some(cfg_map) = cfg.as_object_mut() {
+                        for key in [
+                            "outbound_group_levels",
+                            "include_outbounds",
+                            "exclude_outbounds",
+                            "include_servers",
+                            "exclude_servers",
+                        ] {
+                            if let Some(v) = cfg_map.get_mut(key)
+                                && rewrite_val_list(v)
+                            {
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+                if changed && let Ok(serialized) = serde_json::to_string(&Value::Object(root)) {
+                    sec.balancer_settings = serialized;
+                }
+            }
+        }
+
+        for bal in &mut self.balancers {
+            rewrite_vec(&mut bal.outbound_group_levels);
+            rewrite_vec(&mut bal.include_servers);
+            rewrite_vec(&mut bal.exclude_servers);
+            rewrite_vec(&mut bal.balancer_pool);
+            for lvl in &mut bal.priority_levels {
+                rewrite_vec(&mut lvl.include_servers);
+                rewrite_vec(&mut lvl.exclude_servers);
+            }
+        }
+
+        for grp in &mut self.outbound_groups {
+            rewrite_vec(&mut grp.include_servers);
+            rewrite_vec(&mut grp.exclude_servers);
+        }
     }
 }
 
@@ -8596,8 +9565,49 @@ fn struct_to_json_section<T: Serialize>(
 /// Reverse-converts `RouterStoreData` (`tachyon.json`) back into a UCI-compatible
 /// `config_sections.json` map (`Value::Object`), preserving frontend-only fields
 /// (such as `ui_prefs_json`) and non-managed custom section types from `existing`.
+#[cfg(any(
+    not(feature = "server-inbounds"),
+    not(feature = "parental"),
+    not(feature = "tg-bot")
+))]
+fn json_passthrough_section(
+    stype: &str,
+    name: &str,
+    idx: usize,
+    raw: &Value,
+    existing: Option<&serde_json::Map<String, Value>>,
+) -> Value {
+    let mut map = serde_json::Map::new();
+    if let Some(ex) = existing {
+        for (k, v) in ex {
+            map.insert(k.clone(), v.clone());
+        }
+    }
+    if let Some(obj) = raw.as_object() {
+        for (k, v) in obj {
+            map.insert(k.clone(), v.clone());
+        }
+    }
+    map.insert(".type".to_string(), json!(stype));
+    map.insert(".name".to_string(), json!(name));
+    map.insert(".index".to_string(), json!(idx));
+    map.insert(".anonymous".to_string(), json!(false));
+    Value::Object(map)
+}
+
 pub fn sync_store_to_json_sections(store: &RouterStoreData, existing: Option<&Value>) -> Value {
-    let existing_map = existing.and_then(Value::as_object);
+    Value::Object(sync_store_to_json_sections_map(
+        store,
+        existing.and_then(Value::as_object),
+    ))
+}
+
+/// Serialize managed Store fields while preserving fields from a borrowed JSON section map.
+/// The mirror hot path uses this form to avoid cloning the entire existing map into a Value.
+pub fn sync_store_to_json_sections_map(
+    store: &RouterStoreData,
+    existing_map: Option<&serde_json::Map<String, Value>>,
+) -> serde_json::Map<String, Value> {
     let mut out = serde_json::Map::new();
     let mut idx = 0usize;
 
@@ -8676,6 +9686,9 @@ pub fn sync_store_to_json_sections(store: &RouterStoreData, existing: Option<&Va
                 ("dns_servers", "dns_server"),
                 ("bootstrap_dns_servers", "bootstrap_dns_server"),
                 ("dns_fallback_servers", "dns_fallback_server"),
+                ("show_tab_server", "show_tab_servers"),
+                ("show_tab_profile", "show_tab_profiles"),
+                ("show_tab_schedule", "show_tab_parental"),
             ],
             &settings_skip,
             &[],
@@ -8685,6 +9698,7 @@ pub fn sync_store_to_json_sections(store: &RouterStoreData, existing: Option<&Va
     );
     idx += 1;
 
+    #[cfg(feature = "tg-bot")]
     out.insert(
         "telegram".to_string(),
         struct_to_json_section(
@@ -8699,8 +9713,20 @@ pub fn sync_store_to_json_sections(store: &RouterStoreData, existing: Option<&Va
             &[],
         ),
     );
+    #[cfg(not(feature = "tg-bot"))]
+    out.insert(
+        "telegram".to_string(),
+        json_passthrough_section(
+            "telegram",
+            "telegram",
+            idx,
+            &store.telegram,
+            existing_obj("telegram"),
+        ),
+    );
     idx += 1;
 
+    #[cfg(feature = "parental")]
     out.insert(
         "guest_mode".to_string(),
         struct_to_json_section(
@@ -8713,6 +9739,17 @@ pub fn sync_store_to_json_sections(store: &RouterStoreData, existing: Option<&Va
             &[],
             existing_obj("guest_mode"),
             &[],
+        ),
+    );
+    #[cfg(not(feature = "parental"))]
+    out.insert(
+        "guest_mode".to_string(),
+        json_passthrough_section(
+            "guest_mode",
+            "guest_mode",
+            idx,
+            &store.guest_mode,
+            existing_obj("guest_mode"),
         ),
     );
     idx += 1;
@@ -8808,6 +9845,7 @@ pub fn sync_store_to_json_sections(store: &RouterStoreData, existing: Option<&Va
                     ("remote_domain_lists", "rule_set"),
                     ("remote_subnet_lists", "domain_ip_lists"),
                     ("geoip_codes", "geoip_country"),
+                    ("client_ips", "source_ip_cidr"),
                     ("exclude_client_ips", "excluded_ips"),
                     ("exclude_domains", "excluded_domains"),
                 ],
@@ -8927,7 +9965,7 @@ pub fn sync_store_to_json_sections(store: &RouterStoreData, existing: Option<&Va
                     "detect_server_country",
                     "detect_server_country_mode",
                 ],
-                &[],
+                &["section"],
                 existing_obj(&bal.id),
                 &bal_extra,
             ),
@@ -8963,6 +10001,7 @@ pub fn sync_store_to_json_sections(store: &RouterStoreData, existing: Option<&Va
         idx += 1;
     }
 
+    #[cfg(feature = "server-inbounds")]
     for srv in &store.servers {
         if srv.id.trim().is_empty() {
             continue;
@@ -8983,7 +10022,20 @@ pub fn sync_store_to_json_sections(store: &RouterStoreData, existing: Option<&Va
         );
         idx += 1;
     }
+    #[cfg(not(feature = "server-inbounds"))]
+    for srv in &store.servers {
+        let id = srv.get("id").and_then(Value::as_str).unwrap_or("").trim();
+        if id.is_empty() {
+            continue;
+        }
+        out.insert(
+            id.to_string(),
+            json_passthrough_section("server", id, idx, srv, existing_obj(id)),
+        );
+        idx += 1;
+    }
 
+    #[cfg(feature = "parental")]
     for prof in &store.profiles {
         if prof.id.trim().is_empty() {
             continue;
@@ -9004,7 +10056,20 @@ pub fn sync_store_to_json_sections(store: &RouterStoreData, existing: Option<&Va
         );
         idx += 1;
     }
+    #[cfg(not(feature = "parental"))]
+    for prof in &store.profiles {
+        let id = prof.get("id").and_then(Value::as_str).unwrap_or("").trim();
+        if id.is_empty() {
+            continue;
+        }
+        out.insert(
+            id.to_string(),
+            json_passthrough_section("profile", id, idx, prof, existing_obj(id)),
+        );
+        idx += 1;
+    }
 
+    #[cfg(feature = "parental")]
     for sched in &store.schedules {
         if sched.id.trim().is_empty() {
             continue;
@@ -9022,6 +10087,18 @@ pub fn sync_store_to_json_sections(store: &RouterStoreData, existing: Option<&Va
                 existing_obj(&sched.id),
                 &[],
             ),
+        );
+        idx += 1;
+    }
+    #[cfg(not(feature = "parental"))]
+    for sched in &store.schedules {
+        let id = sched.get("id").and_then(Value::as_str).unwrap_or("").trim();
+        if id.is_empty() {
+            continue;
+        }
+        out.insert(
+            id.to_string(),
+            json_passthrough_section("schedule", id, idx, sched, existing_obj(id)),
         );
         idx += 1;
     }
@@ -9062,7 +10139,7 @@ pub fn sync_store_to_json_sections(store: &RouterStoreData, existing: Option<&Va
         }
     }
 
-    Value::Object(out)
+    out
 }
 
 struct LegacyUciBlock {
@@ -10342,7 +11419,7 @@ pub fn load_cached_subscription_nodes_from(src: &mut OutboundSource, cache_dir: 
             if let Some(obj) = outbound_json.as_object_mut() {
                 obj.remove("share_link");
             }
-            let country = config_gen::detect_country_code(&tag);
+            let country = crate::geo::detect_country_code(&tag);
             src.cached_nodes.push(ParsedProxyNode {
                 tag,
                 protocol: proto,
@@ -10439,6 +11516,8 @@ pub struct LiveTelemetry {
     pub core_pid: Option<u32>,
     pub core_identity: Option<ProcessIdentity>,
     pub core_version: String,
+    #[serde(default)]
+    pub core_edition: String,
     pub core_uptime_secs: u64,
     pub core_rss_bytes: u64,
     pub total_up_bps: u64,
@@ -10800,6 +11879,60 @@ pub fn sanitize_duplicate_alias_keys(val: &mut Value) -> usize {
     fixed
 }
 
+/// Map a raw `disable_quic` spelling onto the stored pair (`disable_quic` flag plus
+/// `disable_quic_mode`). The UI/UCI representation is the `off` / `tunneled` / `all`
+/// enum written under the `disable_quic` key, while the store keeps a boolean flag
+/// and a separate mode field. `None` marks a spelling neither the UI enum nor the
+/// legacy flag form produces.
+pub(crate) fn disable_quic_pair_from_raw(raw: &str) -> Option<(bool, Option<&'static str>)> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "off" | "0" | "false" | "no" => Some((false, Some("off"))),
+        "tunneled" | "proxied" => Some((true, Some("tunneled"))),
+        "all" => Some((true, Some("all"))),
+        "1" | "true" | "on" | "yes" => Some((true, None)),
+        _ => None,
+    }
+}
+
+/// Resolve the effective `disable_quic_mode` for a flag-only `disable_quic` spelling:
+/// mirror the UCI import precedence where a flag with an empty/`off` mode means `all`.
+pub(crate) fn disable_quic_effective_mode(cur_mode: &str) -> String {
+    let cur = cur_mode.trim().to_ascii_lowercase();
+    if matches!(cur.as_str(), "" | "off") {
+        "all".to_string()
+    } else {
+        cur
+    }
+}
+
+/// Normalize a UI/UCI `disable_quic` enum string (`off` / `tunneled` / `all`) stored
+/// under the boolean `settings.disable_quic` field into the flag + mode pair, so a
+/// value the UI legitimately produces never fails store parsing (and never triggers
+/// a known_good rollback). Returns true when the JSON value changed.
+fn normalize_disable_quic_json(val: &mut Value) -> bool {
+    let Some(settings) = val.get_mut("settings").and_then(Value::as_object_mut) else {
+        return false;
+    };
+    let Some(Value::String(raw)) = settings.get("disable_quic") else {
+        return false;
+    };
+    let raw = raw.clone();
+    let (flag, mode) = disable_quic_pair_from_raw(&raw).unwrap_or((true, None));
+    let eff_mode = match mode {
+        Some(m) => m.to_string(),
+        None => {
+            let cur = settings
+                .get("disable_quic_mode")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            disable_quic_effective_mode(cur)
+        }
+    };
+    settings.insert("disable_quic".to_string(), Value::Bool(flag));
+    settings.insert("disable_quic_mode".to_string(), Value::String(eff_mode));
+    true
+}
+
 /// Parse `RouterStoreData` strictly first; if that fails due to duplicate keys or
 /// canonical+alias collisions, normalize via `serde_json::Value` and retry.
 /// Returns `(parsed_store, normalized_count)` where `normalized_count > 0` indicates
@@ -10809,7 +11942,8 @@ pub fn parse_store_from_str_tolerant(raw: &str) -> anyhow::Result<(RouterStoreDa
         Ok(parsed) => Ok((parsed, 0)),
         Err(strict_err) => {
             let mut val = serde_json::from_str::<Value>(raw).map_err(|_| strict_err)?;
-            let fixed = sanitize_duplicate_alias_keys(&mut val);
+            let mut fixed = sanitize_duplicate_alias_keys(&mut val);
+            fixed += usize::from(normalize_disable_quic_json(&mut val));
             let parsed = serde_json::from_value::<RouterStoreData>(val)?;
             Ok((parsed, fixed.max(1)))
         }
@@ -10848,10 +11982,292 @@ fn save_rejected_store_backup(path: &Path, corrupt_bytes: &[u8]) -> Option<PathB
     Some(rejected_path)
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct PersistedWebSessionEntry {
+    exp: i64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    user: String,
+}
+
+fn web_sessions_path_in(dir: &Path) -> PathBuf {
+    dir.join("web-sessions.json")
+}
+
+pub(crate) fn load_web_sessions_in(
+    dir: &Path,
+    now: i64,
+) -> (HashMap<String, i64>, HashMap<String, String>) {
+    let mut sessions = HashMap::new();
+    let mut users = HashMap::new();
+    let Ok(raw) = std::fs::read_to_string(web_sessions_path_in(dir)) else {
+        return (sessions, users);
+    };
+    let Ok(parsed) = serde_json::from_str::<HashMap<String, PersistedWebSessionEntry>>(&raw) else {
+        return (sessions, users);
+    };
+    for (token, entry) in parsed {
+        if token.is_empty() || entry.exp <= now {
+            continue;
+        }
+        sessions.insert(token.clone(), entry.exp);
+        if !entry.user.is_empty() {
+            users.insert(token, entry.user);
+        }
+    }
+    (sessions, users)
+}
+
+pub(crate) fn persist_web_sessions_in(
+    dir: &Path,
+    sessions: &HashMap<String, i64>,
+    users: &HashMap<String, String>,
+    now: i64,
+) {
+    let path = web_sessions_path_in(dir);
+    let mut active: HashMap<&str, PersistedWebSessionEntry> = HashMap::new();
+    for (token, &exp) in sessions {
+        if token.is_empty() || exp <= now {
+            continue;
+        }
+        active.insert(
+            token.as_str(),
+            PersistedWebSessionEntry {
+                exp,
+                user: users.get(token).cloned().unwrap_or_default(),
+            },
+        );
+    }
+    if active.is_empty() {
+        let _ = std::fs::remove_file(&path);
+        return;
+    }
+    if std::fs::create_dir_all(dir).is_err() {
+        return;
+    }
+    let Ok(bytes) = serde_json::to_vec(&active) else {
+        return;
+    };
+    let tmp_path = dir.join(format!("web-sessions.json.tmp.{}", std::process::id()));
+    if std::fs::write(&tmp_path, &bytes).is_err() {
+        let _ = std::fs::remove_file(&tmp_path);
+        return;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp_path, std::fs::Permissions::from_mode(0o600));
+    }
+    if std::fs::rename(&tmp_path, &path).is_err() {
+        let _ = std::fs::remove_file(&tmp_path);
+    }
+}
+
+/// Versioned lock for the canonical store. Every mutable guard advances the in-memory
+/// revision while still holding the write lock, so direct writers cannot bypass transaction
+/// freshness checks.
+pub struct StoreDataLock {
+    inner: RwLock<RouterStoreData>,
+    revision: PortableAtomicU64,
+    /// Shared with AppState's mirror publisher: Store writers and mirror publication
+    /// must never cross the snapshot-to-persistence boundary.
+    mirror_sync_gate: Arc<tokio::sync::Mutex<()>>,
+}
+
+pub struct StoreDataReadGuard<'a> {
+    guard: RwLockReadGuard<'a, RouterStoreData>,
+}
+
+impl Deref for StoreDataReadGuard<'_> {
+    type Target = RouterStoreData;
+
+    fn deref(&self) -> &Self::Target {
+        &self.guard
+    }
+}
+
+pub struct StoreDataWriteGuard<'a> {
+    guard: RwLockWriteGuard<'a, RouterStoreData>,
+    revision: &'a PortableAtomicU64,
+    mutated: bool,
+    // Drop the Store write guard before releasing the shared publication gate.
+    _mirror_guard: Option<tokio::sync::OwnedMutexGuard<()>>,
+}
+
+impl StoreDataWriteGuard<'_> {
+    pub(crate) fn current_revision(&self) -> u64 {
+        self.revision.load(Ordering::Acquire)
+    }
+}
+
+impl Deref for StoreDataWriteGuard<'_> {
+    type Target = RouterStoreData;
+
+    fn deref(&self) -> &Self::Target {
+        &self.guard
+    }
+}
+
+impl DerefMut for StoreDataWriteGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.mutated = true;
+        &mut self.guard
+    }
+}
+
+impl Drop for StoreDataWriteGuard<'_> {
+    fn drop(&mut self) {
+        if self.mutated {
+            let next_revision = self.revision.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
+            self.guard.base_revision = next_revision;
+        }
+    }
+}
+
+impl StoreDataLock {
+    pub(crate) fn new(mut data: RouterStoreData) -> Self {
+        const INITIAL_REVISION: u64 = 1;
+        data.base_revision = INITIAL_REVISION;
+        Self {
+            inner: RwLock::new(data),
+            revision: PortableAtomicU64::new(INITIAL_REVISION),
+            mirror_sync_gate: Arc::new(tokio::sync::Mutex::new(())),
+        }
+    }
+
+    pub async fn read(&self) -> StoreDataReadGuard<'_> {
+        StoreDataReadGuard {
+            guard: self.inner.read().await,
+        }
+    }
+
+    /// Acquire the shared mirror gate before the Store write lock. This prevents a
+    /// publisher from persisting a snapshot older than a concurrent Store mutation.
+    pub async fn write(&self) -> StoreDataWriteGuard<'_> {
+        let mirror_guard = Arc::clone(&self.mirror_sync_gate).lock_owned().await;
+        let guard = self.inner.write().await;
+        StoreDataWriteGuard {
+            guard,
+            revision: &self.revision,
+            mutated: false,
+            _mirror_guard: Some(mirror_guard),
+        }
+    }
+
+    /// Write while the caller already owns this Store's mirror publication gate.
+    /// Keep this crate-private and use it only for transaction commits that acquired
+    /// AppState::mirror_sync_lock before entering the Store.
+    pub(crate) async fn write_under_mirror_gate(&self) -> StoreDataWriteGuard<'_> {
+        let guard = self.inner.write().await;
+        StoreDataWriteGuard {
+            guard,
+            revision: &self.revision,
+            mutated: false,
+            _mirror_guard: None,
+        }
+    }
+
+    pub(crate) fn mirror_sync_gate(&self) -> Arc<tokio::sync::Mutex<()>> {
+        Arc::clone(&self.mirror_sync_gate)
+    }
+
+    // Synchronous lock access is intentionally available only to unit-test fixtures.
+    #[cfg(test)]
+    pub(crate) fn blocking_read(&self) -> StoreDataReadGuard<'_> {
+        StoreDataReadGuard {
+            guard: self.inner.blocking_read(),
+        }
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision.load(Ordering::Acquire)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct MirrorSectionsSeed {
+    pub generation: u64,
+    base_sections: Arc<Map<String, Value>>,
+    sections: Arc<Map<String, Value>>,
+}
+
+impl MirrorSectionsSeed {
+    pub(crate) fn payload_shared(sections: Arc<Map<String, Value>>) -> Self {
+        Self {
+            generation: 0,
+            base_sections: Arc::clone(&sections),
+            sections,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn new(generation: u64, sections: Map<String, Value>) -> Self {
+        let sections = Arc::new(sections);
+        Self {
+            generation,
+            base_sections: Arc::clone(&sections),
+            sections,
+        }
+    }
+
+    pub fn with_sections(self, sections: Map<String, Value>) -> Self {
+        Self {
+            generation: self.generation,
+            base_sections: self.base_sections,
+            sections: Arc::new(sections),
+        }
+    }
+
+    pub fn with_shared_sections(self, sections: Arc<Map<String, Value>>) -> Self {
+        Self {
+            generation: self.generation,
+            base_sections: self.base_sections,
+            sections,
+        }
+    }
+
+    /// Rebase a retry seed on the mirror state produced by its previous publication
+    /// attempt, retaining the original committed generation.
+    pub(crate) fn with_current_baseline(self, current: Arc<Map<String, Value>>) -> Self {
+        Self {
+            generation: self.generation,
+            base_sections: Arc::clone(&current),
+            sections: current,
+        }
+    }
+
+    pub fn shared_sections(&self) -> Arc<Map<String, Value>> {
+        Arc::clone(&self.sections)
+    }
+
+    pub fn shared_base_sections(&self) -> Arc<Map<String, Value>> {
+        Arc::clone(&self.base_sections)
+    }
+
+    pub fn base_sections(&self) -> &Map<String, Value> {
+        &self.base_sections
+    }
+}
+
+impl Deref for MirrorSectionsSeed {
+    type Target = Map<String, Value>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.sections
+    }
+}
+
 pub struct AppState {
     pub path: PathBuf,
     pub lkg_path: PathBuf,
-    pub data: RwLock<RouterStoreData>,
+    pub data: StoreDataLock,
+    /// Serializes publication of JSON/UCI mirrors and derived caches for this daemon.
+    pub(crate) mirror_sync_lock: Arc<tokio::sync::Mutex<()>>,
+    /// Monotonic publication order assigned only after a successful seeded Store commit.
+    pub(crate) mirror_sections_generation: PortableAtomicU64,
+    /// Highest replacement seed already published to the JSON/UCI mirror.
+    pub(crate) mirror_published_sections_generation: PortableAtomicU64,
+    /// Latest committed replacement waiting for serialized mirror publication.
+    pub(crate) pending_mirror_sections_seed: std::sync::Mutex<Option<MirrorSectionsSeed>>,
     pub live: RwLock<LiveTelemetry>,
     /// Session token -> expiry unix timestamp (bounded to `MAX_SESSIONS`).
     pub sessions: RwLock<HashMap<String, i64>>,
@@ -10867,6 +12283,80 @@ pub struct AppState {
 }
 
 impl AppState {
+    pub(crate) fn next_mirror_sections_generation(&self) -> u64 {
+        self.mirror_sections_generation
+            .fetch_add(1, Ordering::AcqRel)
+            .wrapping_add(1)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new_mirror_sections_seed(
+        &self,
+        sections: Map<String, Value>,
+    ) -> MirrorSectionsSeed {
+        MirrorSectionsSeed::new(self.next_mirror_sections_generation(), sections)
+    }
+
+    pub(crate) fn reseed_mirror_sections_seed(
+        &self,
+        seed: &MirrorSectionsSeed,
+    ) -> MirrorSectionsSeed {
+        MirrorSectionsSeed {
+            generation: self.next_mirror_sections_generation(),
+            base_sections: seed.shared_base_sections(),
+            sections: seed.shared_sections(),
+        }
+    }
+
+    pub(crate) fn register_mirror_sections_seed(&self, seed: MirrorSectionsSeed) {
+        if seed.generation
+            <= self
+                .mirror_published_sections_generation
+                .load(Ordering::Acquire)
+        {
+            return;
+        }
+
+        if let Ok(mut pending) = self.pending_mirror_sections_seed.lock() {
+            let published = self
+                .mirror_published_sections_generation
+                .load(Ordering::Acquire);
+            if seed.generation <= published {
+                return;
+            }
+            if pending
+                .as_ref()
+                .is_none_or(|current| current.generation < seed.generation)
+            {
+                *pending = Some(seed);
+            }
+        }
+    }
+
+    pub(crate) fn pending_mirror_sections_seed(&self) -> Option<MirrorSectionsSeed> {
+        let published = self
+            .mirror_published_sections_generation
+            .load(Ordering::Acquire);
+        self.pending_mirror_sections_seed
+            .lock()
+            .ok()?
+            .as_ref()
+            .filter(|seed| seed.generation > published)
+            .cloned()
+    }
+
+    pub(crate) fn mark_mirror_sections_published(&self, generation: u64) {
+        self.mirror_published_sections_generation
+            .store(generation, Ordering::Release);
+        if let Ok(mut pending) = self.pending_mirror_sections_seed.lock()
+            && pending
+                .as_ref()
+                .is_some_and(|seed| seed.generation <= generation)
+        {
+            *pending = None;
+        }
+    }
+
     pub fn store_generation(&self) -> u64 {
         self.store_generation.load(Ordering::Acquire)
     }
@@ -10887,6 +12377,19 @@ impl AppState {
 
     pub fn is_dirty(&self) -> bool {
         self.dirty.load(Ordering::Acquire)
+    }
+
+    pub async fn persist_sessions(&self) {
+        let (sessions, users) = {
+            // Canonical lock order (`sessions` -> `session_users`).
+            let s = self.sessions.read().await.clone();
+            let u = self.session_users.read().await.clone();
+            (s, u)
+        };
+        #[cfg(not(test))]
+        persist_web_sessions_in(&runtime_state_dir(), &sessions, &users, unix_now_secs());
+        #[cfg(test)]
+        let _ = (sessions, users);
     }
 
     pub fn refresh_disk_fingerprint(&self) {
@@ -11052,6 +12555,9 @@ pub(crate) fn normalize_loaded_store_data(
     if parsed.apply_fail_closed_auto_defaults() {
         migrated = true;
     }
+    if parsed.apply_selective_tproxy_default_v1() {
+        migrated = true;
+    }
     if parsed.apply_ai_lists_1_8() {
         migrated = true;
     }
@@ -11188,13 +12694,25 @@ impl AppState {
         }
         live.push_event("info", "store", "Configuration store initialized");
 
+        #[cfg(not(test))]
+        let (loaded_sessions, loaded_users) =
+            load_web_sessions_in(&runtime_state_dir(), unix_now_secs());
+        #[cfg(test)]
+        let (loaded_sessions, loaded_users) = (HashMap::new(), HashMap::new());
+
+        let data = StoreDataLock::new(data);
+        let mirror_sync_lock = data.mirror_sync_gate();
         Ok(Arc::new(Self {
             path,
             lkg_path,
-            data: RwLock::new(data),
+            data,
+            mirror_sync_lock,
+            mirror_sections_generation: PortableAtomicU64::new(0),
+            mirror_published_sections_generation: PortableAtomicU64::new(0),
+            pending_mirror_sections_seed: std::sync::Mutex::new(None),
             live: RwLock::new(live),
-            sessions: RwLock::new(HashMap::new()),
-            session_users: RwLock::new(HashMap::new()),
+            sessions: RwLock::new(loaded_sessions),
+            session_users: RwLock::new(loaded_users),
             local_ipc_token: crypto_gen::generate_alnum(32),
             dirty: AtomicBool::new(false),
             last_telemetry_access_ts: PortableAtomicU64::new(0),
@@ -11257,6 +12775,246 @@ mod tests {
     use super::*;
 
     #[test]
+    fn empty_base_omits_runtime_credentials_and_platform_paths() {
+        let store = RouterStoreData::empty_base();
+        assert!(store.settings.admin_pass_hash.is_empty());
+        assert!(store.settings.admin_pass_salt.is_empty());
+        assert!(store.settings.session_secret.is_empty());
+        assert!(store.settings.clash_api_secret.is_empty());
+        assert!(store.settings.agent_api_token.is_empty());
+        assert!(store.settings.server_subscription_token.is_empty());
+        assert!(store.settings.admin_user.is_empty());
+        assert!(store.settings.source_network_interfaces.is_empty());
+        assert!(store.settings.core_bin_path.is_empty());
+        assert!(store.settings.core_config_path.is_empty());
+        assert!(store.settings.rulesets_dir.is_empty());
+    }
+
+    #[test]
+    fn server_fleet_projection_copies_only_server_graph_inputs() {
+        let mut store = RouterStoreData::empty_base();
+        store.sections.push(
+            serde_json::from_value(json!({ "id": "section-main" }))
+                .expect("routing section fixture"),
+        );
+        store.outbound_sources.push(
+            serde_json::from_value(json!({
+                "id": "source-main",
+                "name": "Main source",
+                "source_type": "proxy_links"
+            }))
+            .expect("outbound source fixture"),
+        );
+        store.outbound_groups.push(
+            serde_json::from_value(json!({ "id": "group-main" })).expect("outbound group fixture"),
+        );
+        store.balancers.push(
+            serde_json::from_value(json!({ "id": "balancer-main" })).expect("balancer fixture"),
+        );
+
+        let projection = store.server_fleet_projection();
+
+        assert_eq!(projection.sections.len(), 1);
+        assert_eq!(projection.sections[0].id, "section-main");
+        assert_eq!(projection.outbound_sources.len(), 1);
+        assert_eq!(projection.outbound_sources[0].id, "source-main");
+        assert_eq!(projection.outbound_groups.len(), 1);
+        assert_eq!(projection.outbound_groups[0].id, "group-main");
+        assert_eq!(projection.balancers.len(), 1);
+        assert_eq!(projection.balancers[0].id, "balancer-main");
+
+        assert!(projection.conditions.is_empty());
+        assert!(projection.servers.is_empty());
+        assert!(projection.profiles.is_empty());
+        assert!(projection.schedules.is_empty());
+        assert!(projection.device_registry.is_empty());
+        assert!(projection.applied_migrations.is_empty());
+        assert!(projection.settings.admin_pass_hash.is_empty());
+        assert!(projection.settings.session_secret.is_empty());
+    }
+
+    #[test]
+    fn network_stack_projection_keeps_firewall_inputs_and_omits_ui_state() {
+        let mut store = RouterStoreData::empty_base();
+        store.settings.proxy_mode = "tproxy".to_string();
+        store.settings.fakeip_enabled = true;
+        store.sections.push(RoutingSection {
+            id: "route-section".to_string(),
+            action: "bypass".to_string(),
+            domains: vec!["example.org".to_string()],
+            ..Default::default()
+        });
+        store.conditions.push(TrafficCondition {
+            id: "route-condition".to_string(),
+            enabled: true,
+            domains: vec!["example.net".to_string()],
+            ..Default::default()
+        });
+        store.outbound_sources.push(OutboundSource {
+            id: "route-source".to_string(),
+            enabled: true,
+            source_type: "fptn".to_string(),
+            ..Default::default()
+        });
+        store
+            .device_registry
+            .insert("192.0.2.10".to_string(), DeviceMeta::default());
+        store
+            .applied_migrations
+            .push("ui-only-migration".to_string());
+
+        let projection = store.network_stack_projection();
+
+        assert_eq!(projection.settings.proxy_mode, "tproxy");
+        assert_eq!(projection.sections[0].id, "route-section");
+        assert_eq!(projection.conditions[0].id, "route-condition");
+        assert_eq!(projection.outbound_sources[0].id, "route-source");
+        assert!(projection.device_registry.is_empty());
+        assert!(projection.applied_migrations.is_empty());
+        assert!(projection.balancers.is_empty());
+        assert!(projection.outbound_groups.is_empty());
+        assert!(projection.schedules.is_empty());
+
+        let full_nft = crate::net_stack::compile_nftables_ruleset_with_wan6(&store, false, &[]);
+        let projected_nft =
+            crate::net_stack::compile_nftables_ruleset_with_wan6(&projection, false, &[]);
+        assert_eq!(projected_nft, full_nft);
+
+        let full_iptables = crate::net_stack_iptables::compile_iptables_preview(&store);
+        let projected_iptables = crate::net_stack_iptables::compile_iptables_preview(&projection);
+        assert_eq!(projected_iptables, full_iptables);
+    }
+
+    #[test]
+    fn network_stack_projection_keeps_firewall_inputs_without_ui_state() {
+        let mut store = RouterStoreData::default();
+        store.settings.proxy_mode = "tproxy".to_owned();
+        store.sections.push(RoutingSection {
+            id: "network-section".to_owned(),
+            ..Default::default()
+        });
+        store.conditions.push(TrafficCondition {
+            id: "network-condition".to_owned(),
+            ..Default::default()
+        });
+        store.outbound_sources.push(OutboundSource {
+            id: "network-source".to_owned(),
+            ..Default::default()
+        });
+        #[cfg(feature = "server-inbounds")]
+        store.servers.push(InboundServer {
+            id: "network-server".to_owned(),
+            ..Default::default()
+        });
+        #[cfg(not(feature = "server-inbounds"))]
+        store.servers.push(json!({"id": "network-server"}));
+        #[cfg(feature = "parental")]
+        {
+            store.guest_mode.enabled = true;
+            store.profiles.push(ParentalProfile {
+                id: "network-profile".to_owned(),
+                ..Default::default()
+            });
+        }
+        #[cfg(not(feature = "parental"))]
+        {
+            store.guest_mode = json!({"enabled": true});
+            store.profiles.push(json!({"id": "network-profile"}));
+        }
+        store.device_registry.insert(
+            "192.0.2.10".to_owned(),
+            DeviceMeta {
+                custom_name: "UI-only device".to_owned(),
+                ..Default::default()
+            },
+        );
+        store.applied_migrations.push("ui-only-marker".to_owned());
+
+        let projection = store.network_stack_projection();
+
+        for (projected, original) in [
+            (
+                serde_json::to_value(&projection.settings).unwrap(),
+                serde_json::to_value(&store.settings).unwrap(),
+            ),
+            (
+                serde_json::to_value(&projection.sections).unwrap(),
+                serde_json::to_value(&store.sections).unwrap(),
+            ),
+            (
+                serde_json::to_value(&projection.conditions).unwrap(),
+                serde_json::to_value(&store.conditions).unwrap(),
+            ),
+            (
+                serde_json::to_value(&projection.outbound_sources).unwrap(),
+                serde_json::to_value(&store.outbound_sources).unwrap(),
+            ),
+            (
+                serde_json::to_value(&projection.servers).unwrap(),
+                serde_json::to_value(&store.servers).unwrap(),
+            ),
+            (
+                serde_json::to_value(&projection.profiles).unwrap(),
+                serde_json::to_value(&store.profiles).unwrap(),
+            ),
+            (
+                serde_json::to_value(&projection.guest_mode).unwrap(),
+                serde_json::to_value(&store.guest_mode).unwrap(),
+            ),
+        ] {
+            assert_eq!(projected, original);
+        }
+        assert!(projection.device_registry.is_empty());
+        assert!(projection.applied_migrations.is_empty());
+        assert!(projection.balancers.is_empty());
+        assert!(projection.outbound_groups.is_empty());
+        assert!(projection.schedules.is_empty());
+    }
+
+    #[test]
+    fn startup_projection_preserves_core_config_outputs_and_omits_ui_state() {
+        let mut store = RouterStoreData::factory_defaults();
+        store.settings.proxy_mode = "tproxy".to_string();
+        store.settings.fakeip_enabled = true;
+        store.settings.enable_ipv6 = true;
+        store.settings.static_hosts = vec!["192.0.2.10 example.test".to_string()];
+        store
+            .device_registry
+            .insert("192.0.2.10".to_string(), DeviceMeta::default());
+        store
+            .applied_migrations
+            .push("ui-only-migration".to_string());
+
+        let projection = store.startup_projection();
+
+        assert!(projection.device_registry.is_empty());
+        assert!(projection.applied_migrations.is_empty());
+        assert_eq!(
+            serde_json::to_value(&projection.guest_mode).unwrap(),
+            serde_json::to_value(&store.guest_mode).unwrap()
+        );
+        assert_eq!(
+            crate::config_gen::compile_core_config_with_wan6(&projection, false).unwrap(),
+            crate::config_gen::compile_core_config_with_wan6(&store, false).unwrap()
+        );
+        assert_eq!(
+            crate::config_gen::compile_safe_minimal_core_config_with_wan6(&projection, false),
+            crate::config_gen::compile_safe_minimal_core_config_with_wan6(&store, false)
+        );
+    }
+
+    #[test]
+    fn global_settings_default_still_generates_runtime_credentials() {
+        let settings = GlobalSettings::default();
+        assert!(!settings.admin_pass_hash.is_empty());
+        assert!(!settings.admin_pass_salt.is_empty());
+        assert!(!settings.session_secret.is_empty());
+        assert!(!settings.clash_api_secret.is_empty());
+        assert!(!settings.agent_api_token.is_empty());
+        assert!(!settings.server_subscription_token.is_empty());
+    }
+
+    #[test]
     fn test_import_legacy_falls_back_to_backup_uci_when_primary_missing() {
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -11298,26 +13056,12 @@ config telegram 'telegram'
 "#;
         std::fs::write(&backup_uci, uci_content).expect("write backup uci");
 
-        let mut store = RouterStoreData {
-            settings: GlobalSettings::default(),
-            sections: Vec::new(),
-            conditions: Vec::new(),
-            outbound_sources: Vec::new(),
-            balancers: Vec::new(),
-            outbound_groups: Vec::new(),
-            servers: Vec::new(),
-            profiles: Vec::new(),
-            schedules: Vec::new(),
-            guest_mode: GuestModeConfig::default(),
-            telegram: TgBotConfig::default(),
-            device_registry: HashMap::new(),
-            applied_migrations: Vec::new(),
-        };
+        let mut store = RouterStoreData::empty_base();
 
         let imported = store.import_legacy_router_files_from(&missing_primary, &backup_uci);
         let _ = std::fs::remove_dir_all(&tmp_dir);
 
-        assert!(imported >= 5);
+        assert!(imported >= 3);
         assert_eq!(store.settings.proxy_mode, "tun");
         assert_eq!(store.settings.dns_type, "dot");
         assert_eq!(store.outbound_sources.len(), 1);
@@ -11325,14 +13069,20 @@ config telegram 'telegram'
         assert_eq!(store.sections.len(), 1);
         assert_eq!(store.sections[0].id, "Main");
         assert_eq!(store.sections[0].label, "Main Section");
-        assert_eq!(store.servers.len(), 1);
-        assert_eq!(store.servers[0].id, "srv_vless");
-        assert_eq!(store.servers[0].listen_port, 8443);
-        assert!(store.telegram.enabled);
-        assert_eq!(store.telegram.bot_token, "123456:TESTTOKEN");
-        assert_eq!(store.telegram.admin_ids, vec![1001, 1002]);
-        assert_eq!(store.telegram.router_name, "BackupRouter");
-        assert_eq!(store.telegram.poll_interval, 7);
+        #[cfg(feature = "server-inbounds")]
+        {
+            assert_eq!(store.servers.len(), 1);
+            assert_eq!(store.servers[0].id, "srv_vless");
+            assert_eq!(store.servers[0].listen_port, 8443);
+        }
+        #[cfg(feature = "tg-bot")]
+        {
+            assert!(store.telegram.enabled);
+            assert_eq!(store.telegram.bot_token, "123456:TESTTOKEN");
+            assert_eq!(store.telegram.admin_ids, vec![1001, 1002]);
+            assert_eq!(store.telegram.router_name, "BackupRouter");
+            assert_eq!(store.telegram.poll_interval, 7);
+        }
     }
 
     #[test]
@@ -11539,9 +13289,11 @@ config schedule 'Nahui'
         assert_eq!(zapret2.connection_type, "desync");
         assert!(zapret2.include_countries.is_empty());
 
+        #[cfg(feature = "parental")]
         assert!(store.schedules.iter().any(|s| s.id == "Nahui"));
     }
 
+    #[cfg(feature = "parental")]
     #[test]
     fn test_nftables_excluded_ips_mac_bypass_and_paused_profile() {
         let mut store = RouterStoreData::default();
@@ -11628,23 +13380,26 @@ config schedule 'Nahui'
         assert!(!src_native.is_embedded_tailscale());
         assert!(src_native.is_native_tailscale());
 
-        let srv_singbox = InboundServer {
-            protocol: "tailscale".to_string(),
-            tailscale_mode: "singbox".to_string(),
-            ..Default::default()
-        };
-        assert!(srv_singbox.is_tailscale());
-        assert!(srv_singbox.is_embedded_tailscale());
-        assert!(!srv_singbox.is_native_tailscale());
+        #[cfg(feature = "server-inbounds")]
+        {
+            let srv_singbox = InboundServer {
+                protocol: "tailscale".to_string(),
+                tailscale_mode: "singbox".to_string(),
+                ..Default::default()
+            };
+            assert!(srv_singbox.is_tailscale());
+            assert!(srv_singbox.is_embedded_tailscale());
+            assert!(!srv_singbox.is_native_tailscale());
 
-        let srv_native = InboundServer {
-            protocol: "tailscale".to_string(),
-            tailscale_mode: "native".to_string(),
-            ..Default::default()
-        };
-        assert!(srv_native.is_tailscale());
-        assert!(!srv_native.is_embedded_tailscale());
-        assert!(srv_native.is_native_tailscale());
+            let srv_native = InboundServer {
+                protocol: "tailscale".to_string(),
+                tailscale_mode: "native".to_string(),
+                ..Default::default()
+            };
+            assert!(srv_native.is_tailscale());
+            assert!(!srv_native.is_embedded_tailscale());
+            assert!(srv_native.is_native_tailscale());
+        }
 
         let sec_singbox = RoutingSection {
             action: "tailscale".to_string(),
@@ -11857,18 +13612,69 @@ config schedule 'Nahui'
     }
 
     #[test]
-    fn test_guest_mode_defaults_and_uci_import() {
-        let gm = GuestModeConfig::default();
-        assert_eq!(gm.mode, "selected");
-        assert!(gm.isolate_lan);
-        assert!(gm.block_router_admin);
-        assert!(gm.allow_proxy);
+    fn test_wan6_cache_file_skips_identical_probe_results() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-wan6-cache-{}-{}",
+            std::process::id(),
+            unix_now_secs()
+        ));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let path = dir.join("ipv6-state.json");
 
-        let deser: GuestModeConfig =
-            serde_json::from_str("{}").expect("empty GuestModeConfig JSON");
-        assert!(deser.isolate_lan);
-        assert!(deser.block_router_admin);
-        assert!(deser.allow_proxy);
+        let mut first = RuntimeIpv6Cache {
+            wan6_available: true,
+            wan_ipv6: vec!["2001:db8::5".to_string()],
+            lan_ipv6: vec!["2001:db8:1::1".to_string()],
+            wan6_prefixes: vec!["2001:db8:1::/64".to_string()],
+            updated_at: 1_700_000_000,
+        };
+        persist_wan6_runtime_cache(&path, &mut first);
+        let stored = std::fs::read_to_string(&path).expect("state written");
+
+        let mut second = RuntimeIpv6Cache {
+            updated_at: 1_700_000_015,
+            ..first.clone()
+        };
+        persist_wan6_runtime_cache(&path, &mut second);
+        assert_eq!(second.updated_at, 1_700_000_000, "timestamp is kept");
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("state readable"),
+            stored,
+            "identical probe results must not rewrite the state file"
+        );
+
+        let mut changed = RuntimeIpv6Cache {
+            wan6_prefixes: vec!["2001:db8:2::/64".to_string()],
+            updated_at: 1_700_000_030,
+            ..second.clone()
+        };
+        persist_wan6_runtime_cache(&path, &mut changed);
+        assert_eq!(changed.updated_at, 1_700_000_030);
+        assert_ne!(
+            std::fs::read_to_string(&path).expect("state readable"),
+            stored,
+            "changed addresses must be persisted"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_guest_mode_defaults_and_uci_import() {
+        #[cfg(feature = "parental")]
+        {
+            let gm = GuestModeConfig::default();
+            assert_eq!(gm.mode, "selected");
+            assert!(gm.isolate_lan);
+            assert!(gm.block_router_admin);
+            assert!(gm.allow_proxy);
+
+            let deser: GuestModeConfig =
+                serde_json::from_str("{}").expect("empty GuestModeConfig JSON");
+            assert!(deser.isolate_lan);
+            assert!(deser.block_router_admin);
+            assert!(deser.allow_proxy);
+        }
 
         let rt_empty: RuntimeIpv6Cache =
             serde_json::from_str("{}").expect("empty RuntimeIpv6Cache JSON");
@@ -11891,36 +13697,28 @@ config section 'sec_v6'
     option ipv6_support 'auto'
 "#;
         let blocks = parse_legacy_uci_blocks(uci_explicit);
-        let mut store = RouterStoreData {
-            settings: GlobalSettings::default(),
-            sections: Vec::new(),
-            conditions: Vec::new(),
-            outbound_sources: Vec::new(),
-            balancers: Vec::new(),
-            outbound_groups: Vec::new(),
-            servers: Vec::new(),
-            profiles: Vec::new(),
-            schedules: Vec::new(),
-            guest_mode: GuestModeConfig::default(),
-            telegram: TgBotConfig::default(),
-            device_registry: HashMap::new(),
-            applied_migrations: Vec::new(),
-        };
+        let mut store = RouterStoreData::empty_base();
         store.import_from_blocks_with_cache(&blocks, Path::new("/nonexistent"));
-        assert!(!store.guest_mode.allow_proxy);
-        assert_eq!(store.guest_mode.mode, "all");
+        #[cfg(feature = "parental")]
+        {
+            assert!(!store.guest_mode.allow_proxy);
+            assert_eq!(store.guest_mode.mode, "all");
+        }
         assert_eq!(store.sections.len(), 1);
         assert_eq!(store.sections[0].ipv6_support, "auto");
 
-        let uci_omitted = r#"
+        #[cfg(feature = "parental")]
+        {
+            let uci_omitted = r#"
 config guest_mode 'guest'
     option enabled '1'
 "#;
-        store.import_from_blocks_with_cache(
-            &parse_legacy_uci_blocks(uci_omitted),
-            Path::new("/nonexistent"),
-        );
-        assert!(store.guest_mode.allow_proxy);
+            store.import_from_blocks_with_cache(
+                &parse_legacy_uci_blocks(uci_omitted),
+                Path::new("/nonexistent"),
+            );
+            assert!(store.guest_mode.allow_proxy);
+        }
     }
 
     #[test]
@@ -12029,7 +13827,6 @@ config guest_mode 'guest'
         }
 
         let mut store = RouterStoreData {
-            settings: GlobalSettings::default(),
             sections: vec![RoutingSection {
                 id: "sec_1".to_string(),
                 enabled: true,
@@ -12045,16 +13842,7 @@ config guest_mode 'guest'
                 ..Default::default()
             }],
             conditions,
-            outbound_sources: Vec::new(),
-            balancers: Vec::new(),
-            outbound_groups: Vec::new(),
-            servers: Vec::new(),
-            profiles: Vec::new(),
-            schedules: Vec::new(),
-            guest_mode: GuestModeConfig::default(),
-            telegram: TgBotConfig::default(),
-            device_registry: HashMap::new(),
-            applied_migrations: Vec::new(),
+            ..RouterStoreData::empty_base()
         };
 
         let removed = store.deduplicate_cloned_conditions();
@@ -12224,25 +14012,6 @@ config guest_mode 'guest'
         );
     }
 
-    #[test]
-    fn test_portable_and_fallback_atomic_u64() {
-        let p = PortableAtomicU64::default();
-        assert_eq!(p.load(Ordering::Acquire), 0);
-        p.store(42, Ordering::Release);
-        assert_eq!(p.load(Ordering::Acquire), 42);
-        assert_eq!(p.fetch_add(8, Ordering::AcqRel), 42);
-        assert_eq!(p.load(Ordering::Acquire), 50);
-
-        let fb = FallbackAtomicU64::new(u64::MAX - 1);
-        assert_eq!(fb.load(Ordering::Acquire), u64::MAX - 1);
-        assert_eq!(fb.fetch_add(1, Ordering::AcqRel), u64::MAX - 1);
-        assert_eq!(fb.load(Ordering::Acquire), u64::MAX);
-        assert_eq!(fb.fetch_add(2, Ordering::AcqRel), u64::MAX);
-        assert_eq!(fb.load(Ordering::Acquire), 1);
-        fb.store(99, Ordering::Release);
-        assert_eq!(fb.load(Ordering::Acquire), 99);
-    }
-
     #[cfg(unix)]
     #[test]
     fn test_store_write_preserves_private_mode_and_skips_identical_bytes() {
@@ -12364,6 +14133,88 @@ config section 'sec_user'
                 .any(|m| m == LEGACY_UCI_IMPORTED_MIGRATION)
         );
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_show_tab_options_prefer_plural_over_legacy_singular() {
+        let sections = serde_json::json!({
+            "settings": {
+                ".type": "settings",
+                ".name": "settings",
+                ".index": 0,
+                "show_tab_servers": "1",
+                "show_tab_server": "0",
+                "show_tab_profiles": "1",
+                "show_tab_profile": "0",
+                "show_tab_parental": "1",
+                "show_tab_schedule": "0"
+            }
+        });
+        let mut store = RouterStoreData::default();
+        store.import_from_json_sections(sections.as_object().unwrap());
+        assert!(store.settings.show_tab_server);
+        assert!(store.settings.show_tab_profile);
+        assert!(store.settings.show_tab_schedule);
+
+        // Export writes only the canonical plural option, so the core stops
+        // recreating a stale legacy value next to the settings page's one.
+        let exported = sync_store_to_json_sections(&store, Some(&sections));
+        let settings = exported
+            .get("settings")
+            .and_then(Value::as_object)
+            .expect("settings section");
+        assert_eq!(
+            settings.get("show_tab_servers").and_then(Value::as_str),
+            Some("1")
+        );
+        assert_eq!(
+            settings.get("show_tab_profiles").and_then(Value::as_str),
+            Some("1")
+        );
+        assert_eq!(
+            settings.get("show_tab_parental").and_then(Value::as_str),
+            Some("1")
+        );
+        assert!(settings.get("show_tab_server").is_none());
+        assert!(settings.get("show_tab_profile").is_none());
+        assert!(settings.get("show_tab_schedule").is_none());
+
+        // Singular-only configs (older builds) keep working.
+        let mut legacy = RouterStoreData::default();
+        legacy.import_from_json_sections(
+            serde_json::json!({
+                "settings": {
+                    ".type": "settings",
+                    ".name": "settings",
+                    ".index": 0,
+                    "show_tab_server": "0",
+                    "show_tab_profile": "0",
+                    "show_tab_schedule": "0"
+                }
+            })
+            .as_object()
+            .unwrap(),
+        );
+        assert!(!legacy.settings.show_tab_server);
+        assert!(!legacy.settings.show_tab_profile);
+        assert!(!legacy.settings.show_tab_schedule);
+
+        // An explicit plural "0" wins over a stale singular "1".
+        let mut disabled = RouterStoreData::default();
+        disabled.import_from_json_sections(
+            serde_json::json!({
+                "settings": {
+                    ".type": "settings",
+                    ".name": "settings",
+                    ".index": 0,
+                    "show_tab_servers": "0",
+                    "show_tab_server": "1"
+                }
+            })
+            .as_object()
+            .unwrap(),
+        );
+        assert!(!disabled.settings.show_tab_server);
     }
 
     #[test]
@@ -12847,8 +14698,11 @@ config section 'TEST'
         store.settings.log_level = "panic".to_string();
         store.settings.excluded_ips = vec!["192.168.1.50".to_string()];
         store.settings.dns_fallback_servers = vec!["9.9.9.9".to_string()];
-        store.telegram.notify_crash = false;
-        store.telegram.quiet_hours_start = "22:00".to_string();
+        #[cfg(feature = "tg-bot")]
+        {
+            store.telegram.notify_crash = false;
+            store.telegram.quiet_hours_start = "22:00".to_string();
+        }
 
         // Simulate UI `uci delete` (resetting options back to default / clearing DynamicList)
         let sections = serde_json::json!({
@@ -12868,7 +14722,7 @@ config section 'TEST'
         });
 
         let imported = store.import_from_json_sections(sections.as_object().unwrap());
-        assert_eq!(imported, 2);
+        assert_eq!(imported, if cfg!(feature = "tg-bot") { 2 } else { 1 });
         assert_eq!(store.settings.log_level, "error");
         assert!(!store.settings.block_doh);
         assert!(!store.settings.disable_quic);
@@ -12876,9 +14730,12 @@ config section 'TEST'
         assert!(store.settings.dns_fallback_servers.is_empty());
         assert_eq!(store.settings.admin_pass_hash, "keep-hash");
         assert_eq!(store.settings.session_secret, "keep-secret");
-        assert!(store.telegram.enabled);
-        assert!(store.telegram.notify_crash);
-        assert_eq!(store.telegram.quiet_hours_start, "23:00");
+        #[cfg(feature = "tg-bot")]
+        {
+            assert!(store.telegram.enabled);
+            assert!(store.telegram.notify_crash);
+            assert_eq!(store.telegram.quiet_hours_start, "23:00");
+        }
     }
 
     #[test]
@@ -13938,6 +15795,44 @@ config outbound_source 'awg31_src'
     }
 
     #[test]
+    fn test_ai_watchdog_settings_and_log_level_json_sections_roundtrip() {
+        let mut store = RouterStoreData::default();
+        assert!(!store.settings.ai_adaptive_intervals_enabled);
+        assert!(!store.settings.ai_anomaly_detection_enabled);
+
+        let payload = serde_json::json!({
+            "settings": {
+                ".type": "settings",
+                ".name": "settings",
+                "log_level": "error",
+                "ai_adaptive_intervals_enabled": "1",
+                "ai_anomaly_detection_enabled": "1",
+                "ai_anomaly_reconnect_threshold": "12",
+                "ai_reload_dedup_enabled": "0",
+                "qos_priority_engine": "cake"
+            }
+        });
+
+        store.import_from_json_sections(payload.as_object().unwrap());
+        assert_eq!(store.settings.log_level, "error");
+        assert!(store.settings.ai_adaptive_intervals_enabled);
+        assert!(store.settings.ai_anomaly_detection_enabled);
+        assert_eq!(store.settings.ai_anomaly_reconnect_threshold, 12);
+        assert!(!store.settings.ai_reload_dedup_enabled);
+        assert_eq!(store.settings.qos_priority_engine, "cake");
+
+        let exported = store.to_json_sections(None);
+        let mut reloaded = RouterStoreData::default();
+        reloaded.import_from_json_sections(exported.as_object().unwrap());
+        assert_eq!(reloaded.settings.log_level, "error");
+        assert!(reloaded.settings.ai_adaptive_intervals_enabled);
+        assert!(reloaded.settings.ai_anomaly_detection_enabled);
+        assert_eq!(reloaded.settings.ai_anomaly_reconnect_threshold, 12);
+        assert!(!reloaded.settings.ai_reload_dedup_enabled);
+        assert_eq!(reloaded.settings.qos_priority_engine, "cake");
+    }
+
+    #[test]
     fn test_tolerant_load_dedups_conflicting_alias_keys_without_lkg_fallback() {
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -14046,6 +15941,79 @@ config outbound_source 'awg31_src'
         let cleaned_raw = std::fs::read_to_string(&store_path).expect("read normalized file");
         serde_json::from_str::<RouterStoreData>(&cleaned_raw)
             .expect("rewritten store must parse cleanly in strict mode");
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn test_load_or_create_heals_ui_disable_quic_enum_without_lkg_rollback() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let tmp_dir =
+            std::env::temp_dir().join(format!("tachyon-quic-heal-{}-{nonce}", std::process::id()));
+        std::fs::create_dir_all(&tmp_dir).expect("create temp dir");
+        let store_path = tmp_dir.join("tachyon.json");
+        let lkg_path = tmp_dir.join("tachyon.known_good.json");
+
+        // known_good is older and differs from the primary store; the primary carries
+        // the UI enum string under the boolean `disable_quic` field.
+        let mut lkg_store = RouterStoreData::default();
+        lkg_store.sections[0].label = "stale known_good".to_string();
+        std::fs::write(&lkg_path, serde_json::to_string_pretty(&lkg_store).unwrap())
+            .expect("write known_good");
+
+        let mut primary_val = serde_json::to_value(RouterStoreData::default()).unwrap();
+        primary_val["sections"][0]["label"] = json!("primary edit kept");
+        primary_val["settings"]["disable_quic"] = json!("tunneled");
+        std::fs::write(&store_path, serde_json::to_string(&primary_val).unwrap())
+            .expect("write primary store");
+        let lkg_before = std::fs::read(&lkg_path).unwrap();
+
+        let state = AppState::load_or_create(&store_path)
+            .expect("store with UI disable_quic enum must load");
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let d = state.data.read().await;
+            assert_eq!(
+                d.sections[0].label, "primary edit kept",
+                "UI enum value must not trigger a known_good rollback"
+            );
+            assert!(d.settings.disable_quic);
+            assert_eq!(d.settings.disable_quic_mode, "tunneled");
+            let live = state.live.read().await;
+            assert!(live.last_store_recovery_warning.is_none());
+        });
+        assert_eq!(
+            std::fs::read(&lkg_path).unwrap(),
+            lkg_before,
+            "known_good must stay untouched"
+        );
+        let healed = std::fs::read_to_string(&store_path).expect("read healed store");
+        let typed: RouterStoreData =
+            serde_json::from_str(&healed).expect("healed store must parse strictly");
+        assert!(typed.settings.disable_quic);
+        assert_eq!(typed.settings.disable_quic_mode, "tunneled");
+
+        // Same heal without any known_good at all: startup must not fail.
+        let store_only = tmp_dir.join("no-lkg").join("tachyon.json");
+        std::fs::create_dir_all(store_only.parent().unwrap()).expect("create dir");
+        let mut off_val = serde_json::to_value(RouterStoreData::default()).unwrap();
+        off_val["settings"]["disable_quic"] = json!("off");
+        std::fs::write(&store_only, serde_json::to_string(&off_val).unwrap())
+            .expect("write store without lkg");
+        let state2 =
+            AppState::load_or_create(&store_only).expect("enum store without known_good must load");
+        let rt2 = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        rt2.block_on(async {
+            let d = state2.data.read().await;
+            assert!(!d.settings.disable_quic);
+            assert_eq!(d.settings.disable_quic_mode, "off");
+        });
         let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 
@@ -14271,6 +16239,247 @@ config outbound_source 'awg31_src'
     }
 
     #[test]
+    fn test_masque_configs_batch_uci_and_json_roundtrip() {
+        let mut entries_uci = String::new();
+        for i in 0..20 {
+            let entry = serde_json::json!({
+                "name": format!("Warp AMS #{i} (node)"),
+                "server": format!("162.159.198.{}", 1 + (i % 4)),
+                "server_port": 4443 + i,
+                "profile": "cloudflare",
+                "private_key": format!("SYNTH_PRIV_{i}"),
+                "public_key": "SYNTH_PUB",
+                "ip": "172.16.0.2/32",
+                "mtu": 1280,
+                "vhttp": "auto",
+                "sni": "www.apple.com"
+            })
+            .to_string();
+            entries_uci.push_str(&format!("\tlist masque_configs '{entry}'\n"));
+        }
+        let uci = format!(
+            "config outbound_source 'src_mq_batch'\n\
+             \toption enabled '1'\n\
+             \toption name 'Warp Batch'\n\
+             \toption source_type 'masque'\n\
+             {entries_uci}\n\
+             config outbound_source 'src_mq_single'\n\
+             \toption enabled '1'\n\
+             \toption name 'Single Masque'\n\
+             \toption source_type 'masque'\n\
+             \toption server '162.159.198.10'\n\
+             \toption server_port '443'\n\
+             \toption masque_private_key 'SYNTH_SINGLE_PRIV'\n"
+        );
+
+        let tmp_dir =
+            std::env::temp_dir().join(format!("tachyon_masque_configs_rt_{}", std::process::id()));
+        let sub_dir = tmp_dir.join("subscriptions");
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        std::fs::create_dir_all(&sub_dir).expect("mkdir sub");
+        let uci_path = tmp_dir.join("tachyon");
+        std::fs::write(&uci_path, &uci).expect("write uci");
+
+        let mut data = RouterStoreData::default();
+        let imported = data.import_legacy_router_files_with_cache(&[uci_path.as_path()], &sub_dir);
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        assert_eq!(imported, 2);
+
+        let batch = data
+            .outbound_sources
+            .iter()
+            .find(|s| s.id == "src_mq_batch")
+            .expect("batch source");
+        assert_eq!(batch.masque_configs.len(), 20);
+        assert!(batch.masque_configs[0].contains("Warp AMS #0 (node)"));
+
+        let single = data
+            .outbound_sources
+            .iter()
+            .find(|s| s.id == "src_mq_single")
+            .expect("single source");
+        assert!(single.masque_configs.is_empty());
+        assert_eq!(single.server, "162.159.198.10");
+
+        let uci_json = sync_store_to_json_sections(&data, None);
+        assert_eq!(
+            uci_json["src_mq_batch"]["masque_configs"]
+                .as_array()
+                .map(Vec::len),
+            Some(20)
+        );
+        let mut reimported = RouterStoreData::default();
+        reimported.import_from_json_sections(uci_json.as_object().expect("uci_json object"));
+        let batch2 = reimported
+            .outbound_sources
+            .iter()
+            .find(|s| s.id == "src_mq_batch")
+            .expect("reimported batch");
+        assert_eq!(batch2.masque_configs.len(), 20);
+        assert_eq!(batch2.masque_configs, batch.masque_configs);
+
+        let serialized = serde_json::to_string(&reimported).expect("json serialize");
+        let reparsed: RouterStoreData =
+            serde_json::from_str(&serialized).expect("json deserialize");
+        let batch3 = reparsed
+            .outbound_sources
+            .iter()
+            .find(|s| s.id == "src_mq_batch")
+            .expect("reparsed batch");
+        assert_eq!(batch3.masque_configs.len(), 20);
+    }
+
+    #[test]
+    fn masque_rename_identity_takes_precedence_after_reordering() {
+        let entry = |name: &str, server: &str| {
+            serde_json::json!({"name": name, "server": server, "profile": "standard"}).to_string()
+        };
+        let old_source = OutboundSource {
+            id: "masque".into(),
+            source_type: "masque".into(),
+            masque_configs: vec![
+                entry("Old", "192.0.2.1"),
+                entry("Removed", "192.0.2.2"),
+                entry("Kept", "192.0.2.3"),
+            ],
+            ..Default::default()
+        };
+        let mut store = RouterStoreData {
+            outbound_sources: vec![OutboundSource {
+                masque_configs: vec![
+                    entry("New", "192.0.2.4"),
+                    entry("Kept", "192.0.2.3"),
+                    entry("Renamed", "192.0.2.1"),
+                ],
+                ..old_source.clone()
+            }],
+            sections: vec![RoutingSection {
+                outbound_source_refs: vec![old_source.id.clone()],
+                active_selected_tag: "Old".into(),
+                outbound_group_levels: vec!["srv:Old".into()],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+
+        store.reconcile_masque_node_renames(&HashMap::from([(old_source.id.clone(), old_source)]));
+        assert_eq!(store.sections[0].active_selected_tag, "Renamed");
+        assert_eq!(store.sections[0].outbound_group_levels, ["srv:Renamed"]);
+    }
+
+    #[test]
+    fn test_masque_node_rename_preserves_section_priority_and_active_selected_tag() {
+        const PRIV1: &str = "MHcCAQEEIOd1qcwKASKZvJb1uDMVnmaIysWqdGoALfrCSnbKcuDIoAoGCCqGSM49AwEHoUQDQgAE2GhRYmZqGqYy6FMv1Lm8GFLFFP3wiGLd81r8+JguIDITzOL293GUkdrLQdBAdu43GY89iH40I/Me72aCh8GKQw==";
+        const PUB1: &str = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE2GhRYmZqGqYy6FMv1Lm8GFLFFP3wiGLd81r8+JguIDITzOL293GUkdrLQdBAdu43GY89iH40I/Me72aCh8GKQw==";
+        const PRIV2: &str = "MHcCAQEEIMNOrLCYlFD7TROC2drDrarmI6DnrLDCzqJJ7zYlIBGcoAoGCCqGSM49AwEHoUQDQgAEY2H4RoLQA0qtqxrrSYcx8OqFI6wpLm2ecrC/zRzftjh/tzMatJ3j8IcQ73OgGlz0/sxZIfAonBZ2FvKGDZwpxA==";
+        const PUB2: &str = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEY2H4RoLQA0qtqxrrSYcx8OqFI6wpLm2ecrC/zRzftjh/tzMatJ3j8IcQ73OgGlz0/sxZIfAonBZ2FvKGDZwpxA==";
+
+        let mk_entry = |name: &str, ip: &str, port: u16, priv_k: &str, pub_k: &str| {
+            serde_json::json!({
+                "name": name,
+                "server": ip,
+                "server_port": port,
+                "profile": "cloudflare",
+                "private_key": priv_k,
+                "public_key": pub_k,
+                "ip": "172.16.0.2/32",
+                "mtu": 1280,
+                "vhttp": "auto"
+            })
+            .to_string()
+        };
+
+        let make_uci = |n1: &str, n2: &str, port1: u16, include_old_refs: bool| {
+            let e1 = mk_entry(n1, "162.159.198.1", port1, PRIV1, PUB1);
+            let e2 = mk_entry(n2, "162.159.198.2", 8443, PRIV2, PUB2);
+            let ref_n1 = if include_old_refs { "warp-AMS-old" } else { n1 };
+            let bs = serde_json::json!({
+                "bal_prio": {
+                    "outbound_group_levels": [format!("srv:{ref_n1}"), format!("srv:{n2}"), "direct"]
+                }
+            })
+            .to_string();
+            format!(
+                "config outbound_source 'src_mq_ren'\n\
+                 \toption enabled '1'\n\
+                 \toption name 'WarpRename'\n\
+                 \toption source_type 'masque'\n\
+                 \tlist masque_configs '{e1}'\n\
+                 \tlist masque_configs '{e2}'\n\n\
+                 config balancer 'bal_prio'\n\
+                 \toption enabled '1'\n\
+                 \toption name 'Failover'\n\
+                 \toption balancer_type 'priority'\n\
+                 \toption mode 'priority'\n\
+                 \tlist outbound_group_levels 'srv:{ref_n1}'\n\
+                 \tlist outbound_group_levels 'srv:{n2}'\n\n\
+                 config section 'Main'\n\
+                 \toption enabled '1'\n\
+                 \toption label 'Main'\n\
+                 \toption action 'proxy'\n\
+                 \tlist outbound_source_refs 'src_mq_ren'\n\
+                 \tlist balancer_refs 'bal_prio'\n\
+                 \toption balancer_settings '{bs}'\n\
+                 \tlist server_domain_rules '{ref_n1}=2ip.ru'\n"
+            )
+        };
+
+        let tmp_dir =
+            std::env::temp_dir().join(format!("tachyon_masque_rename_rt_{}", std::process::id()));
+        let sub_dir = tmp_dir.join("subscriptions");
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        std::fs::create_dir_all(&sub_dir).expect("mkdir sub");
+        let uci_path = tmp_dir.join("tachyon");
+
+        std::fs::write(&uci_path, make_uci("warp-AMS-old", "warp-FRA", 4443, false))
+            .expect("write initial uci");
+        let mut store = RouterStoreData::default();
+        store.import_legacy_router_files_with_cache(&[uci_path.as_path()], &sub_dir);
+        // Simulate Dashboard manual node selection persisted in memory/store (not written to UCI)
+        store.sections[0].active_selected_tag = "warp-AMS-old".to_string();
+
+        // Now rename node #1 AND change its port, simulating Save & Apply from Outbounds
+        // while UCI still didn't contain active_selected_tag and referenced old name in one place.
+        std::fs::write(&uci_path, make_uci("AMS-Edge-New", "warp-FRA", 9443, true))
+            .expect("write renamed uci");
+        store.import_legacy_router_files_with_cache(&[uci_path.as_path()], &sub_dir);
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+
+        assert_eq!(store.sections[0].active_selected_tag, "AMS-Edge-New");
+        assert_eq!(
+            store.balancers[0].outbound_group_levels,
+            vec!["srv:AMS-Edge-New", "srv:warp-FRA"]
+        );
+        assert_eq!(
+            store.sections[0].server_domain_rules,
+            vec!["AMS-Edge-New=2ip.ru"]
+        );
+        let bs_val: serde_json::Value =
+            serde_json::from_str(&store.sections[0].balancer_settings).expect("bs json");
+        assert_eq!(
+            bs_val["bal_prio"]["outbound_group_levels"],
+            serde_json::json!(["srv:AMS-Edge-New", "srv:warp-FRA", "direct"])
+        );
+
+        let compiled =
+            crate::config_gen::compile_core_config(&store).expect("compile after rename");
+        let obs = compiled["outbounds"].as_array().expect("outbounds");
+        let sel = obs
+            .iter()
+            .find(|o| o["tag"] == "sel-Main")
+            .expect("sel-Main");
+        assert_eq!(sel["default"], "AMS-Edge-New");
+        let prio = obs
+            .iter()
+            .find(|o| o["tag"] == "bal-Main-bal_prio")
+            .expect("priority balancer");
+        assert_eq!(
+            prio["outbounds"],
+            serde_json::json!(["AMS-Edge-New", "warp-FRA", "direct"])
+        );
+    }
+
+    #[test]
     fn test_detect_server_country_rc3_bool_rollback_and_mode_roundtrip() {
         let rc3_bal: BalancerConfig = serde_json::from_value(json!({
             "id": "b1",
@@ -14414,6 +16623,94 @@ config outbound_source 'awg31_src'
     }
 
     #[test]
+    fn test_condition_client_ips_removal_survives_uci_roundtrip() {
+        let mut store = RouterStoreData::default();
+        let initial = serde_json::json!({
+            "cond_lan": {
+                ".type": "condition",
+                ".name": "cond_lan",
+                ".index": 0,
+                "name": "LAN clients",
+                "condition_type": "atomic",
+                "source_ip_cidr": ["192.168.10.240", "192.168.10.122"]
+            }
+        });
+        store.import_from_json_sections(initial.as_object().unwrap());
+        let cond = |s: &RouterStoreData| {
+            s.conditions
+                .iter()
+                .find(|c| c.id == "cond_lan")
+                .expect("cond_lan")
+                .client_ips
+                .clone()
+        };
+        assert_eq!(
+            cond(&store),
+            vec!["192.168.10.240".to_string(), "192.168.10.122".to_string()]
+        );
+
+        let exported = sync_store_to_json_sections(&store, Some(&initial));
+        assert_eq!(
+            exported["cond_lan"]["source_ip_cidr"],
+            serde_json::json!(["192.168.10.240", "192.168.10.122"])
+        );
+        assert!(
+            exported["cond_lan"].get("client_ips").is_none(),
+            "UCI mirror must not emit the store-only client_ips key"
+        );
+
+        // The UI rewrites the whole list, removing one address. An older build
+        // may have left `client_ips` in the mirror; it must not win.
+        let mut edited = exported.clone();
+        edited["cond_lan"]["source_ip_cidr"] = serde_json::json!(["192.168.10.122"]);
+        edited["cond_lan"]["client_ips"] = serde_json::json!(["192.168.10.240", "192.168.10.122"]);
+        store.import_from_json_sections(edited.as_object().unwrap());
+        assert_eq!(cond(&store), vec!["192.168.10.122".to_string()]);
+
+        let reexported = sync_store_to_json_sections(&store, Some(&edited));
+        assert_eq!(
+            reexported["cond_lan"]["source_ip_cidr"],
+            serde_json::json!(["192.168.10.122"])
+        );
+        assert!(reexported["cond_lan"].get("client_ips").is_none());
+
+        // Clearing the list must stay cleared even with a stale `client_ips` key.
+        let mut cleared = edited.clone();
+        cleared["cond_lan"]["source_ip_cidr"] = serde_json::json!([]);
+        store.import_from_json_sections(cleared.as_object().unwrap());
+        assert!(cond(&store).is_empty());
+    }
+
+    #[test]
+    fn test_show_router_connections_defaults_off_and_roundtrips_uci() {
+        let store = RouterStoreData::default();
+        assert!(!store.settings.show_router_connections);
+
+        let mut legacy = serde_json::to_value(&store).unwrap();
+        legacy["settings"]
+            .as_object_mut()
+            .unwrap()
+            .remove("show_router_connections");
+        let restored: RouterStoreData = serde_json::from_value(legacy).unwrap();
+        assert!(!restored.settings.show_router_connections);
+
+        let exported = sync_store_to_json_sections(&store, None);
+        assert_eq!(
+            exported["settings"]["show_router_connections"], "0",
+            "default must stay disabled so existing behaviour is unchanged"
+        );
+
+        let mut enabled = store;
+        enabled.settings.show_router_connections = true;
+        let exported = sync_store_to_json_sections(&enabled, None);
+        assert_eq!(exported["settings"]["show_router_connections"], "1");
+
+        let mut imported = RouterStoreData::default();
+        imported.import_from_json_sections(exported.as_object().unwrap());
+        assert!(imported.settings.show_router_connections);
+    }
+
+    #[test]
     fn test_sync_store_to_json_sections_disable_quic_rc3_upgrade_consistency() {
         let mut store = RouterStoreData::default();
         store.settings.disable_quic = true;
@@ -14476,6 +16773,67 @@ config outbound_source 'awg31_src'
             .find(|g| g.id == "Ai_eu")
             .expect("Ai_eu group");
         assert_eq!(grp.include_servers, vec!["🇩🇪 Germany #1".to_string()]);
+    }
+
+    #[test]
+    fn test_priority_level_include_and_exclude_outbounds_preserve_spaces() {
+        let mut store = RouterStoreData::default();
+        let blocks = vec![
+            LegacyUciBlock {
+                kind: "balancer".to_string(),
+                name: "bal_discord".to_string(),
+                options: HashMap::from([
+                    ("enabled".to_string(), "1".to_string()),
+                    ("name".to_string(), "Discord Prio".to_string()),
+                    ("mode".to_string(), "priority".to_string()),
+                ]),
+                lists: HashMap::new(),
+            },
+            LegacyUciBlock {
+                kind: "priority_level".to_string(),
+                name: "dc_ee".to_string(),
+                options: HashMap::from([
+                    ("enabled".to_string(), "1".to_string()),
+                    ("group".to_string(), "bal_discord".to_string()),
+                    ("name".to_string(), "Финляндия".to_string()),
+                    ("filter_mode".to_string(), "include".to_string()),
+                    (
+                        "include_outbounds".to_string(),
+                        "🇫🇮 🚀 Финляндия".to_string(),
+                    ),
+                    ("exclude_outbounds".to_string(), "🇩🇪 Slow Node".to_string()),
+                ]),
+                lists: HashMap::new(),
+            },
+            LegacyUciBlock {
+                kind: "priority_level".to_string(),
+                name: "dc_nl".to_string(),
+                options: HashMap::from([
+                    ("enabled".to_string(), "1".to_string()),
+                    ("group".to_string(), "bal_discord".to_string()),
+                    ("name".to_string(), "Нидерланды".to_string()),
+                    ("server_name".to_string(), "🇳🇱 Game Node".to_string()),
+                    ("exclude_servers".to_string(), "🇸🇪 Legacy Node".to_string()),
+                ]),
+                lists: HashMap::new(),
+            },
+        ];
+        store.import_from_blocks_with_cache(&blocks, Path::new("/nonexistent"));
+        let grp_ee = store
+            .outbound_groups
+            .iter()
+            .find(|g| g.id == "dc_ee")
+            .expect("dc_ee outbound_group");
+        assert_eq!(grp_ee.include_servers, vec!["🇫🇮 🚀 Финляндия".to_string()]);
+        assert_eq!(grp_ee.exclude_servers, vec!["🇩🇪 Slow Node".to_string()]);
+
+        let grp_nl = store
+            .outbound_groups
+            .iter()
+            .find(|g| g.id == "dc_nl")
+            .expect("dc_nl outbound_group");
+        assert_eq!(grp_nl.include_servers, vec!["🇳🇱 Game Node".to_string()]);
+        assert_eq!(grp_nl.exclude_servers, vec!["🇸🇪 Legacy Node".to_string()]);
     }
 
     #[test]
@@ -14738,5 +17096,216 @@ config section 'Discord'
                 "/etc/tachyon/sec-local-subnets.lst"
             ]
         );
+    }
+
+    #[test]
+    fn test_anycast_ip_overrides_uci_json_roundtrip() {
+        let raw = r#"
+config section 'discord_tcp'
+	option enabled '1'
+	option action 'desync'
+	list anycast_ip_overrides 'media.discordapp.net=162.159.135.232'
+	list anycast_ip_overrides '162.159.135.233 cdn.discordapp.com'
+"#;
+        let blocks = parse_legacy_uci_blocks(raw);
+        let mut store = RouterStoreData::default();
+        store.import_from_blocks_with_cache(&blocks, Path::new("/nonexistent"));
+        let sec = store
+            .sections
+            .iter()
+            .find(|s| s.id == "discord_tcp")
+            .expect("discord_tcp section");
+        assert_eq!(
+            sec.anycast_ip_overrides,
+            vec![
+                "media.discordapp.net=162.159.135.232",
+                "162.159.135.233 cdn.discordapp.com",
+            ]
+        );
+
+        let exported = sync_store_to_json_sections(&store, None);
+        let sec_json = exported
+            .get("discord_tcp")
+            .and_then(|v| v.as_object())
+            .expect("exported discord_tcp");
+        assert_eq!(
+            sec_json.get("anycast_ip_overrides"),
+            Some(&json!([
+                "media.discordapp.net=162.159.135.232",
+                "162.159.135.233 cdn.discordapp.com",
+            ]))
+        );
+    }
+
+    #[test]
+    fn test_component_backup_disabled_by_default() {
+        assert!(!GlobalSettings::default().component_backup_enabled);
+        let mut obj = serde_json::to_value(GlobalSettings::default())
+            .expect("serialize default GlobalSettings");
+        obj.as_object_mut()
+            .expect("settings json object")
+            .remove("component_backup_enabled");
+        let parsed: GlobalSettings =
+            serde_json::from_value(obj).expect("deserialize GlobalSettings without backup key");
+        assert!(!parsed.component_backup_enabled);
+    }
+
+    #[test]
+    fn test_web_sessions_tmpfs_persist_and_load_roundtrip() {
+        let dir = std::env::temp_dir().join(format!("tachyon_web_sess_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let now = 1_700_000_000i64;
+        let mut sessions = HashMap::new();
+        sessions.insert("valid-tok".to_string(), now + 3600);
+        sessions.insert("expired-tok".to_string(), now - 10);
+        let mut users = HashMap::new();
+        users.insert("valid-tok".to_string(), "root".to_string());
+        users.insert("expired-tok".to_string(), "old".to_string());
+
+        persist_web_sessions_in(&dir, &sessions, &users, now);
+        assert!(web_sessions_path_in(&dir).is_file());
+
+        let (loaded_s, loaded_u) = load_web_sessions_in(&dir, now);
+        assert_eq!(loaded_s.get("valid-tok"), Some(&(now + 3600)));
+        assert_eq!(loaded_u.get("valid-tok").map(String::as_str), Some("root"));
+        assert!(!loaded_s.contains_key("expired-tok"));
+        assert!(!loaded_u.contains_key("expired-tok"));
+
+        // Clearing active sessions removes the file.
+        persist_web_sessions_in(&dir, &HashMap::new(), &HashMap::new(), now);
+        assert!(!web_sessions_path_in(&dir).exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_light_lossless_store_roundtrip() {
+        let mut settings_val = serde_json::to_value(GlobalSettings::default()).unwrap();
+        settings_val["preferred_edition"] = Value::String("light".to_string());
+        settings_val["preferred_core_edition"] = Value::String("light".to_string());
+        let full_json = serde_json::json!({
+            "settings": settings_val,
+            "servers": [{
+                "id": "srv_1",
+                "enabled": true,
+                "label": "Home VLESS",
+                "protocol": "vless",
+                "listen_port": 8443
+            }],
+            "profiles": [{
+                "id": "prof_kids",
+                "enabled": true,
+                "label": "Kids"
+            }],
+            "schedules": [{
+                "id": "sched_1",
+                "enabled": true,
+                "label": "Bedtime"
+            }],
+            "guest_mode": {
+                "enabled": true,
+                "mode": "isolated"
+            },
+            "telegram": {
+                "enabled": true,
+                "bot_token": "123:ABC",
+                "router_name": "LivingRoom"
+            },
+            "device_registry": {
+                "aa:bb:cc:dd:ee:ff": {
+                    "custom_name": "phone"
+                }
+            }
+        })
+        .to_string();
+
+        let mut loaded: RouterStoreData =
+            serde_json::from_str(&full_json).expect("deserialize full json into current edition");
+        assert_eq!(loaded.preserved_servers_counts(), (1, 1));
+        assert_eq!(loaded.preserved_profiles_count(), 1);
+        assert_eq!(loaded.preserved_schedules_count(), 1);
+        assert!(loaded.is_guest_mode_enabled());
+        assert!(loaded.is_telegram_enabled());
+        assert_eq!(loaded.preserved_telegram_router_name(), "LivingRoom");
+
+        loaded.outbound_sources.push(OutboundSource {
+            id: "src_1".to_string(),
+            name: "My Node".to_string(),
+            ..Default::default()
+        });
+        let saved_from_light = serde_json::to_string(&loaded).expect("serialize after light edit");
+        let reloaded_val: Value =
+            serde_json::from_str(&saved_from_light).expect("parse back as generic json");
+
+        assert_eq!(
+            reloaded_val["outbound_sources"].as_array().unwrap().len(),
+            1
+        );
+        assert_eq!(reloaded_val["outbound_sources"][0]["name"], "My Node");
+        assert_eq!(reloaded_val["servers"][0]["id"], "srv_1");
+        assert_eq!(reloaded_val["servers"][0]["label"], "Home VLESS");
+        assert_eq!(reloaded_val["servers"][0]["listen_port"], 8443);
+        assert_eq!(reloaded_val["profiles"][0]["id"], "prof_kids");
+        assert_eq!(reloaded_val["schedules"][0]["id"], "sched_1");
+        assert_eq!(reloaded_val["guest_mode"]["enabled"], true);
+        assert_eq!(reloaded_val["guest_mode"]["mode"], "isolated");
+        assert_eq!(reloaded_val["telegram"]["enabled"], true);
+        assert_eq!(reloaded_val["telegram"]["bot_token"], "123:ABC");
+        assert_eq!(reloaded_val["telegram"]["router_name"], "LivingRoom");
+        assert_eq!(
+            reloaded_val["device_registry"]["aa:bb:cc:dd:ee:ff"]["custom_name"],
+            "phone"
+        );
+        assert_eq!(reloaded_val["settings"]["preferred_edition"], "light");
+        assert_eq!(reloaded_val["settings"]["preferred_core_edition"], "light");
+    }
+
+    #[test]
+    fn test_apply_selective_tproxy_default_v1_migrates_once_and_respects_manual_off() {
+        let mut store = RouterStoreData::factory_defaults();
+        store
+            .applied_migrations
+            .retain(|m| m != "selective_tproxy_default_v1");
+        store.settings.selective_tproxy = false;
+
+        assert!(store.apply_selective_tproxy_default_v1());
+        assert!(store.settings.selective_tproxy);
+        assert!(
+            store
+                .applied_migrations
+                .iter()
+                .any(|m| m == "selective_tproxy_default_v1")
+        );
+
+        // User explicitly disables selective_tproxy afterwards: migration must not override it again.
+        store.settings.selective_tproxy = false;
+        assert!(!store.apply_selective_tproxy_default_v1());
+        assert!(!store.settings.selective_tproxy);
+    }
+
+    #[test]
+    fn borrowed_json_section_serializer_matches_value_wrapper() {
+        let mut store = RouterStoreData::default();
+        store.settings.listen_port = 18080;
+        store.settings.lang = "en".to_string();
+        let existing = serde_json::json!({
+            "settings": {
+                ".type": "settings",
+                ".name": "settings",
+                "ui_prefs_json": r#"{"theme":"dark"}"#,
+                "frontend_extension": "preserve"
+            },
+            "custom_section": {
+                ".type": "custom",
+                "custom_option": "keep"
+            }
+        });
+        let existing_map = existing.as_object().expect("existing section map");
+
+        let borrowed = sync_store_to_json_sections_map(&store, Some(existing_map));
+        let wrapped = sync_store_to_json_sections(&store, Some(&existing));
+        assert_eq!(Value::Object(borrowed), wrapped);
     }
 }

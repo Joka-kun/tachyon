@@ -1,5 +1,5 @@
 import fs from 'fs/promises';
-import { getGitUser } from './locales-utils.js';
+import { getGitUser, writeLocaleIfChanged } from './locales-utils.js';
 
 const lang = process.argv[2];
 if (!lang) {
@@ -167,7 +167,7 @@ async function generatePo() {
     const header = getHeader(lang);
     const finalPo = header.join('\n') + '\n' + bodyParts.join('\n\n') + '\n';
 
-    await fs.writeFile(poPath, finalPo, 'utf8');
+    await writeLocaleIfChanged(poPath, finalPo);
     const translated = [...oldTranslations.values()].filter(v => v !== '').length;
     console.log(`✅ Файл ${poPath} успешно сгенерирован. Переведено ${translated}/${calls.length}`);
 }

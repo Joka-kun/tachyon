@@ -129,6 +129,63 @@ def arm_fixture(target):
 
 
 class OpenWrtPackageTest(unittest.TestCase):
+    def test_build_edition_assets_preflight(self):
+        # Exercise the actual build entrypoint without compiling or packaging.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "build.sh").write_bytes((ROOT / "build.sh").read_bytes())
+            full, light = root / "full", root / "light"
+            full.mkdir()
+            for name in ("main.js", "tachyon.js", "server.js", "parental.js"):
+                (full / name).write_text("fixture", encoding="utf-8")
+            fake_bin = root / "bin"
+            fake_bin.mkdir()
+            cargo = fake_bin / "cargo"
+            cargo.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$CARGO_ARGS_LOG\"\nexit 42\n")
+            cargo.chmod(0o755)
+            log = root / "cargo-args"
+            env = dict(os.environ, PATH=str(fake_bin) + os.pathsep + os.environ["PATH"],
+                       CARGO_ARGS_LOG=str(log), SKIP_FE_BUILD="1", TACHYON_BUILD_STD="0",
+                       TACHYON_CARGO_EXTRA_ARGS="", TACHYON_TARGETS="aarch64-unknown-linux-musl:aarch64",
+                       TACHYON_EDITIONS="full light", TACHYON_FULL_VIEWS_DIR=str(full),
+                       TACHYON_LIGHT_VIEWS_DIR=str(light))
+            def run():
+                return subprocess.run(["bash", str(root / "build.sh"), "2.0.0", str(root / "dist")],
+                                      env=env, capture_output=True, text=True, check=False)
+
+            result = run()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Missing light frontend assets", result.stderr)
+            self.assertFalse(log.exists(), "must reject before starting Full compilation")
+
+            light.mkdir()
+            for name in ("main.js", "tachyon.js", "server.js"):
+                (light / name).write_text("fixture", encoding="utf-8")
+            result = run()
+            self.assertIn("Light frontend contains Full-only views", result.stderr)
+            self.assertFalse(log.exists())
+
+            (light / "server.js").unlink()
+            env["TACHYON_EDITIONS"] = "light"
+            result = run()
+            self.assertEqual(result.returncode, 42)
+            args = log.read_text(encoding="utf-8").splitlines()
+            self.assertIn("--locked", args)
+            self.assertIn("--no-default-features", args)
+            self.assertEqual(args[args.index("--features") + 1], "light")
+
+            env["TACHYON_EDITIONS"] = "full"
+            result = run()
+            self.assertEqual(result.returncode, 42)
+            args = log.read_text(encoding="utf-8").splitlines()
+            self.assertIn("--locked", args)
+            self.assertEqual(args[args.index("--features") + 1], "full")
+
+            env["TACHYON_CARGO_EXTRA_ARGS"] = "--locked"
+            result = run()
+            self.assertEqual(result.returncode, 42)
+            self.assertEqual(log.read_text(encoding="utf-8").splitlines().count("--locked"), 1)
+
     def test_all_build_script_targets_are_supported(self):
         build_script = (ROOT / "build.sh").read_text(encoding="utf-8")
         match = re.search(r'^ALL_TACHYON_TARGETS="([^"]+)"$', build_script, re.MULTILINE)
@@ -240,6 +297,175 @@ class OpenWrtPackageTest(unittest.TestCase):
             with self.subTest(raw=raw.hex()), self.assertRaises(ValueError):
                 validate_binary_arch(raw, "aarch64")
 
+    def test_build_rejects_reused_release_output(self):
+        # Exercise the entrypoint with no real compiler or package installation.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "build.sh").write_bytes((ROOT / "build.sh").read_bytes())
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            cargo = bin_dir / "cargo"
+            cargo.write_text('#!/bin/sh\nprintf called > "$CARGO_LOG"\nexit 42\n')
+            cargo.chmod(0o755)
+            log = root / "cargo-log"
+            output = root / "output"
+            output.mkdir()
+            full = root / "full"
+            full.mkdir()
+            for name in ("main.js", "tachyon.js"):
+                (full / name).write_text("fixture")
+            env = dict(os.environ, PATH=str(bin_dir) + os.pathsep + os.environ["PATH"],
+                       CARGO_LOG=str(log), SKIP_FE_BUILD="1", TACHYON_BUILD_STD="0",
+                       TACHYON_CARGO_EXTRA_ARGS="", TACHYON_EDITIONS="full",
+                       TACHYON_TARGETS="aarch64-unknown-linux-musl:aarch64",
+                       TACHYON_FULL_VIEWS_DIR=str(full))
+
+            def run():
+                return subprocess.run(
+                    ["bash", root / "build.sh", "2.0.0-ci", output],
+                    env=env, capture_output=True, text=True, timeout=30,
+                )
+
+            for name in ("tachyon-aarch64-v1.9.9.apk",
+                         "tachyon-aarch64-v2.0.0-ci.ipk",
+                         "tachyon-entware-aarch64-v1.9.9.tar.gz",
+                         "SHA256SUMS", "install.sh", "uninstall.sh"):
+                with self.subTest(name=name):
+                    stale = output / name
+                    stale.write_bytes(b"old artifact")
+                    result = run()
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("choose a fresh output directory", result.stderr)
+                    self.assertFalse(log.exists())
+                    self.assertEqual(stale.read_bytes(), b"old artifact")
+                    stale.unlink()
+
+            dangling = output / "tachyon-old.apk"
+            dangling.symlink_to(output / "absent")
+            result = run()
+            self.assertIn("choose a fresh output directory", result.stderr)
+            self.assertFalse(log.exists())
+            self.assertTrue(dangling.is_symlink())
+            dangling.unlink()
+
+            unrelated = output / "notes.txt"
+            unrelated.write_text("keep")
+            result = run()
+            self.assertEqual(result.returncode, 42, result.stderr)
+            self.assertEqual(log.read_text(), "called")
+            self.assertEqual(unrelated.read_text(), "keep")
+
+    def test_installer_verified_transport(self):
+        source = (ROOT / "install.sh").read_text(encoding="utf-8")
+        match = re.search(r"^download_file_once\(\) \{\n.*?^\}", source,
+                          re.MULTILINE | re.DOTALL)
+        self.assertIsNotNone(match)
+        script = match.group() + r'''
+_wget_supports_ipv4() { [ "$IPV4" = 1 ]; }
+_resolve_effective_proxy() { :; }
+_curl_is_network_retryable_rc() { return 1; }
+wget() {
+    printf '%s\n' "$*" >> "$TRACE"
+    # Simulate certificate failure; no traffic or real downloads.
+    return 1
+}
+curl() {
+    printf '%s\n' "$*" >> "$TRACE"
+    return 60
+}
+download_file_once "$URL" "$DEST" "$POLICY"
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            trace, dest = directory / "trace", directory / "dest"
+            cases = (
+                ("wget", "strict", "1", "https://example.invalid/a", 2),
+                ("wget", "strict", "0", "https://example.invalid/a", 2),
+                ("wget", "legacy", "1", "https://example.invalid/a", 2),
+                ("wget", "legacy", "0", "https://example.invalid/a", 2),
+                ("wget", "strict", "1", "http://example.invalid/a", 0),
+                ("curl", "strict", "0", "https://example.invalid/a", 1),
+                ("curl", "legacy", "0", "https://example.invalid/a", 1),
+                ("curl", "strict", "0", "http://example.invalid/a", 0),
+            )
+            for fetcher, policy, ipv4, url, count in cases:
+                with self.subTest(fetcher=fetcher, policy=policy, ipv4=ipv4, url=url):
+                    trace.write_text("")
+                    env = dict(os.environ, FETCHER=fetcher, POLICY=policy,
+                               IPV4=ipv4, URL=url, DEST=str(dest), TRACE=str(trace),
+                               INSTALLER_USER_AGENT="test", CONNECT_TIMEOUT="15",
+                               DOWNLOAD_TIMEOUT="60")
+                    result = subprocess.run(["sh", "-c", script], env=env,
+                                            capture_output=True, text=True, timeout=10)
+                    self.assertNotEqual(result.returncode, 0)
+                    calls = trace.read_text().splitlines()
+                    self.assertEqual(len(calls), count, result.stderr)
+                    if fetcher == "wget" and count:
+                        self.assertEqual("--no-check-certificate" in calls[-1],
+                                         policy == "legacy")
+                        self.assertEqual("-4" in calls[-1].split(), ipv4 == "1")
+                    if fetcher == "curl" and count:
+                        self.assertEqual("--proto =https --proto-redir =https" in calls[0],
+                                         policy == "strict")
+                    self.assertFalse(dest.exists())
+
+    def test_installer_requires_orchestrator_checksum(self):
+        # Source only the exact installer functions; no router or network access.
+        import hashlib
+        import shutil
+
+        source = (ROOT / "install.sh").read_text(encoding="utf-8")
+        functions = []
+        for name in ("verify_sha256_file", "verify_bundle_checksum",
+                     "download_tachyon_package"):
+            match = re.search(r"^" + name + r"\(\) \{\n.*?^\}", source,
+                              re.MULTILINE | re.DOTALL)
+            self.assertIsNotNone(match, name)
+            functions.append(match.group())
+        self.assertIsNotNone(shutil.which("sha256sum"))
+        script = "\n".join(functions) + r'''
+command_exists() {
+    [ "$MISSING_TOOL" != 1 ] && command -v "$1" >/dev/null 2>&1
+}
+warn() { printf '%s\n' "$*" >&2; }
+err() { printf '%s\n' "$*" >&2; }
+ok() { :; }
+download_file() {
+    case "$1" in
+        package)
+            [ "$4:$5" = pkg:strict ] && cp "$FIXTURE" "$2" ;;
+        sums)
+            [ "$4:$5" = sha256:strict ] && [ "$MISSING_SUMS" != 1 ] && cp "$MANIFEST" "$2" ;;
+        *) return 1 ;;
+    esac
+}
+download_tachyon_package tachyon-test.apk package sums v2.0.0 apk
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            fixture = directory / "fixture"
+            fixture.write_bytes(b"synthetic package, never installed")
+            manifest = directory / "manifest"
+            digest = hashlib.sha256(fixture.read_bytes()).hexdigest()
+            cases = (
+                ("valid", digest + "  tachyon-test.apk\n", "0", "0", True),
+                ("missing manifest", "", "1", "0", False),
+                ("missing tool", digest + "  tachyon-test.apk\n", "0", "1", False),
+                ("wrong digest", "0" * 64 + "  tachyon-test.apk\n", "0", "0", False),
+                ("missing entry", digest + "  other.apk\n", "0", "0", False),
+            )
+            for index, (name, content, no_sums, no_tool, expected) in enumerate(cases):
+                with self.subTest(case=name):
+                    scratch = directory / str(index)
+                    scratch.mkdir()
+                    manifest.write_text(content, encoding="utf-8")
+                    env = dict(os.environ, TMP_DIR=str(scratch), FIXTURE=str(fixture),
+                               MANIFEST=str(manifest), MISSING_TOOL=no_tool,
+                               MISSING_SUMS=no_sums)
+                    result = subprocess.run(["sh", "-c", script], env=env,
+                                            capture_output=True, text=True, timeout=10)
+                    self.assertEqual(result.returncode == 0, expected, result.stderr)
+
     def test_package_cli(self):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
@@ -250,7 +476,7 @@ class OpenWrtPackageTest(unittest.TestCase):
             views.mkdir()
             ipk, apk = directory / "test.ipk", directory / "test.apk"
 
-            def run(arch, target_triple):
+            def run(arch, target_triple, epoch="1700000000"):
                 return subprocess.run(
                     [
                         sys.executable, ROOT / "tools/build_openwrt_pkg.py",
@@ -260,7 +486,7 @@ class OpenWrtPackageTest(unittest.TestCase):
                         "--views-dir", views, "--out-ipk", ipk, "--out-apk", apk,
                     ],
                     cwd=ROOT,
-                    env={**os.environ, "SOURCE_DATE_EPOCH": "1700000000"},
+                    env={**os.environ, "SOURCE_DATE_EPOCH": epoch},
                     capture_output=True, text=True, timeout=30,
                 )
 
@@ -270,35 +496,68 @@ class OpenWrtPackageTest(unittest.TestCase):
             self.assertFalse(ipk.exists())
             self.assertFalse(apk.exists())
 
-            good = run("vendor-profile", "aarch64-unknown-linux-musl")
+            good = run("aarch64", "aarch64-unknown-linux-musl")
             self.assertEqual(good.returncode, 0, good.stderr)
+
+            # Fixed source epoch, not filesystem timestamps, owns metadata.
+            first_ipk, first_apk = ipk.read_bytes(), apk.read_bytes()
+            os.utime(binary, (1700000123, 1700000123))
+            again = run("aarch64", "aarch64-unknown-linux-musl")
+            self.assertEqual(again.returncode, 0, again.stderr)
+            self.assertEqual(ipk.read_bytes(), first_ipk)
+            self.assertEqual(apk.read_bytes(), first_apk)
+
+            later = run("aarch64", "aarch64-unknown-linux-musl", "1700000001")
+            self.assertEqual(later.returncode, 0, later.stderr)
+            self.assertNotEqual(ipk.read_bytes(), first_ipk)
+            self.assertNotEqual(apk.read_bytes(), first_apk)
+            with tarfile.open(fileobj=io.BytesIO(gzip.decompress(apk.read_bytes())),
+                              mode="r:", ignore_zeros=True) as archive:
+                pkginfo = archive.extractfile(".PKGINFO").read().decode()
+                self.assertIn("builddate = 1700000001\n", pkginfo)
+
+            # Restore the original epoch for the existing package contract checks.
+            restored = run("aarch64", "aarch64-unknown-linux-musl")
+            self.assertEqual(restored.returncode, 0, restored.stderr)
+            self.assertEqual(ipk.read_bytes(), first_ipk)
+            self.assertEqual(apk.read_bytes(), first_apk)
+
             expected_keep = (
-                b"/etc/tachyon/\n"
-                b"/etc/tachyon-core/\n"
-                b"/usr/bin/tachyon-core\n"
-                b"/opt/torrserver/\n"
-                b"/opt/torrserver-silo/\n"
+                "/etc/tachyon/\n"
+                "/etc/tachyon-core/\n"
+                "/usr/bin/tachyon-core\n"
+                "/etc/tachyon-local-ui/\n"
+                "/etc/tachyon-local-release/\n"
+                "/etc/apk/commit_hooks.d/95-tachyon-local-ui\n"
+                "/opt/torrserver/\n"
+                "/opt/torrserver-silo/\n"
             )
 
             def assert_payload(archive, prefix):
-                self.assertEqual(archive.extractfile(prefix + "usr/bin/tachyon").read(), payload)
-                keep = archive.getmember(prefix + "lib/upgrade/keep.d/tachyon")
-                self.assertTrue(keep.isfile())
-                self.assertEqual(keep.mode & 0o777, 0o644)
-                self.assertEqual(archive.extractfile(keep).read(), expected_keep)
-                # Preservation is declarative: no optional service or data
-                # directory is installed merely by listing these paths.
-                self.assertFalse(any(
-                    "torrserver" in member.name.lower()
-                    for member in archive.getmembers()
-                ))
+                self.assertEqual(
+                    archive.extractfile(prefix + "usr/bin/tachyon").read(), payload
+                )
+                keep = archive.extractfile(
+                    prefix + "lib/upgrade/keep.d/tachyon"
+                ).read().decode()
+                self.assertEqual(keep, expected_keep)
+                self.assertFalse(
+                    any("torrserver" in member.name.lower() for member in archive.getmembers())
+                )
 
             with tarfile.open(ipk, "r:gz") as outer:
                 data = outer.extractfile("./data.tar.gz").read()
+                control = outer.extractfile("./control.tar.gz").read()
+            with tarfile.open(fileobj=io.BytesIO(control), mode="r:gz") as control_archive:
+                control_text = control_archive.extractfile("./control").read().decode()
+            self.assertIn("Architecture: aarch64\n", control_text)
             with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
                 assert_payload(archive, "./")
             with tarfile.open(fileobj=io.BytesIO(gzip.decompress(apk.read_bytes())),
                               mode="r:", ignore_zeros=True) as archive:
+                pkginfo = archive.extractfile(".PKGINFO").read().decode()
+                self.assertIn("arch = aarch64\n", pkginfo)
+                self.assertIn("builddate = 1700000000\n", pkginfo)
                 assert_payload(archive, "")
 
 

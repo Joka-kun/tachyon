@@ -22,7 +22,12 @@ export {
   validateIP,
   validateIPWithZone,
 } from './validators/validateIp';
-export { validateDomain } from './validators/validateDomain';
+export {
+  normalizeDomainRuleText,
+  toAsciiDomain,
+  validateDomain,
+} from './validators/validateDomain';
+export { validateCoreRegex } from './validators/validateRegex';
 export { validateDNS } from './validators/validateDns';
 export { validateUrl } from './validators/validateUrl';
 export { validatePath } from './validators/validatePath';
@@ -55,6 +60,33 @@ export {
   promoteAmneziaEntryToPrimary,
   removeAmneziaEntryAt,
 } from './helpers/amneziaConfigList';
+export {
+  applyMasqueBatchImportToSource,
+  buildMasqueEntryFromScalarFields,
+  computeMasqueNodeRenames,
+  decodeStrictBase64,
+  dedupeMasqueEntries,
+  deriveMasqueNodeNameFromFilename,
+  extractMasqueEntries,
+  extractMasqueNodeNames,
+  extractPortFromWarpScoutFilename,
+  formatMasqueEffectiveTag,
+  formatMasqueImportSummary,
+  getMasqueEntryDedupKey,
+  importUsqueFilesBatch,
+  isValidMasquePrivateKeyB64,
+  isValidMasquePublicKeyB64,
+  parseStoredMasqueEntry,
+  parseUsqueJsonToMasqueEntry,
+  removeMasqueEntryAt,
+  rewriteMasqueBalancerSettingsJson,
+  rewriteMasqueDomainRules,
+  rewriteMasqueNodeRef,
+  serializeMasqueEntry,
+  translateMasqueErrorReason,
+  updateMasqueEntryAt,
+  validateMasqueEntry,
+} from './helpers/masqueConfigList';
 export { parseValueList } from './helpers/parseValueList';
 export { getProxyUrlName } from './helpers/getProxyUrlName';
 export { formatOutboundType } from './helpers/formatOutboundType';
@@ -81,6 +113,11 @@ export {
   createSearchableCheckboxMultiSelect,
   normalizeMultiSelectChoices,
 } from './helpers/searchableCheckboxMultiSelect';
+export {
+  attachPriorityTiersEditor,
+  reorderPriorityTierValues,
+  resolvePriorityTierDescriptor,
+} from './helpers/priorityTiersEditor';
 export { TachyonShellMethods } from './tachyon/methods/shell';
 export { coreService } from './tachyon/services/core.service';
 export { store } from './tachyon/services/store.service';
@@ -106,9 +143,13 @@ export {
 export { DiagnosticTab } from './tachyon/tabs/diagnostic';
 export { MonitoringTab } from './tachyon/tabs/monitoring';
 export { UpdatesTab } from './tachyon/tabs/updates';
+export { qrMakeMatrix, qrPenaltyScore, qrSvgDataUri } from './helpers/qr';
+export { renderClientHelloSliceVisualizer } from './helpers/clientHelloVisualizer';
 export {
   renderDnsBenchmarkModal,
   renderStrategyFuzzerModal,
+  renderSpeedtestModal,
+  renderMtuScanModal,
 } from './tachyon/tabs/diagnostic/partials';
 export { renderPanelAuthSettingsCard } from './tachyon/panelAuthCard';
 export {
@@ -142,7 +183,17 @@ export {
   setActiveShellNavKey,
 } from './tachyon/appShell';
 export { openConnectionWizardModal } from './tachyon/connectionWizard';
+export { isTabVisibleInUci } from './tachyon/helpers/tabVisibility';
+export {
+  getBuildEdition,
+  getEditionCapabilities,
+  getRuntimeEdition,
+  hasEditionFeature,
+  isLightEdition,
+  isTabAllowedInEdition,
+} from './tachyon/helpers/edition';
 export { detectOutboundCountry } from './tachyon/helpers/country';
+export { formatSnapshotStamp } from './helpers/formatSnapshotStamp';
 export {
   formatPlatformBadge,
   getPlatformInfo,

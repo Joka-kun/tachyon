@@ -35,9 +35,15 @@ pub const FPTN_TUNNEL_BYPASS_MARK: &str = "0x00300000";
 pub const TPROXY6_LISTEN_ADDR: &str = "::1";
 pub const KILL_SWITCH_TABLE: &str = "TachyonKillSwitch";
 pub const KILL_SWITCH_GATE_SET: &str = "open";
+/// Legacy runtime-only table that applied `notrack` to `BYPASS_FWMARK` sockets.
+/// Untracked core connections get their replies dropped by fw4 as invalid, which
+/// kills DNS, DoH, rule-set downloads and every proxy dial while WAN stays fine.
+pub const LEGACY_BYPASS_NOTRACK_TABLE: &str = "tachyon_raw";
 const DEFAULT_FW4_INCLUDE_ROOT: &str = "/usr/share/nftables.d";
 const KILL_SWITCH_INCLUDE_FILE: &str = "90-tachyon-kill-switch.nft";
 const FLOW_OFFLOAD_INCLUDE_FILE: &str = "10-tachyon-offload.nft";
+const TPROXY_INPUT_INCLUDE_FILE: &str = "20-tachyon-tproxy-input.nft";
+const TPROXY_INPUT_COMMENT: &str = "Tachyon: tproxy local delivery";
 const DEFAULT_SYSCTL_BBR_CONF: &str = "/etc/sysctl.d/99-tachyon-bbr.conf";
 const DEFAULT_PROC_TCP_AVAIL_CC: &str = "/proc/sys/net/ipv4/tcp_available_congestion_control";
 
@@ -157,10 +163,12 @@ pub(crate) fn effective_disable_quic_tunneled(store: &RouterStoreData) -> bool {
 /// True when selective TProxy bypass is active: only FakeIP destinations, embedded Tailscale,
 /// explicit routed subnets, and `fully_routed_ips`/MACs enter TProxy `:1602`; direct WAN
 /// connections traverse `inet fw4 forward` and keep Hardware/Software Flow Offloading.
+/// Yields to full TProxy when `full_tunnel` or `smart_detect` is active.
 pub fn selective_tproxy_active(store: &RouterStoreData) -> bool {
     if !store.settings.selective_tproxy
         || store.settings.proxy_mode != "tproxy"
         || !store.settings.fakeip_enabled
+        || store.settings.smart_detect
         || store
             .settings
             .routing_strategy
@@ -551,6 +559,7 @@ fn load_community_list_cidrs_for_selective(
 fn collect_community_subnet_tokens_for_selective(
     store: &RouterStoreData,
     community_lists: &[String],
+    rule_set: &[String],
     rule_set_with_subnets: &[String],
     community_subnets: bool,
     sink: &mut SelectiveCidrSink<'_>,
@@ -563,6 +572,17 @@ fn collect_community_subnet_tokens_for_selective(
             lists_with_subnets.push(t.to_string());
         }
     };
+    let low_ram = crate::config_gen::is_low_ram_device();
+    for l in community_lists.iter().chain(rule_set.iter()) {
+        let low = l.trim().to_ascii_lowercase();
+        let canonical = crate::config_gen::resolve_tachyon_list_canonical_name(
+            low.trim_start_matches("trs-"),
+            low_ram,
+        );
+        if canonical == "telegram" {
+            push_list("telegram");
+        }
+    }
     if community_subnets {
         for l in community_lists {
             push_list(l);
@@ -692,6 +712,19 @@ pub(crate) fn collect_selective_tproxy_targets_with_ipv6(
                 tok,
             );
         }
+        for raw in &sec.anycast_ip_overrides {
+            if let Some((_dom, ip)) = crate::config_gen::parse_anycast_ip_override(raw) {
+                push_selective_ip_unique(
+                    &mut out.dst_v4,
+                    &mut out.dst_v6,
+                    None,
+                    &mut seen_dst_v4,
+                    &mut seen_dst_v6,
+                    &mut dummy_macs,
+                    &ip,
+                );
+            }
+        }
         {
             let mut sink = SelectiveCidrSink {
                 v4: &mut out.dst_v4,
@@ -704,6 +737,7 @@ pub(crate) fn collect_selective_tproxy_targets_with_ipv6(
             collect_community_subnet_tokens_for_selective(
                 store,
                 &sec.community_lists,
+                &[],
                 &sec.rule_set_with_subnets,
                 sec.community_subnets,
                 &mut sink,
@@ -791,6 +825,7 @@ pub(crate) fn collect_selective_tproxy_targets_with_ipv6(
                 collect_community_subnet_tokens_for_selective(
                     store,
                     &cond.community_lists,
+                    &cond.rule_set,
                     &cond.rule_set_with_subnets,
                     cond.community_subnets,
                     &mut sink,
@@ -857,6 +892,7 @@ pub(crate) fn collect_selective_tproxy_targets_with_ipv6(
                 collect_community_subnet_tokens_for_selective(
                     store,
                     &cond.community_lists,
+                    &cond.rule_set,
                     &cond.rule_set_with_subnets,
                     cond.community_subnets,
                     &mut sink,
@@ -1032,32 +1068,33 @@ fn append_source_iface_guard_with_extra(
         let mut exact_quoted: Vec<String> = Vec::new();
         let mut wildcards: Vec<String> = Vec::new();
         for raw in &store.settings.source_network_interfaces {
-            let trimmed = raw.trim();
-            if trimmed.is_empty() || trimmed == "lo" {
+            let Some(clean) = sanitize_iface_pattern(raw) else {
+                continue;
+            };
+            if clean == "lo" {
                 continue;
             }
-            if trimmed.contains('*') {
-                if !wildcards.iter().any(|w| w == trimmed) {
-                    wildcards.push(trimmed.to_string());
+            if clean.contains('*') {
+                if !wildcards.iter().any(|w| w == &clean) {
+                    wildcards.push(clean);
                 }
             } else {
-                let token = format!("\"{trimmed}\"");
+                let token = format!("\"{clean}\"");
                 if !exact_quoted.contains(&token) {
                     exact_quoted.push(token);
                 }
             }
         }
         for extra in extra_ifaces {
-            let trimmed = extra.trim();
-            if trimmed.is_empty() {
+            let Some(clean) = sanitize_iface_pattern(extra) else {
                 continue;
-            }
-            if trimmed.contains('*') {
-                if !wildcards.iter().any(|w| w == trimmed) {
-                    wildcards.push(trimmed.to_string());
+            };
+            if clean.contains('*') {
+                if !wildcards.iter().any(|w| w == &clean) {
+                    wildcards.push(clean);
                 }
             } else {
-                let token = format!("\"{trimmed}\"");
+                let token = format!("\"{clean}\"");
                 if !exact_quoted.contains(&token) {
                     exact_quoted.push(token);
                 }
@@ -1109,6 +1146,114 @@ fn append_client_exclusion_returns(out: &mut String, excluded_ips: &[String]) {
             );
         }
     }
+}
+
+fn append_game_console_udp_returns(
+    out: &mut String,
+    store: &RouterStoreData,
+    ipv6_active: bool,
+    fakeip_v4: &str,
+    fakeip_v6: &str,
+) {
+    if !store.settings.game_console_optimizer || store.settings.game_console_ips.is_empty() {
+        return;
+    }
+    for raw_entry in &store.settings.game_console_ips {
+        let tok = raw_entry.trim();
+        let mut is_v4 = false;
+        let mut is_v6 = false;
+        if let Some((ip_part, prefix_part)) = tok.split_once('/') {
+            if let (Ok(_v4), Ok(p)) = (
+                ip_part.parse::<std::net::Ipv4Addr>(),
+                prefix_part.parse::<u8>(),
+            ) && p <= 32
+            {
+                is_v4 = true;
+            } else if let (Ok(_v6), Ok(p)) = (
+                ip_part.parse::<std::net::Ipv6Addr>(),
+                prefix_part.parse::<u8>(),
+            ) && p <= 128
+            {
+                is_v6 = true;
+            }
+        } else if tok.parse::<std::net::Ipv4Addr>().is_ok() {
+            is_v4 = true;
+        } else if tok.parse::<std::net::Ipv6Addr>().is_ok() {
+            is_v6 = true;
+        }
+
+        if is_v4 {
+            if store.settings.fakeip_enabled {
+                let _ = writeln!(
+                    out,
+                    "        ip saddr {tok} ip daddr != {fakeip_v4} meta l4proto udp return comment \"tachyon-game-console-udp\""
+                );
+            } else {
+                let _ = writeln!(
+                    out,
+                    "        ip saddr {tok} meta l4proto udp return comment \"tachyon-game-console-udp\""
+                );
+            }
+        } else if is_v6 && ipv6_active {
+            if store.settings.fakeip_enabled {
+                let _ = writeln!(
+                    out,
+                    "        ip6 saddr {tok} ip6 daddr != {fakeip_v6} meta l4proto udp return comment \"tachyon-game-console-udp\""
+                );
+            } else {
+                let _ = writeln!(
+                    out,
+                    "        ip6 saddr {tok} meta l4proto udp return comment \"tachyon-game-console-udp\""
+                );
+            }
+        } else if crate::store::is_mac_address(tok) {
+            let mac = tok.to_ascii_lowercase();
+            if store.settings.fakeip_enabled {
+                let _ = writeln!(
+                    out,
+                    "        ether saddr {mac} ip daddr != {fakeip_v4} meta l4proto udp return comment \"tachyon-game-console-udp\""
+                );
+                if ipv6_active {
+                    let _ = writeln!(
+                        out,
+                        "        ether saddr {mac} ip6 daddr != {fakeip_v6} meta l4proto udp return comment \"tachyon-game-console-udp\""
+                    );
+                }
+            } else {
+                let _ = writeln!(
+                    out,
+                    "        ether saddr {mac} meta l4proto udp return comment \"tachyon-game-console-udp\""
+                );
+            }
+        }
+    }
+}
+
+fn append_corporate_vpn_returns(out: &mut String, store: &RouterStoreData, ipv6_active: bool) {
+    if !store.settings.corporate_vpn_direct {
+        return;
+    }
+    for raw_gw in &store.settings.corporate_vpn_gateways {
+        for cidr in crate::config_gen::parse_valid_cidr_list(raw_gw) {
+            if cidr.contains(':') {
+                if ipv6_active {
+                    let _ = writeln!(out, "        ip6 daddr {cidr} return");
+                }
+            } else {
+                let _ = writeln!(out, "        ip daddr {cidr} return");
+            }
+        }
+    }
+}
+
+fn append_mss_clamp_chain(out: &mut String) {
+    let _ = writeln!(
+        out,
+        "    chain mss_clamp {{
+        type filter hook forward priority mangle; policy accept;
+        tcp flags syn / syn,rst tcp option maxseg size set rt mtu comment \"tachyon-mss-clamp\"
+    }}"
+    );
 }
 
 fn append_doh_reject_rules(out: &mut String, ipv6_active: bool) {
@@ -1264,6 +1409,7 @@ pub(crate) fn collect_proxy_udp_ports(store: &RouterStoreData) -> Vec<u16> {
         }
     }
 
+    #[cfg(feature = "server-inbounds")]
     for srv in store.servers.iter().filter(|s| s.enabled) {
         push_nz_port(&mut ports, srv.listen_port);
         push_nz_port(&mut ports, srv.wdtt_raw_port);
@@ -1956,9 +2102,12 @@ pub fn read_runtime_dhcp_split_dns_context() -> DhcpSplitDnsContext {
 pub fn build_dnsmasq_dropin_config(store: &RouterStoreData) -> String {
     use std::fmt::Write;
     let mut out = String::from("no-resolv\nserver=127.0.0.42#53\n");
-    let inline = crate::adguard_hosts::collect_inline_rules(store);
+    #[cfg(feature = "adguard-hosts")]
+    let static_map = crate::adguard_hosts::collect_inline_rules(store).static_hosts;
+    #[cfg(not(feature = "adguard-hosts"))]
+    let static_map = crate::config_gen::collect_inline_static_hosts_map(store);
     let mut written = std::collections::HashSet::new();
-    for (dom, ips) in &inline.static_hosts {
+    for (dom, ips) in &static_map {
         let clean_dom = dom.trim().trim_start_matches('.').to_ascii_lowercase();
         if clean_dom.is_empty() {
             continue;
@@ -2111,6 +2260,7 @@ fn append_localv4_set(out: &mut String) {
     );
 }
 
+#[cfg(feature = "parental")]
 pub(crate) fn parse_guest_device_buckets(
     items: &[String],
 ) -> (Vec<String>, Vec<String>, Vec<String>) {
@@ -2162,6 +2312,7 @@ pub(crate) fn parse_guest_device_buckets(
     (v4, v6, macs)
 }
 
+#[cfg(feature = "parental")]
 pub(crate) fn collect_router_admin_ports(store: &RouterStoreData) -> String {
     let mut ports: Vec<u16> = vec![22, 80, 443, 1680, 9090];
     if store.settings.listen_port > 0 {
@@ -2182,6 +2333,7 @@ pub(crate) fn collect_router_admin_ports(store: &RouterStoreData) -> String {
         .join(", ")
 }
 
+#[cfg(feature = "parental")]
 pub(crate) fn is_guest_mode_zero_trust(gm: &crate::store::GuestModeConfig) -> bool {
     matches!(
         gm.mode.trim().to_ascii_lowercase().as_str(),
@@ -2189,6 +2341,7 @@ pub(crate) fn is_guest_mode_zero_trust(gm: &crate::store::GuestModeConfig) -> bo
     )
 }
 
+#[cfg(feature = "parental")]
 pub(crate) fn guest_mode_has_active_rules(gm: &crate::store::GuestModeConfig) -> bool {
     if !gm.enabled {
         return false;
@@ -2215,6 +2368,7 @@ pub(crate) fn has_source_aware_dns(store: &RouterStoreData, ipv6_active: bool) -
     !v4.is_empty() || !v6.is_empty()
 }
 
+#[cfg(feature = "parental")]
 pub(crate) fn format_guest_allowed_ports(
     gm: &crate::store::GuestModeConfig,
     include_source_dns_port: bool,
@@ -2240,6 +2394,7 @@ pub(crate) fn format_guest_allowed_ports(
     )
 }
 
+#[cfg(feature = "parental")]
 fn append_guest_zero_trust_chain(
     out: &mut String,
     store: &RouterStoreData,
@@ -2342,6 +2497,7 @@ fn append_guest_zero_trust_chain(
     let _ = writeln!(out, "    }}");
 }
 
+#[cfg(feature = "parental")]
 fn append_selected_guest_rules(
     out: &mut String,
     store: &RouterStoreData,
@@ -2488,6 +2644,7 @@ fn append_selected_guest_rules(
     }
 }
 
+#[cfg(feature = "parental")]
 pub(crate) fn collect_parental_blocked_macs(store: &RouterStoreData) -> Vec<String> {
     let now_unix = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -2510,6 +2667,11 @@ pub(crate) fn collect_parental_blocked_macs(store: &RouterStoreData) -> Vec<Stri
         }
     }
     blocked_macs
+}
+
+#[cfg(not(feature = "parental"))]
+pub(crate) fn collect_parental_blocked_macs(_store: &RouterStoreData) -> Vec<String> {
+    Vec::new()
 }
 
 pub(crate) fn collect_bypass_macs(store: &RouterStoreData, blocked_macs: &[String]) -> Vec<String> {
@@ -2807,6 +2969,7 @@ fn compile_nftables_ruleset_full_with_opts(
         &lan_ifaces_literal,
         store.settings.fakeip_enabled.then_some(fakeip_v4),
     );
+    #[cfg(feature = "parental")]
     if guest_mode_has_active_rules(&store.guest_mode) && is_guest_mode_zero_trust(&store.guest_mode)
     {
         append_guest_zero_trust_chain(&mut out, store, need_localv6, ipv6_active, fakeip_v6, true);
@@ -2899,7 +3062,15 @@ fn compile_nftables_ruleset_full_with_opts(
     // Globally excluded LAN hosts / subnets / MACs (bypass TProxy & interception entirely)
     append_client_exclusion_returns(&mut out, &store.settings.excluded_ips);
 
+    // Paused / quota-exhausted parental control devices matched by L2 MAC address
+    // must be dropped BEFORE guest_guard accept rules can permit traffic.
+    let blocked_macs = collect_parental_blocked_macs(store);
+    for mac in &blocked_macs {
+        let _ = writeln!(out, "        ether saddr {mac} drop");
+    }
+
     // Guest mode LAN isolation, router admin protection, port allowlist & rate shaping (IPv4 + IPv6 + MAC)
+    #[cfg(feature = "parental")]
     if guest_mode_has_active_rules(&store.guest_mode) {
         if is_guest_mode_zero_trust(&store.guest_mode) {
             let _ = writeln!(out, "        jump guest_guard");
@@ -2913,12 +3084,6 @@ fn compile_nftables_ruleset_full_with_opts(
                 true,
             );
         }
-    }
-
-    // Paused / quota-exhausted parental control devices matched by L2 MAC address
-    let blocked_macs = collect_parental_blocked_macs(store);
-    for mac in &blocked_macs {
-        let _ = writeln!(out, "        ether saddr {mac} drop");
     }
 
     // Direct/bypass section `fully_routed_ips` devices specified by MAC bypass TProxy directly
@@ -2988,9 +3153,13 @@ fn compile_nftables_ruleset_full_with_opts(
         );
     }
 
+    append_game_console_udp_returns(&mut out, store, ipv6_active, fakeip_v4, fakeip_v6);
+
     if eff_webrtc {
         let _ = writeln!(out, "        jump webrtc_filter");
     }
+
+    append_corporate_vpn_returns(&mut out, store, ipv6_active);
 
     if effective_disable_quic_global(store) {
         let _ = writeln!(out, "        udp dport 443 reject");
@@ -3150,6 +3319,12 @@ fn compile_nftables_ruleset_full_with_opts(
         for scoped in &targets.scoped_rules {
             append_selective_scoped_nft_rules(&mut out, scoped, ipv6_active);
         }
+        if store.settings.route_router_traffic {
+            let _ = writeln!(
+                out,
+                "        meta mark & {ROUTER_TPROXY_FWMARK} == {ROUTER_TPROXY_FWMARK} meta mark set meta mark xor {ROUTER_TPROXY_FWMARK} counter return comment \"tachyon-selective-router-bypass\""
+            );
+        }
     } else {
         if store.settings.fakeip_enabled {
             let _ = writeln!(
@@ -3248,6 +3423,7 @@ fn compile_nftables_ruleset_full_with_opts(
         }
         let _ = writeln!(out, "        udp dport {{ 3478, 5349, 19302 }} reject");
     }
+    append_corporate_vpn_returns(&mut out, store, ipv6_active);
     if effective_disable_quic_global(store) {
         let _ = writeln!(out, "        udp dport 443 reject");
     }
@@ -3300,10 +3476,47 @@ fn compile_nftables_ruleset_full_with_opts(
         );
     }
     if store.settings.route_router_traffic {
-        let _ = writeln!(
-            out,
-            "        meta l4proto {{ tcp, udp }} meta mark set {ROUTER_TPROXY_FWMARK} counter accept"
-        );
+        if let Some(ref targets) = selective_targets {
+            if !targets.dst_v4.is_empty() {
+                if targets.dst_v4.len() > INLINE_DST_LIMIT {
+                    let _ = writeln!(
+                        out,
+                        "        ip daddr @selective_dst_v4 meta l4proto {{ tcp, udp }} meta mark set {ROUTER_TPROXY_FWMARK} counter accept"
+                    );
+                } else {
+                    let _ = writeln!(
+                        out,
+                        "        ip daddr {{ {} }} meta l4proto {{ tcp, udp }} meta mark set {ROUTER_TPROXY_FWMARK} counter accept",
+                        targets.dst_v4.join(", ")
+                    );
+                }
+            }
+            if ipv6_active && !targets.dst_v6.is_empty() {
+                if targets.dst_v6.len() > INLINE_DST_LIMIT {
+                    let _ = writeln!(
+                        out,
+                        "        ip6 daddr @selective_dst_v6 meta l4proto {{ tcp, udp }} meta mark set {ROUTER_TPROXY_FWMARK} counter accept"
+                    );
+                } else {
+                    let _ = writeln!(
+                        out,
+                        "        ip6 daddr {{ {} }} meta l4proto {{ tcp, udp }} meta mark set {ROUTER_TPROXY_FWMARK} counter accept",
+                        targets.dst_v6.join(", ")
+                    );
+                }
+            }
+            if !targets.scoped_rules.is_empty() {
+                let _ = writeln!(
+                    out,
+                    "        meta l4proto {{ tcp, udp }} meta mark set {ROUTER_TPROXY_FWMARK} counter accept"
+                );
+            }
+        } else {
+            let _ = writeln!(
+                out,
+                "        meta l4proto {{ tcp, udp }} meta mark set {ROUTER_TPROXY_FWMARK} counter accept"
+            );
+        }
     }
     let _ = writeln!(out, "    }}");
 
@@ -3329,13 +3542,17 @@ fn compile_nftables_ruleset_full_with_opts(
     }}"
         );
     }
+    #[cfg(feature = "parental")]
+    #[cfg(feature = "parental")]
     append_guest_download_postrouting_chain(&mut out, store, &lan_ifaces_literal, ipv6_active);
     append_lan_ipv6_isolation_chains(&mut out, &lan_ifaces, ipv6_active, forward_guard);
+    append_mss_clamp_chain(&mut out);
 
     let _ = writeln!(out, "}}");
     out
 }
 
+#[cfg(feature = "parental")]
 fn append_guest_download_postrouting_chain(
     out: &mut String,
     store: &RouterStoreData,
@@ -3403,6 +3620,41 @@ fn append_guest_download_postrouting_chain(
     let _ = writeln!(out, "    }}");
 }
 
+#[cfg(test)]
+mod p5_bug011_nft_tests {
+    use super::*;
+    use crate::store::RoutingSection;
+
+    #[test]
+    fn test_bug011_selective_tproxy_router_traffic_avoids_blackhole() {
+        let mut store = RouterStoreData::factory_defaults();
+        store.settings.proxy_mode = "tproxy".into();
+        store.settings.route_router_traffic = true;
+        store.settings.selective_tproxy = true;
+        store.settings.fakeip_enabled = true;
+        store.sections.push(RoutingSection {
+            id: "sec_sel".into(),
+            enabled: true,
+            action: "connection".into(),
+            connection_type: "proxy".into(),
+            user_subnets: vec!["198.51.100.10/32".into()],
+            ..Default::default()
+        });
+
+        let nft = compile_nftables_ruleset(&store);
+        assert!(nft.contains("tachyon-selective-router-bypass"));
+        let mangle = nft
+            .split("chain mangle_output")
+            .nth(1)
+            .expect("mangle_output");
+        assert!(mangle.contains("198.51.100.10/32"));
+        assert!(
+            !mangle.contains("\n        meta l4proto { tcp, udp } meta mark set 0x10000000"),
+            "selective_tproxy without catch-all scoped rules must not blindly mark all router traffic"
+        );
+    }
+}
+
 pub fn compile_tun_guard_ruleset_with_wan6(
     store: &RouterStoreData,
     wan6_available: bool,
@@ -3433,7 +3685,10 @@ fn compile_tun_guard_ruleset_full(
     let eff_dns_intercept = crate::store::effective_dns_intercept_all(store);
     let has_source_dns = has_source_aware_dns(store, ipv6_active);
     let fail_closed = direct_fallback_veto(store).is_some();
+    #[cfg(feature = "parental")]
     let guest_active = guest_mode_has_active_rules(&store.guest_mode);
+    #[cfg(not(feature = "parental"))]
+    let guest_active = false;
     let blocked_macs = collect_parental_blocked_macs(store);
     let bypass_macs = collect_bypass_macs(store, &blocked_macs);
     if !eff_webrtc
@@ -3498,6 +3753,7 @@ fn compile_tun_guard_ruleset_full(
     }}"
         );
     }
+    #[cfg(feature = "parental")]
     if guest_active {
         let zero_trust = is_guest_mode_zero_trust(&store.guest_mode);
         if zero_trust {
@@ -3545,6 +3801,7 @@ fn compile_tun_guard_ruleset_full(
         type filter hook forward priority filter; policy accept;"
         );
         append_ifname_match_return(&mut out, "        ", "oifname", &bypass_ifaces);
+        append_game_console_udp_returns(&mut out, store, ipv6_active, fakeip_v4, fakeip_v6);
         let _ = writeln!(
             out,
             "        jump webrtc_filter
@@ -3613,6 +3870,7 @@ fn compile_tun_guard_ruleset_full(
         if store.settings.exclude_ntp {
             let _ = writeln!(out, "        udp dport 123 return");
         }
+        append_corporate_vpn_returns(&mut out, store, ipv6_active);
         if store.settings.torrserver_direct_enabled && !store.settings.torrserver_ports.is_empty() {
             let ports: Vec<String> = store
                 .settings
@@ -3639,8 +3897,10 @@ fn compile_tun_guard_ruleset_full(
     }}"
         );
     }
+    #[cfg(feature = "parental")]
     append_guest_download_postrouting_chain(&mut out, store, &lan_ifaces_literal, ipv6_active);
     append_lan_ipv6_isolation_chains(&mut out, &lan_ifaces, ipv6_active, forward_guard);
+    append_mss_clamp_chain(&mut out);
     let _ = writeln!(out, "}}");
     Some(out)
 }
@@ -3738,6 +3998,7 @@ fn json_contains_tailscale_type(raw: &str) -> bool {
 }
 
 pub fn embedded_tailscale_enabled(store: &RouterStoreData) -> bool {
+    #[cfg(feature = "server-inbounds")]
     if store.servers.iter().any(|s| {
         s.enabled && (s.is_embedded_tailscale() || json_contains_tailscale_type(&s.inbound_json))
     }) {
@@ -3762,14 +4023,18 @@ pub fn embedded_tailscale_enabled(store: &RouterStoreData) -> bool {
 }
 
 pub fn native_tailscale_enabled(store: &RouterStoreData) -> bool {
+    #[cfg(feature = "server-inbounds")]
     if store
         .servers
         .iter()
         .any(|s| s.enabled && s.is_native_tailscale())
-        || store
-            .sections
-            .iter()
-            .any(|s| s.enabled && s.is_native_tailscale())
+    {
+        return true;
+    }
+    if store
+        .sections
+        .iter()
+        .any(|s| s.enabled && s.is_native_tailscale())
         || store
             .outbound_sources
             .iter()
@@ -3784,10 +4049,14 @@ pub fn native_tailscale_magicdns_enabled(store: &RouterStoreData) -> bool {
     if !native_tailscale_enabled(store) {
         return false;
     }
-    let any_native_accept = store
+    #[cfg(feature = "server-inbounds")]
+    let srv_native_accept = store
         .servers
         .iter()
-        .any(|s| s.enabled && s.is_native_tailscale() && s.tailscale_accept_dns)
+        .any(|s| s.enabled && s.is_native_tailscale() && s.tailscale_accept_dns);
+    #[cfg(not(feature = "server-inbounds"))]
+    let srv_native_accept = false;
+    let any_native_accept = srv_native_accept
         || store
             .sections
             .iter()
@@ -3799,10 +4068,14 @@ pub fn native_tailscale_magicdns_enabled(store: &RouterStoreData) -> bool {
     if any_native_accept {
         return true;
     }
-    let any_native_node = store
+    #[cfg(feature = "server-inbounds")]
+    let srv_native_node = store
         .servers
         .iter()
-        .any(|s| s.enabled && s.is_native_tailscale())
+        .any(|s| s.enabled && s.is_native_tailscale());
+    #[cfg(not(feature = "server-inbounds"))]
+    let srv_native_node = false;
+    let any_native_node = srv_native_node
         || store
             .sections
             .iter()
@@ -3834,6 +4107,7 @@ pub(crate) fn collect_tailscale_bypass_ifaces(store: &RouterStoreData) -> Vec<St
             ifaces.push(clean);
         }
     };
+    #[cfg(feature = "server-inbounds")]
     for srv in &store.servers {
         push_iface(
             srv.enabled && srv.is_embedded_tailscale(),
@@ -5433,7 +5707,8 @@ pub(crate) fn extract_selective_v4_elements_from_ruleset(ruleset: &str) -> Optio
 
 async fn read_live_nft_set_elements(table: &str, set_name: &str) -> Option<Vec<String>> {
     let mut cmd = Command::new("nft");
-    cmd.args(["list", "set", "inet", table, set_name])
+    cmd.kill_on_drop(true)
+        .args(["list", "set", "inet", table, set_name])
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     let out = tokio::time::timeout(Duration::from_secs(5), cmd.output())
@@ -5519,37 +5794,82 @@ add rule inet {KILL_SWITCH_TABLE} input iifname {set} meta l4proto {{ tcp, udp }
     )
 }
 
-fn fw4_include_paths() -> (PathBuf, PathBuf) {
-    let root = std::env::var("TACHYON_FW4_INCLUDE_ROOT")
+fn fw4_include_root() -> PathBuf {
+    std::env::var("TACHYON_FW4_INCLUDE_ROOT")
         .ok()
         .filter(|s| !s.trim().is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(DEFAULT_FW4_INCLUDE_ROOT));
+        .unwrap_or_else(|| PathBuf::from(DEFAULT_FW4_INCLUDE_ROOT))
+}
+
+fn fw4_include_paths() -> (PathBuf, PathBuf) {
+    let root = fw4_include_root();
     let file = root.join("ruleset-post").join(KILL_SWITCH_INCLUDE_FILE);
     (root, file)
 }
 
 pub fn fw4_flow_offload_include_path() -> PathBuf {
-    let root = std::env::var("TACHYON_FW4_INCLUDE_ROOT")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(DEFAULT_FW4_INCLUDE_ROOT));
-    root.join("ruleset-post").join(FLOW_OFFLOAD_INCLUDE_FILE)
+    fw4_include_root()
+        .join("ruleset-post")
+        .join(FLOW_OFFLOAD_INCLUDE_FILE)
 }
 
 pub fn fw4_flow_offload_legacy_include_path() -> PathBuf {
-    let root = std::env::var("TACHYON_FW4_INCLUDE_ROOT")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(DEFAULT_FW4_INCLUDE_ROOT));
-    root.join("chain-pre")
+    fw4_include_root()
+        .join("chain-pre")
         .join("forward")
         .join(FLOW_OFFLOAD_INCLUDE_FILE)
 }
 
-fn compile_fw4_flow_offload_guard_rules(store: &RouterStoreData, ipv6_active: bool) -> Vec<String> {
+pub fn fw4_tproxy_input_include_path() -> PathBuf {
+    fw4_include_root()
+        .join("ruleset-post")
+        .join(TPROXY_INPUT_INCLUDE_FILE)
+}
+
+/// Minimal immutable input required to compile and synchronize the fw4 flow-offload guard.
+/// Deliberately excludes unrelated global settings and every collection in RouterStoreData.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FlowOffloadGuardSnapshot {
+    proxy_mode: String,
+    tun_interface: String,
+    fakeip_enabled: bool,
+    fakeip_inet4_range: String,
+    fakeip_inet6_range: String,
+    ipv6_mode: String,
+    ipv6_leak_guard: bool,
+    enable_ipv6: bool,
+}
+
+impl FlowOffloadGuardSnapshot {
+    pub(crate) fn from_settings(settings: &GlobalSettings) -> Self {
+        Self {
+            proxy_mode: settings.proxy_mode.clone(),
+            tun_interface: settings.tun_interface.clone(),
+            fakeip_enabled: settings.fakeip_enabled,
+            fakeip_inet4_range: settings.fakeip_inet4_range.clone(),
+            fakeip_inet6_range: settings.fakeip_inet6_range.clone(),
+            ipv6_mode: settings.ipv6_mode.clone(),
+            ipv6_leak_guard: settings.ipv6_leak_guard,
+            enable_ipv6: settings.enable_ipv6,
+        }
+    }
+
+    fn ipv6_active(&self, wan6_available: bool) -> bool {
+        crate::store::resolve_effective_ipv6_state_from_values(
+            &self.ipv6_mode,
+            self.ipv6_leak_guard,
+            self.enable_ipv6,
+            wan6_available,
+        )
+        .is_active()
+    }
+}
+
+fn compile_fw4_flow_offload_guard_rules(
+    snapshot: &FlowOffloadGuardSnapshot,
+    ipv6_active: bool,
+) -> Vec<String> {
     let comment = "\"Tachyon: skip flow offload\"";
     let mut rules = vec![
         format!(
@@ -5562,17 +5882,17 @@ fn compile_fw4_flow_offload_guard_rules(store: &RouterStoreData, ipv6_active: bo
             "meta mark & {BYPASS_FWMARK} != 0 ct state established,related accept comment {comment}"
         ),
     ];
-    if store.settings.proxy_mode == "tun" {
+    if snapshot.proxy_mode == "tun" {
         rules.push(format!(
             "meta mark & 0x00002022 != 0 ct state established,related accept comment {comment}"
         ));
     }
 
-    if store.settings.fakeip_enabled {
-        let fakeip4 = if store.settings.fakeip_inet4_range.trim().is_empty() {
+    if snapshot.fakeip_enabled {
+        let fakeip4 = if snapshot.fakeip_inet4_range.trim().is_empty() {
             "198.18.0.0/15"
         } else {
-            store.settings.fakeip_inet4_range.trim()
+            snapshot.fakeip_inet4_range.trim()
         };
         rules.push(format!(
             "ip daddr {fakeip4} ct state established,related accept comment {comment}"
@@ -5581,10 +5901,10 @@ fn compile_fw4_flow_offload_guard_rules(store: &RouterStoreData, ipv6_active: bo
             "ip saddr {fakeip4} ct state established,related accept comment {comment}"
         ));
         if ipv6_active {
-            let fakeip6 = if store.settings.fakeip_inet6_range.trim().is_empty() {
+            let fakeip6 = if snapshot.fakeip_inet6_range.trim().is_empty() {
                 "fc00::/18"
             } else {
-                store.settings.fakeip_inet6_range.trim()
+                snapshot.fakeip_inet6_range.trim()
             };
             rules.push(format!(
                 "ip6 daddr {fakeip6} ct state established,related accept comment {comment}"
@@ -5602,9 +5922,9 @@ fn compile_fw4_flow_offload_guard_rules(store: &RouterStoreData, ipv6_active: bo
         "meta l4proto {{ tcp, udp }} th sport 53 ct state established,related accept comment {comment}"
     ));
 
-    if store.settings.proxy_mode == "tun" {
-        let tun_if = sanitize_iface_name(&store.settings.tun_interface)
-            .unwrap_or_else(|| "tun0".to_string());
+    if snapshot.proxy_mode == "tun" {
+        let tun_if =
+            sanitize_iface_name(&snapshot.tun_interface).unwrap_or_else(|| "tun0".to_string());
         rules.push(format!(
             "iifname \"{tun_if}\" ct state established,related accept comment {comment}"
         ));
@@ -5617,13 +5937,63 @@ fn compile_fw4_flow_offload_guard_rules(store: &RouterStoreData, ipv6_active: bo
 }
 
 pub fn compile_fw4_flow_offload_guard(store: &RouterStoreData, ipv6_active: bool) -> String {
-    let rules = compile_fw4_flow_offload_guard_rules(store, ipv6_active);
+    let snapshot = FlowOffloadGuardSnapshot::from_settings(&store.settings);
+    compile_fw4_flow_offload_guard_snapshot(&snapshot, ipv6_active)
+}
+
+fn compile_fw4_flow_offload_guard_snapshot(
+    snapshot: &FlowOffloadGuardSnapshot,
+    ipv6_active: bool,
+) -> String {
+    let rules = compile_fw4_flow_offload_guard_rules(snapshot, ipv6_active);
     let mut out = String::from("# Managed by Tachyon - do not edit manually\n");
     // Reverse order because `ruleset-post` runs `insert rule` at chain index 0 sequentially.
     for rule in rules.into_iter().rev() {
         let _ = writeln!(out, "insert rule inet fw4 forward {rule}");
     }
     out
+}
+
+/// TPROXY keeps `TPROXY_FWMARK` on locally delivered packets, so they also traverse fw4's
+/// `input` chain where `input_guest` / `input_iot` apply the zone `reject` policy and drop
+/// the flow before the local tproxy listener sees it. An accept in our own table does not
+/// help: `accept` in an earlier base chain does not stop later base chains at the same hook.
+/// Inserting at index 0 of `inet fw4 input` runs before the zone jumps.
+fn fw4_tproxy_input_guard_rule(store: &RouterStoreData) -> Option<String> {
+    if store.settings.proxy_mode != "tproxy" {
+        return None;
+    }
+    Some(format!(
+        "meta mark & {TPROXY_FWMARK} == {TPROXY_FWMARK} meta l4proto {{ tcp, udp }} counter accept comment \"{TPROXY_INPUT_COMMENT}\""
+    ))
+}
+
+pub fn compile_fw4_tproxy_input_guard(store: &RouterStoreData) -> String {
+    let mut out = String::from("# Managed by Tachyon - do not edit manually\n");
+    if let Some(rule) = fw4_tproxy_input_guard_rule(store) {
+        let _ = writeln!(out, "insert rule inet fw4 input {rule}");
+    }
+    out
+}
+
+pub fn fw4_tproxy_input_guard_leads_input_chain(listing: &str) -> bool {
+    let guard = format!("comment \"{TPROXY_INPUT_COMMENT}\"");
+    let mut in_chain = false;
+    for line in listing.lines() {
+        let line = line.trim();
+        if line.starts_with("chain input {") {
+            in_chain = true;
+            continue;
+        }
+        if !in_chain || line.is_empty() || line.starts_with("type ") || line.starts_with('#') {
+            continue;
+        }
+        if line == "}" {
+            return false;
+        }
+        return line.contains(&guard);
+    }
+    false
 }
 
 pub fn fw4_forward_guard_ordered_before_offload(
@@ -5664,7 +6034,8 @@ pub fn fw4_forward_guard_ordered_before_offload(
         return true;
     }
 
-    let expected = compile_fw4_flow_offload_guard_rules(store, ipv6_active);
+    let snapshot = FlowOffloadGuardSnapshot::from_settings(&store.settings);
+    let expected = compile_fw4_flow_offload_guard_rules(&snapshot, ipv6_active);
     for expected_rule in &expected {
         let Some(index) = guards.iter().position(|(rule, after)| {
             if *after {
@@ -5688,10 +6059,10 @@ pub fn fw4_forward_guard_ordered_before_offload(
     guards.is_empty()
 }
 
-fn collect_fw4_flow_offload_handles(listing: &str) -> Vec<String> {
+fn collect_fw4_rule_handles(listing: &str, comment: &str) -> Vec<String> {
     let mut handles = Vec::new();
     for line in listing.lines() {
-        if !line.contains("Tachyon: skip flow offload") {
+        if !line.contains(comment) {
             continue;
         }
         if let Some((_, rest)) = line.split_once("# handle ") {
@@ -5708,14 +6079,18 @@ fn collect_fw4_flow_offload_handles(listing: &str) -> Vec<String> {
     handles
 }
 
-pub(crate) async fn read_fw4_forward_chain_listing() -> Option<String> {
+fn collect_fw4_flow_offload_handles(listing: &str) -> Vec<String> {
+    collect_fw4_rule_handles(listing, "Tachyon: skip flow offload")
+}
+
+async fn read_fw4_chain_listing(chain: &str) -> Option<String> {
     if cfg!(not(target_os = "linux")) {
         return None;
     }
     let out = tokio::time::timeout(
         Duration::from_secs(3),
         Command::new("nft")
-            .args(["-a", "list", "chain", "inet", "fw4", "forward"])
+            .args(["-a", "list", "chain", "inet", "fw4", chain])
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .kill_on_drop(true)
@@ -5728,21 +6103,34 @@ pub(crate) async fn read_fw4_forward_chain_listing() -> Option<String> {
         return None;
     }
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
-    if text.contains("chain forward") {
+    if text.contains(&format!("chain {chain} {{")) {
         Some(text)
     } else {
         None
     }
 }
 
+pub(crate) async fn read_fw4_forward_chain_listing() -> Option<String> {
+    read_fw4_chain_listing("forward").await
+}
+
+async fn read_fw4_input_chain_listing() -> Option<String> {
+    read_fw4_chain_listing("input").await
+}
+
 pub async fn sync_fw4_flow_offload_guard(store: &RouterStoreData) {
+    let snapshot = FlowOffloadGuardSnapshot::from_settings(&store.settings);
+    sync_fw4_flow_offload_guard_snapshot(&snapshot).await;
+}
+
+/// Synchronize the flow-offload guard from a compact settings snapshot.
+/// The caller can release AppState locks before the WAN probe, filesystem and nftables I/O.
+pub(crate) async fn sync_fw4_flow_offload_guard_snapshot(snapshot: &FlowOffloadGuardSnapshot) {
     let wan6_cache = tokio::task::spawn_blocking(crate::store::probe_wan6_runtime_state)
         .await
         .ok()
         .unwrap_or_default();
-    let ipv6_state =
-        crate::store::resolve_effective_ipv6_state(&store.settings, wan6_cache.wan6_available);
-    let ipv6_active = ipv6_state.is_active();
+    let ipv6_active = snapshot.ipv6_active(wan6_cache.wan6_available);
     let include_path = fw4_flow_offload_include_path();
     let root_configured = std::env::var("TACHYON_FW4_INCLUDE_ROOT")
         .ok()
@@ -5752,7 +6140,7 @@ pub async fn sync_fw4_flow_offload_guard(store: &RouterStoreData) {
         if let Some(parent) = include_path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        let content = compile_fw4_flow_offload_guard(store, ipv6_active);
+        let content = compile_fw4_flow_offload_guard_snapshot(snapshot, ipv6_active);
         if let Err(e) = crypto_gen::write_file_if_changed(&include_path, content.as_bytes()) {
             eprintln!("[tachyon] failed to persist flow offload guard include: {e:#}");
         }
@@ -5762,7 +6150,7 @@ pub async fn sync_fw4_flow_offload_guard(store: &RouterStoreData) {
         for h in collect_fw4_flow_offload_handles(&listing) {
             let _ = writeln!(batch, "delete rule inet fw4 forward handle {h}");
         }
-        for rule in compile_fw4_flow_offload_guard_rules(store, ipv6_active)
+        for rule in compile_fw4_flow_offload_guard_rules(snapshot, ipv6_active)
             .into_iter()
             .rev()
         {
@@ -5781,6 +6169,61 @@ pub async fn remove_fw4_flow_offload_guard() {
         let mut batch = String::new();
         for h in collect_fw4_flow_offload_handles(&listing) {
             let _ = writeln!(batch, "delete rule inet fw4 forward handle {h}");
+        }
+        if !batch.is_empty() {
+            let _ = run_nft_quiet(&["-f", "-"], Some(&batch)).await;
+        }
+    }
+}
+
+pub async fn sync_fw4_tproxy_input_guard(store: &RouterStoreData) {
+    if cfg!(not(target_os = "linux")) {
+        return;
+    }
+    let rule = fw4_tproxy_input_guard_rule(store);
+    let include_path = fw4_tproxy_input_include_path();
+    let root_configured = std::env::var("TACHYON_FW4_INCLUDE_ROOT")
+        .ok()
+        .is_some_and(|s| !s.trim().is_empty());
+    if root_configured || Path::new(DEFAULT_FW4_INCLUDE_ROOT).exists() {
+        if rule.is_some() {
+            if let Some(parent) = include_path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let content = compile_fw4_tproxy_input_guard(store);
+            if let Err(e) = crypto_gen::write_file_if_changed(&include_path, content.as_bytes()) {
+                eprintln!("[tachyon] failed to persist tproxy input guard include: {e:#}");
+            }
+        } else {
+            let _ = std::fs::remove_file(&include_path);
+        }
+    }
+    let Some(listing) = read_fw4_input_chain_listing().await else {
+        return;
+    };
+    let handles = collect_fw4_rule_handles(&listing, TPROXY_INPUT_COMMENT);
+    if rule.is_some() && handles.len() == 1 && fw4_tproxy_input_guard_leads_input_chain(&listing) {
+        return;
+    }
+    if rule.is_none() && handles.is_empty() {
+        return;
+    }
+    let mut batch = String::new();
+    for h in handles {
+        let _ = writeln!(batch, "delete rule inet fw4 input handle {h}");
+    }
+    if let Some(rule) = rule {
+        let _ = writeln!(batch, "insert rule inet fw4 input {rule}");
+    }
+    let _ = run_nft_quiet(&["-f", "-"], Some(&batch)).await;
+}
+
+pub async fn remove_fw4_tproxy_input_guard() {
+    let _ = std::fs::remove_file(fw4_tproxy_input_include_path());
+    if let Some(listing) = read_fw4_input_chain_listing().await {
+        let mut batch = String::new();
+        for h in collect_fw4_rule_handles(&listing, TPROXY_INPUT_COMMENT) {
+            let _ = writeln!(batch, "delete rule inet fw4 input handle {h}");
         }
         if !batch.is_empty() {
             let _ = run_nft_quiet(&["-f", "-"], Some(&batch)).await;
@@ -5849,6 +6292,43 @@ pub async fn remove_kill_switch() {
     {
         let _ = run_nft_quiet(&["delete", "table", "inet", KILL_SWITCH_TABLE], None).await;
     }
+}
+
+/// `true` when the legacy table exists and untracks sockets carrying `BYPASS_FWMARK`.
+pub(crate) fn nft_text_has_legacy_bypass_notrack(text: &str) -> bool {
+    text.contains("notrack") && text.contains("40000000")
+}
+
+/// Detect the runtime-only `inet tachyon_raw` notrack table left by older builds.
+pub async fn legacy_bypass_notrack_active() -> bool {
+    if cfg!(not(target_os = "linux"))
+        || crate::platform::firewall_kind() == crate::platform::FirewallKind::Iptables
+    {
+        return false;
+    }
+    let Ok(out) = Command::new("nft")
+        .args(["list", "table", "inet", LEGACY_BYPASS_NOTRACK_TABLE])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output()
+        .await
+    else {
+        return false;
+    };
+    out.status.success()
+        && nft_text_has_legacy_bypass_notrack(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// Remove the legacy notrack table. Returns `true` only when it was actually deleted.
+pub async fn purge_legacy_bypass_notrack() -> bool {
+    if !legacy_bypass_notrack_active().await {
+        return false;
+    }
+    run_nft_quiet(
+        &["delete", "table", "inet", LEGACY_BYPASS_NOTRACK_TABLE],
+        None,
+    )
+    .await
 }
 
 async fn tun_guard_clear() {
@@ -6051,33 +6531,109 @@ fn strip_nft_lines_containing(ruleset: &str, needle: &str) -> String {
         .collect()
 }
 
-async fn apply_nft_stdin_with_fib_fallback(ruleset: &str) -> anyhow::Result<()> {
-    try_modprobe_quiet("nft_fib_inet").await;
-    match apply_nft_stdin(ruleset).await {
+const NFT_CREATE_DELETE_PREAMBLE: &str =
+    "table inet TachyonTable\ndelete table inet TachyonTable\n";
+const NFT_DELETE_PREAMBLE: &str = "delete table inet TachyonTable\n";
+
+fn prepare_nft_table_reset_preamble(ruleset: &str, table_exists: bool) -> String {
+    if let Some(rest) = ruleset.strip_prefix(NFT_CREATE_DELETE_PREAMBLE) {
+        if table_exists {
+            format!("{NFT_DELETE_PREAMBLE}{rest}")
+        } else {
+            rest.to_string()
+        }
+    } else {
+        ruleset.to_string()
+    }
+}
+
+fn strip_nft_table_delete_preamble(ruleset: &str) -> String {
+    if let Some(rest) = ruleset.strip_prefix(NFT_CREATE_DELETE_PREAMBLE) {
+        rest.to_string()
+    } else if let Some(rest) = ruleset.strip_prefix(NFT_DELETE_PREAMBLE) {
+        rest.to_string()
+    } else {
+        ruleset.to_string()
+    }
+}
+
+fn required_nft_kernel_modules(ruleset: &str) -> Vec<&'static str> {
+    let mut modules = Vec::new();
+    if ruleset.contains("tproxy ") {
+        modules.extend(["nf_tproxy_ipv4", "nf_tproxy_ipv6", "nft_tproxy"]);
+    }
+    if ruleset.contains("socket ") {
+        modules.extend(["nf_socket_ipv4", "nf_socket_ipv6", "nft_socket"]);
+    }
+    if ruleset.contains("fib ") {
+        modules.extend(["nft_fib", "nft_fib_ipv4", "nft_fib_ipv6", "nft_fib_inet"]);
+    }
+    if ruleset.contains("reject") {
+        modules.extend([
+            "nf_reject_ipv4",
+            "nf_reject_ipv6",
+            "nft_reject",
+            "nft_reject_inet",
+        ]);
+    }
+    modules
+}
+
+async fn apply_nft_stdin_with_table_reset_fallback(
+    script: &str,
+    has_delete_preamble: bool,
+) -> anyhow::Result<()> {
+    match apply_nft_stdin(script).await {
         Ok(()) => Ok(()),
-        Err(first_err) if ruleset.contains("socket cgroupv2") => {
+        Err(err) if has_delete_preamble => {
+            let msg = format!("{err:#}");
+            if msg.contains("No such file or directory") || msg.contains("TachyonTable") {
+                let _ = run_nft_quiet(&["delete", "table", "inet", "TachyonTable"], None).await;
+                let clean = strip_nft_table_delete_preamble(script);
+                apply_nft_stdin(&clean).await
+            } else {
+                Err(err)
+            }
+        }
+        Err(err) => Err(err),
+    }
+}
+
+async fn apply_nft_stdin_with_fib_fallback(ruleset: &str) -> anyhow::Result<()> {
+    for module in required_nft_kernel_modules(ruleset) {
+        try_modprobe_quiet(module).await;
+    }
+    let table_exists = check_nft_table_active().await;
+    let prepared = prepare_nft_table_reset_preamble(ruleset, table_exists);
+    let has_delete_preamble = prepared.starts_with(NFT_DELETE_PREAMBLE);
+
+    match apply_nft_stdin_with_table_reset_fallback(&prepared, has_delete_preamble).await {
+        Ok(()) => Ok(()),
+        Err(first_err) if prepared.contains("socket cgroupv2") => {
             eprintln!(
                 "[tachyon] nft apply with socket cgroupv2 failed ({first_err:#}); retrying without cgroupv2 rules"
             );
-            let without_cg = strip_nft_lines_containing(ruleset, "socket cgroupv2");
-            match apply_nft_stdin(&without_cg).await {
+            let without_cg = strip_nft_lines_containing(&prepared, "socket cgroupv2");
+            match apply_nft_stdin_with_table_reset_fallback(&without_cg, has_delete_preamble).await
+            {
                 Ok(()) => Ok(()),
                 Err(second_err) if without_cg.contains("fib ") => {
                     eprintln!(
                         "[tachyon] nft apply with fib expressions failed ({second_err:#}); retrying without fib rules"
                     );
                     let without_fib = strip_nft_lines_containing(&without_cg, "fib ");
-                    apply_nft_stdin(&without_fib).await
+                    apply_nft_stdin_with_table_reset_fallback(&without_fib, has_delete_preamble)
+                        .await
                 }
                 Err(err) => Err(err),
             }
         }
-        Err(first_err) if ruleset.contains("fib ") => {
+        Err(first_err) if prepared.contains("fib ") => {
             eprintln!(
                 "[tachyon] nft apply with fib expressions failed ({first_err:#}); retrying without fib rules"
             );
-            let stripped = strip_nft_lines_containing(ruleset, "fib ");
-            apply_nft_stdin(&stripped).await
+            let stripped = strip_nft_lines_containing(&prepared, "fib ");
+            apply_nft_stdin_with_table_reset_fallback(&stripped, has_delete_preamble).await
         }
         Err(err) => Err(err),
     }
@@ -6203,6 +6759,9 @@ async fn apply_network_stack_inner(
         apply_sqm_qdisc(store).await;
         return Ok(());
     }
+    // A legacy notrack table (from older builds) silently breaks every core dial,
+    // so it must never survive a network stack apply.
+    let _ = purge_legacy_bypass_notrack().await;
     if store.settings.proxy_mode == "socks" {
         teardown_network_stack_with_mode(false).await;
         sync_openwrt_firewall_rules(store).await;
@@ -6419,6 +6978,7 @@ fn parse_uci_firewall_show(raw: &str) -> FirewallSectionMap {
     out
 }
 
+#[cfg(feature = "server-inbounds")]
 fn sanitize_firewall_section_id(raw: &str) -> String {
     let clean: String = raw
         .chars()
@@ -6440,8 +7000,10 @@ fn sanitize_firewall_section_id(raw: &str) -> String {
 fn build_firewall_sync_commands(store: &RouterStoreData, uci_show: &str) -> Vec<Vec<String>> {
     let existing = parse_uci_firewall_show(uci_show);
     let mut cmds: Vec<Vec<String>> = Vec::new();
+    #[cfg_attr(not(feature = "server-inbounds"), allow(unused_mut))]
     let mut desired_rules: HashMap<String, (String, String, String)> = HashMap::new();
 
+    #[cfg(feature = "server-inbounds")]
     for srv in store.servers.iter().filter(|s| s.enabled) {
         if srv.is_tailscale() || !srv.open_firewall_port || srv.listen_port == 0 {
             continue;
@@ -6682,6 +7244,7 @@ async fn sync_openwrt_firewall_rules(store: &RouterStoreData) {
     let uci_show = match tokio::time::timeout(
         Duration::from_secs(3),
         Command::new("uci")
+            .kill_on_drop(true)
             .args(["-q", "show", "firewall"])
             .output(),
     )
@@ -6696,7 +7259,7 @@ async fn sync_openwrt_firewall_rules(store: &RouterStoreData) {
     }
     for args in &cmds {
         let mut cmd = Command::new("uci");
-        cmd.arg("-q");
+        cmd.kill_on_drop(true).arg("-q");
         for arg in args {
             cmd.arg(arg);
         }
@@ -6704,23 +7267,31 @@ async fn sync_openwrt_firewall_rules(store: &RouterStoreData) {
     }
     let _ = tokio::time::timeout(
         Duration::from_secs(4),
-        Command::new("uci").args(["commit", "firewall"]).status(),
+        Command::new("uci")
+            .kill_on_drop(true)
+            .args(["commit", "firewall"])
+            .status(),
     )
     .await;
     if Path::new("/etc/init.d/firewall").exists() {
         let _ = tokio::time::timeout(
             Duration::from_secs(8),
-            Command::new("/etc/init.d/firewall").arg("reload").status(),
+            Command::new("/etc/init.d/firewall")
+                .kill_on_drop(true)
+                .arg("reload")
+                .status(),
         )
         .await;
-        // Re-apply fw4 flow-offload guard after firewall reload flushes runtime chains
+        // Re-apply fw4 guards after firewall reload flushes runtime chains
         sync_fw4_flow_offload_guard(store).await;
+        sync_fw4_tproxy_input_guard(store).await;
     }
 }
 
 async fn sync_openwrt_firewall_rules_and_guard(store: &RouterStoreData) {
     sync_openwrt_firewall_rules(store).await;
     sync_fw4_flow_offload_guard(store).await;
+    sync_fw4_tproxy_input_guard(store).await;
 }
 
 fn tcp_available_cc_has(content: &str, algo: &str) -> bool {
@@ -6745,8 +7316,16 @@ async fn read_sysctl_fast(key: &str) -> String {
         .unwrap_or_default()
 }
 
+fn normalize_module_name(module: &str) -> String {
+    module.trim().replace('-', "_")
+}
+
 fn find_kernel_module_file(base_dir: &Path, module: &str, depth: usize) -> Option<PathBuf> {
     if depth > 4 {
+        return None;
+    }
+    let target_norm = normalize_module_name(module);
+    if target_norm.is_empty() {
         return None;
     }
     let rd = std::fs::read_dir(base_dir).ok()?;
@@ -6756,18 +7335,119 @@ fn find_kernel_module_file(base_dir: &Path, module: &str, depth: usize) -> Optio
             if let Some(found) = find_kernel_module_file(&path, module, depth + 1) {
                 return Some(found);
             }
-        } else if let Some(fname) = path.file_name().and_then(|n| n.to_str())
-            && (fname == format!("{module}.ko")
-                || fname == format!("{module}.ko.gz")
-                || fname == format!("{module}.ko.xz"))
-        {
-            return Some(path);
+        } else if let Some(fname) = path.file_name().and_then(|n| n.to_str()) {
+            for ext in [".ko", ".ko.gz", ".ko.xz", ".ko.zst"] {
+                if let Some(stem) = fname.strip_suffix(ext)
+                    && normalize_module_name(stem) == target_norm
+                {
+                    return Some(path);
+                }
+            }
         }
     }
     None
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum KernelModuleProbePlan {
+    Skip,
+    RunModprobe { fallback_ko: Option<PathBuf> },
+}
+
+fn modules_builtin_contains(base_dir: &Path, target_norm: &str) -> bool {
+    let Ok(content) = std::fs::read_to_string(base_dir.join("modules.builtin")) else {
+        return false;
+    };
+    let suffix = format!("{target_norm}.ko");
+    let slash_suffix = format!("/{suffix}");
+    content.lines().any(|line| {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        let file_norm = trimmed
+            .rsplit('/')
+            .next()
+            .map(normalize_module_name)
+            .unwrap_or_default();
+        file_norm == suffix || normalize_module_name(trimmed).ends_with(&slash_suffix)
+    })
+}
+
+fn modules_alias_contains(base_dir: &Path, target_norm: &str) -> bool {
+    let Ok(content) = std::fs::read_to_string(base_dir.join("modules.alias")) else {
+        return false;
+    };
+    content.lines().any(|line| {
+        let mut parts = line.split_whitespace();
+        matches!(parts.next(), Some("alias"))
+            && parts
+                .next()
+                .is_some_and(|alias_name| normalize_module_name(alias_name) == target_norm)
+    })
+}
+
+fn resolve_kernel_module_probe_plan(
+    module: &str,
+    module_bases: &[PathBuf],
+) -> KernelModuleProbePlan {
+    let target_norm = normalize_module_name(module);
+    if target_norm.is_empty() {
+        return KernelModuleProbePlan::Skip;
+    }
+    let existing_bases: Vec<&PathBuf> = module_bases.iter().filter(|b| b.is_dir()).collect();
+    if existing_bases.is_empty() {
+        return KernelModuleProbePlan::RunModprobe { fallback_ko: None };
+    }
+    for base in &existing_bases {
+        if let Some(ko_path) = find_kernel_module_file(base, module, 0) {
+            return KernelModuleProbePlan::RunModprobe {
+                fallback_ko: Some(ko_path),
+            };
+        }
+    }
+    for base in &existing_bases {
+        if modules_builtin_contains(base, &target_norm) {
+            return KernelModuleProbePlan::Skip;
+        }
+        if modules_alias_contains(base, &target_norm) {
+            return KernelModuleProbePlan::RunModprobe { fallback_ko: None };
+        }
+    }
+    KernelModuleProbePlan::Skip
+}
+
 pub(crate) async fn try_modprobe_quiet(module: &str) {
+    let sys_name = normalize_module_name(module);
+    if sys_name.is_empty() || std::path::Path::new("/sys/module").join(&sys_name).exists() {
+        return;
+    }
+    let mod_name = module.to_string();
+    let plan = tokio::task::spawn_blocking(move || {
+        let mut bases = Vec::new();
+        if let Ok(osrel) = std::fs::read_to_string("/proc/sys/kernel/osrelease") {
+            let rel = osrel.trim();
+            if !rel.is_empty() {
+                let rel_dir = PathBuf::from("/lib/modules").join(rel);
+                if rel_dir.is_dir() {
+                    bases.push(rel_dir);
+                }
+            }
+        }
+        let root_mods = PathBuf::from("/lib/modules");
+        if root_mods.is_dir() {
+            bases.push(root_mods);
+        }
+        resolve_kernel_module_probe_plan(&mod_name, &bases)
+    })
+    .await
+    .unwrap_or(KernelModuleProbePlan::RunModprobe { fallback_ko: None });
+
+    let fallback_ko = match plan {
+        KernelModuleProbePlan::Skip => return,
+        KernelModuleProbePlan::RunModprobe { fallback_ko } => fallback_ko,
+    };
+
     let ok = Command::new("modprobe")
         .arg(module)
         .stdout(Stdio::null())
@@ -6778,25 +7458,7 @@ pub(crate) async fn try_modprobe_quiet(module: &str) {
     if ok {
         return;
     }
-    let mod_name = module.to_string();
-    let ko_opt = tokio::task::spawn_blocking(move || {
-        let mut bases = Vec::new();
-        if let Ok(osrel) = std::fs::read_to_string("/proc/sys/kernel/osrelease") {
-            let rel = osrel.trim();
-            if !rel.is_empty() {
-                bases.push(PathBuf::from("/lib/modules").join(rel));
-            }
-        }
-        bases.push(PathBuf::from("/lib/modules"));
-        bases
-            .into_iter()
-            .filter(|b| b.is_dir())
-            .find_map(|b| find_kernel_module_file(&b, &mod_name, 0))
-    })
-    .await
-    .ok()
-    .flatten();
-    if let Some(ko_path) = ko_opt {
+    if let Some(ko_path) = fallback_ko {
         let _ = Command::new("insmod")
             .arg(ko_path)
             .stdout(Stdio::null())
@@ -6926,17 +7588,32 @@ const SQM_MARKER_PATH: &str = "/tmp/tachyon-sqm-iface";
 
 pub(crate) fn sanitize_iface_name(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.len() > 32 {
+    if trimmed.is_empty() || trimmed.len() > 15 || matches!(trimmed, "." | "..") {
         return None;
     }
     if trimmed
         .chars()
-        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '@' | '+' | '-'))
     {
         Some(trimmed.to_string())
     } else {
         None
     }
+}
+
+pub(crate) fn sanitize_iface_pattern(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if let Some(prefix) = trimmed.strip_suffix('*') {
+        if !prefix.is_empty()
+            && !trimmed.contains("**")
+            && trimmed.len() <= 15
+            && let Some(clean_prefix) = sanitize_iface_name(prefix)
+        {
+            return Some(format!("{clean_prefix}*"));
+        }
+        return None;
+    }
+    sanitize_iface_name(trimmed)
 }
 
 fn system_total_ram_mb() -> Option<u64> {
@@ -6959,6 +7636,7 @@ async fn resolve_sqm_netdev(raw_iface: &str) -> Option<String> {
         && let Ok(Ok(out)) = tokio::time::timeout(
             Duration::from_secs(2),
             Command::new("ubus")
+                .kill_on_drop(true)
                 .args(["call", &format!("network.interface.{iface}"), "status"])
                 .output(),
         )
@@ -7114,6 +7792,17 @@ async fn teardown_sqm_qdisc() {
     }
 }
 
+#[inline]
+const fn magicdns_release_on_teardown(preserve_fail_closed_dns: bool) -> bool {
+    !preserve_fail_closed_dns
+}
+
+/// Remove `inet TachyonTable`, policy rules, dnsmasq overrides, Tailscale MagicDNS, and fail-closed kill-switch tables.
+pub async fn restore_native_network_stack() {
+    teardown_network_stack_with_mode(false).await;
+    remove_kill_switch().await;
+}
+
 /// Remove `inet TachyonTable` (or iptables `TACHYON_*` chains on Entware), policy routing rules and dnsmasq drop-in cleanly.
 pub async fn teardown_network_stack_with_mode(preserve_fail_closed_dns: bool) {
     if cfg!(not(target_os = "linux")) {
@@ -7157,13 +7846,19 @@ pub async fn teardown_network_stack_with_mode(preserve_fail_closed_dns: bool) {
             need_dnsmasq_restart = true;
         }
     }
-    let ts_dns_action = sync_tailscale_magicdns_with_apply(false, false, false).await;
+    let ts_dns_action = sync_tailscale_magicdns_with_apply(
+        false,
+        magicdns_release_on_teardown(preserve_fail_closed_dns),
+        false,
+    )
+    .await;
     if need_dnsmasq_restart || ts_dns_action == Some("restart") {
         run_dnsmasq_init("restart").await;
     } else if ts_dns_action == Some("reload") {
         run_dnsmasq_init("reload").await;
     }
     remove_fw4_flow_offload_guard().await;
+    remove_fw4_tproxy_input_guard().await;
     restore_odhcpd_lan_ipv6().await;
     teardown_sqm_qdisc().await;
 }
@@ -7202,6 +7897,53 @@ pub async fn check_nft_table_active() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn startup_projection_preserves_compiled_network_outputs() {
+        let mut store = crate::store::RouterStoreData::factory_defaults();
+        store.settings.proxy_mode = "tun".to_string();
+        store.settings.fakeip_enabled = true;
+        store.settings.enable_ipv6 = true;
+        store.settings.ipv6_mode = "off".to_string();
+        store.settings.tun_kill_switch = true;
+        store.settings.static_hosts = vec!["192.0.2.10 example.test".to_string()];
+
+        let projection = store.startup_projection();
+
+        assert_eq!(
+            compile_nftables_ruleset_with_wan6(&projection, false, &[]),
+            compile_nftables_ruleset_with_wan6(&store, false, &[])
+        );
+        assert_eq!(
+            compile_tun_guard_ruleset_with_wan6(&projection, false, &[]),
+            compile_tun_guard_ruleset_with_wan6(&store, false, &[])
+        );
+        assert_eq!(
+            build_dnsmasq_dropin_config(&projection),
+            build_dnsmasq_dropin_config(&store)
+        );
+        assert_eq!(
+            direct_fallback_veto(&projection),
+            direct_fallback_veto(&store)
+        );
+        assert_eq!(
+            crate::net_stack_iptables::compile_iptables_preview(&projection),
+            crate::net_stack_iptables::compile_iptables_preview(&store)
+        );
+    }
+
+    #[test]
+    fn test_legacy_bypass_notrack_detection() {
+        let bad = "table inet tachyon_raw {\n chain output {\n  meta mark & 0x40000000 == 0x40000000 notrack\n }\n}";
+        assert!(nft_text_has_legacy_bypass_notrack(bad));
+        assert!(!nft_text_has_legacy_bypass_notrack(
+            "table inet tachyon_raw {\n meta mark & 0x60000000 == 0x60000000 notrack\n}"
+        ));
+        assert!(!nft_text_has_legacy_bypass_notrack(
+            "table inet TachyonTable {\n meta mark & 0x04000000 == 0x04000000 accept\n}"
+        ));
+        assert!(!nft_text_has_legacy_bypass_notrack(""));
+    }
 
     #[test]
     fn test_collect_dnsmasq_conf_dirs_includes_instance_dirs_and_fallback() {
@@ -7324,6 +8066,7 @@ mod tests {
     #[test]
     fn test_compile_nftables_router_traffic_and_ipv6_marks() {
         let mut store = RouterStoreData::default();
+        store.settings.selective_tproxy = false;
         store.settings.route_router_traffic = true;
         store.settings.enable_ipv6 = true;
         let nft = compile_nftables_ruleset(&store);
@@ -7338,11 +8081,15 @@ mod tests {
         ));
     }
 
+    #[cfg(feature = "parental")]
     #[test]
     fn test_compile_nftables_guest_isolation_and_shaping() {
         let mut store = RouterStoreData::default();
-        store.guest_mode.enabled = true;
-        store.guest_mode.guest_devices = vec!["192.168.4.10".to_string()];
+        #[cfg(feature = "parental")]
+        {
+            store.guest_mode.enabled = true;
+            store.guest_mode.guest_devices = vec!["192.168.4.10".to_string()];
+        }
         store.guest_mode.isolate_lan = true;
         store.guest_mode.block_router_admin = true;
         store.guest_mode.allowed_ports = vec![80, 443];
@@ -7352,6 +8099,72 @@ mod tests {
         assert!(nft.contains("th dport != 53 drop"));
         assert!(nft.contains("th dport != { 53, 80, 443 } drop"));
         assert!(nft.contains("limit rate over 1000 kbytes/second drop"));
+    }
+
+    #[test]
+    fn test_fw4_tproxy_input_guard_precedes_guest_iot_zone_reject() {
+        let mut store = RouterStoreData::default();
+        #[cfg(feature = "parental")]
+        {
+            store.guest_mode.enabled = true;
+        }
+        store.settings.source_network_interfaces = vec![
+            "br-lan".to_string(),
+            "br-guest".to_string(),
+            "br-iot".to_string(),
+        ];
+
+        assert_eq!(
+            compile_fw4_tproxy_input_guard(&store),
+            "# Managed by Tachyon - do not edit manually\n\
+             insert rule inet fw4 input meta mark & 0x04000000 == 0x04000000 \
+             meta l4proto { tcp, udp } counter accept comment \"Tachyon: tproxy local delivery\"\n"
+        );
+
+        // fw4's zone policies reject the redirected, locally delivered flow unless the
+        // accept is the first rule of `inet fw4 input`, before the zone jumps.
+        let rejected = "table inet fw4 {\n\
+             \tchain input { # handle 2\n\
+             \t\ttype filter hook input priority filter; policy accept;\n\
+             \t\tiifname \"br-guest\" jump input_guest\n\
+             \t\tiifname \"br-iot\" jump input_iot\n\
+             \t}\n\
+             \tchain input_guest {\n\
+             \t\ttype filter hook input priority filter; policy accept;\n\
+             \t\tmeta nfproto ipv4 reject\n\
+             \t}\n\
+             }\n";
+        assert!(!fw4_tproxy_input_guard_leads_input_chain(rejected));
+        assert!(!fw4_tproxy_input_guard_leads_input_chain(
+            "table inet fw4 {\n\tchain input {\n\
+             \t\ttype filter hook input priority filter; policy accept;\n\t}\n}\n"
+        ));
+
+        let accepted = rejected.replacen(
+            "type filter hook input priority filter; policy accept;\n\t\t",
+            "type filter hook input priority filter; policy accept;\n\t\t\
+             meta mark & 0x04000000 == 0x04000000 meta l4proto { tcp, udp } counter accept \
+             comment \"Tachyon: tproxy local delivery\"\n\t\t",
+            1,
+        );
+        assert!(fw4_tproxy_input_guard_leads_input_chain(&accepted));
+        assert_eq!(
+            collect_fw4_rule_handles(
+                "add rule inet fw4 input meta mark & 0x04000000 != 0 accept \
+                 comment \"Tachyon: tproxy local delivery\" # handle 42",
+                TPROXY_INPUT_COMMENT
+            ),
+            vec!["42".to_string()]
+        );
+
+        for mode in ["tun", "socks"] {
+            let mut other = RouterStoreData::default();
+            other.settings.proxy_mode = mode.to_string();
+            assert!(
+                !compile_fw4_tproxy_input_guard(&other).contains("insert rule"),
+                "{mode} mode must not install the tproxy input guard"
+            );
+        }
     }
 
     #[test]
@@ -7444,6 +8257,7 @@ mod tests {
         assert!(native_nft.contains("\"tailscale0\""));
     }
 
+    #[cfg(feature = "parental")]
     #[test]
     fn test_ipv6_stack_fakeip6_leak_guard_webrtc_exemptions_and_guest() {
         // 1) Auto IPv6 with wan6=false and ipv6_leak_guard=true enables LeakGuard
@@ -7500,17 +8314,20 @@ mod tests {
         );
 
         // 3) Guest isolation supports IPv4, IPv6, and MAC separately without syntax collision
-        store.guest_mode.enabled = true;
-        store.guest_mode.guest_devices = vec![
-            "192.168.4.10".to_string(),
-            "2001:db8:4::10".to_string(),
-            "aa:bb:cc:dd:ee:ff".to_string(),
-        ];
-        store.guest_mode.isolate_lan = true;
-        let guest_nft = compile_nftables_ruleset_with_wan6(&store, true, &[]);
-        assert!(guest_nft.contains("ip saddr { 192.168.4.10 }"));
-        assert!(guest_nft.contains("ip6 saddr { 2001:db8:4::10 }"));
-        assert!(guest_nft.contains("ether saddr { aa:bb:cc:dd:ee:ff }"));
+        #[cfg(feature = "parental")]
+        {
+            store.guest_mode.enabled = true;
+            store.guest_mode.guest_devices = vec![
+                "192.168.4.10".to_string(),
+                "2001:db8:4::10".to_string(),
+                "aa:bb:cc:dd:ee:ff".to_string(),
+            ];
+            store.guest_mode.isolate_lan = true;
+            let guest_nft = compile_nftables_ruleset_with_wan6(&store, true, &[]);
+            assert!(guest_nft.contains("ip saddr { 192.168.4.10 }"));
+            assert!(guest_nft.contains("ip6 saddr { 2001:db8:4::10 }"));
+            assert!(guest_nft.contains("ether saddr { aa:bb:cc:dd:ee:ff }"));
+        }
     }
 
     #[test]
@@ -7784,6 +8601,7 @@ fd001122334455660000000000000001 05 40 00 80   br-lan
         assert!(!elems.contains("fc00::99/18"));
     }
 
+    #[cfg(feature = "parental")]
     #[test]
     fn test_guest_mode_allow_proxy_emits_fakeip_v6_exemption_or_early_return() {
         let mut store = RouterStoreData::default();
@@ -8002,6 +8820,7 @@ fd001122334455660000000000000001 05 40 00 80   br-lan
         assert!(ks.contains("th dport { 53, 853 } iifname != @open counter drop comment \"tachyon fail-closed kill-switch dns\""));
     }
 
+    #[cfg(feature = "parental")]
     #[test]
     fn test_rule_ordering_and_explicit_lan_ifaces() {
         let mut store = RouterStoreData::default();
@@ -8025,6 +8844,7 @@ fd001122334455660000000000000001 05 40 00 80   br-lan
             tailscale_mode: "singbox".to_string(),
             ..Default::default()
         });
+        #[cfg(feature = "parental")]
         store.profiles.push(crate::store::ParentalProfile {
             id: "p1".to_string(),
             enabled: true,
@@ -8039,12 +8859,14 @@ fd001122334455660000000000000001 05 40 00 80   br-lan
         let pre = &nft[pre_start..out_start];
         let out = &nft[out_start..];
 
+        #[cfg(feature = "parental")]
         let pre_block_mac = pre
             .find("ether saddr aa:bb:cc:dd:ee:01 drop")
             .expect("pre block mac");
         let pre_doh = pre.find("ip daddr { 1.1.1.1").expect("pre doh");
         let pre_ts = pre.find("ip daddr 100.64.0.0/10").expect("pre ts");
         let pre_fake6 = pre.find("ip6 daddr fc00::/18").expect("pre fake6");
+        #[cfg(feature = "parental")]
         assert!(pre_block_mac < pre_ts);
         assert!(pre_doh < pre_ts);
         assert!(pre_doh < pre_fake6);
@@ -8058,6 +8880,7 @@ fd001122334455660000000000000001 05 40 00 80   br-lan
         assert!(out_doh < out_fake6);
     }
 
+    #[cfg(feature = "server-inbounds")]
     #[test]
     fn test_build_firewall_sync_commands_opens_enabled_ports_and_skips_unchanged() {
         let mut store = RouterStoreData::default();
@@ -8403,6 +9226,7 @@ config interface 'wan'
         assert!(tun_nft.contains("chain postrouting_dnat_output {"));
     }
 
+    #[cfg(feature = "parental")]
     #[test]
     fn test_guest_mode_zero_trust_emits_guest_guard_and_custom_panel_port() {
         let mut store = RouterStoreData::default();
@@ -8705,6 +9529,7 @@ config redirect 'restricted_src_ip'
         let lan_ips = vec!["192.168.1.1".to_string()];
 
         let mut store = RouterStoreData::default();
+        store.settings.selective_tproxy = false;
         store.settings.fakeip_enabled = true;
         store.settings.fakeip_inet4_range = "198.18.0.0/15".to_string();
         store.settings.route_router_traffic = true;
@@ -8951,6 +9776,7 @@ table inet fw4 {
         ));
     }
 
+    #[cfg(feature = "parental")]
     #[test]
     fn test_tun_fail_closed_forward_parental_mac_and_wdtt_raw_port() {
         let mut store = RouterStoreData::default();
@@ -8978,21 +9804,24 @@ table inet fw4 {
             )
         );
 
-        store.servers.push(crate::store::InboundServer {
-            id: "wdtt_srv".to_string(),
-            enabled: true,
-            protocol: "wdtt".to_string(),
-            listen_port: 46000,
-            wdtt_raw_port: 46001,
-            open_firewall_port: true,
-            ..Default::default()
-        });
-        let cmds = build_firewall_sync_commands(&store, "");
-        assert!(
-            cmds.iter()
-                .any(|c| c.iter().any(|a| a.contains("dest_port=46000 46001"))),
-            "wdtt raw port must be opened alongside listen_port: {cmds:?}"
-        );
+        #[cfg(feature = "server-inbounds")]
+        {
+            store.servers.push(crate::store::InboundServer {
+                id: "wdtt_srv".to_string(),
+                enabled: true,
+                protocol: "wdtt".to_string(),
+                listen_port: 46000,
+                wdtt_raw_port: 46001,
+                open_firewall_port: true,
+                ..Default::default()
+            });
+            let cmds = build_firewall_sync_commands(&store, "");
+            assert!(
+                cmds.iter()
+                    .any(|c| c.iter().any(|a| a.contains("dest_port=46000 46001"))),
+                "wdtt raw port must be opened alongside listen_port: {cmds:?}"
+            );
+        }
     }
 
     #[test]
@@ -9005,7 +9834,8 @@ table inet fw4 {
             for fakeip in [false, true] {
                 store.settings.fakeip_enabled = fakeip;
                 for ipv6 in [false, true] {
-                    let rules = compile_fw4_flow_offload_guard_rules(&store, ipv6);
+                    let snapshot = FlowOffloadGuardSnapshot::from_settings(&store.settings);
+                    let rules = compile_fw4_flow_offload_guard_rules(&snapshot, ipv6);
                     let valid = |lines: &[String], before: usize| {
                         let text = lines[..before]
                             .iter()
@@ -9033,6 +9863,65 @@ table inet fw4 {
                     changed[0] = changed[0].replace(" accept ", " drop ");
                     assert!(!valid(&changed, changed.len()));
                     assert!(!valid(&rules, rules.len() - 1));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn flow_offload_snapshot_preserves_ipv6_resolution_and_guard_inputs() {
+        let mut store = RouterStoreData::default();
+        for mode in ["tun", "tproxy"] {
+            for fakeip_enabled in [false, true] {
+                for ipv6_mode in ["auto", "off", "dual_stack", "tunnel_over_v4", "unknown"] {
+                    for ipv6_leak_guard in [false, true] {
+                        for enable_ipv6 in [false, true] {
+                            for wan6_available in [false, true] {
+                                store.settings.proxy_mode = mode.to_owned();
+                                store.settings.fakeip_enabled = fakeip_enabled;
+                                store.settings.fakeip_inet4_range = "198.18.0.0/15".to_owned();
+                                store.settings.fakeip_inet6_range = "fc00::/18".to_owned();
+                                store.settings.tun_interface = "tun-test0".to_owned();
+                                store.settings.ipv6_mode = ipv6_mode.to_owned();
+                                store.settings.ipv6_leak_guard = ipv6_leak_guard;
+                                store.settings.enable_ipv6 = enable_ipv6;
+
+                                let snapshot =
+                                    FlowOffloadGuardSnapshot::from_settings(&store.settings);
+                                assert_eq!(snapshot.proxy_mode, store.settings.proxy_mode);
+                                assert_eq!(snapshot.tun_interface, store.settings.tun_interface);
+                                assert_eq!(snapshot.fakeip_enabled, store.settings.fakeip_enabled);
+                                assert_eq!(
+                                    snapshot.fakeip_inet4_range,
+                                    store.settings.fakeip_inet4_range
+                                );
+                                assert_eq!(
+                                    snapshot.fakeip_inet6_range,
+                                    store.settings.fakeip_inet6_range
+                                );
+                                assert_eq!(snapshot.ipv6_mode, store.settings.ipv6_mode);
+                                assert_eq!(
+                                    snapshot.ipv6_leak_guard,
+                                    store.settings.ipv6_leak_guard
+                                );
+                                assert_eq!(snapshot.enable_ipv6, store.settings.enable_ipv6);
+
+                                let expected_ipv6 = crate::store::resolve_effective_ipv6_state(
+                                    &store.settings,
+                                    wan6_available,
+                                )
+                                .is_active();
+                                assert_eq!(snapshot.ipv6_active(wan6_available), expected_ipv6);
+                                assert_eq!(
+                                    compile_fw4_flow_offload_guard(&store, expected_ipv6),
+                                    compile_fw4_flow_offload_guard_snapshot(
+                                        &snapshot,
+                                        expected_ipv6
+                                    )
+                                );
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -9188,9 +10077,12 @@ config host
             fully_routed_ips: vec!["192.168.1.77".to_string()],
             ..Default::default()
         });
-        store.guest_mode.enabled = true;
-        store.guest_mode.guest_devices = vec!["192.168.4.10".to_string()];
-        store.guest_mode.bandwidth_limit_mbps = 8;
+        #[cfg(feature = "parental")]
+        {
+            store.guest_mode.enabled = true;
+            store.guest_mode.guest_devices = vec!["192.168.4.10".to_string()];
+            store.guest_mode.bandwidth_limit_mbps = 8;
+        }
 
         assert!(selective_tproxy_active(&store));
         let nft = compile_nftables_ruleset(&store);
@@ -9222,14 +10114,20 @@ config host
             "selective_tproxy must not emit catch-all tproxy rule"
         );
 
-        let guest_dl_start = nft
-            .find("chain guest_download {")
-            .expect("guest_download chain");
-        let guest_dl = &nft[guest_dl_start..];
-        assert!(guest_dl.contains("type filter hook postrouting priority filter; policy accept;"));
-        assert!(
-            guest_dl.contains("ip daddr { 192.168.4.10 } limit rate over 1000 kbytes/second drop")
-        );
+        #[cfg(feature = "parental")]
+        {
+            let guest_dl_start = nft
+                .find("chain guest_download {")
+                .expect("guest_download chain");
+            let guest_dl = &nft[guest_dl_start..];
+            assert!(
+                guest_dl.contains("type filter hook postrouting priority filter; policy accept;")
+            );
+            assert!(
+                guest_dl
+                    .contains("ip daddr { 192.168.4.10 } limit rate over 1000 kbytes/second drop")
+            );
+        }
     }
 
     #[test]
@@ -9519,6 +10417,37 @@ dhcp.cfg01411c.tachyon_prev_server='1.1.1.1 8.8.8.8'
     }
 
     #[test]
+    fn test_selective_tproxy_telegram_emits_dc_subnets_without_community_subnets() {
+        let mut store = RouterStoreData::default();
+        store.settings.proxy_mode = "tproxy".to_string();
+        store.settings.routing_strategy = "split".to_string();
+        store.settings.fakeip_enabled = true;
+        store.settings.selective_tproxy = true;
+        store.sections = vec![crate::store::RoutingSection {
+            id: "Telegram".to_string(),
+            enabled: true,
+            action: "proxy".to_string(),
+            connection_type: "proxy".to_string(),
+            community_lists: vec!["telegram".to_string()],
+            community_subnets: false,
+            ..Default::default()
+        }];
+
+        let nft = compile_nftables_ruleset(&store);
+        assert!(nft.contains("set selective_dst_v4"));
+        for cidr in [
+            "91.108.4.0/22",
+            "91.108.8.0/21",
+            "91.108.16.0/21",
+            "91.108.56.0/22",
+            "149.154.160.0/20",
+            "185.76.151.0/24",
+        ] {
+            assert!(nft.contains(cidr), "missing {cidr} in selective_dst_v4");
+        }
+    }
+
+    #[test]
     fn test_selective_tproxy_ports_only_and_client_scoped_udp_rules() {
         let mut store = RouterStoreData::default();
         store.settings.proxy_mode = "tproxy".to_string();
@@ -9656,8 +10585,11 @@ table inet TachyonTable {
         store.settings.block_doh = true;
         store.settings.fakeip_enabled = true;
         store.settings.enable_ipv6 = true;
-        store.guest_mode.enabled = true;
-        store.guest_mode.guest_devices = vec!["192.168.4.10".to_string()];
+        #[cfg(feature = "parental")]
+        {
+            store.guest_mode.enabled = true;
+            store.guest_mode.guest_devices = vec!["192.168.4.10".to_string()];
+        }
 
         let tproxy_nft = compile_nftables_ruleset_full(&store, true, &[], &[], &[]);
         store.settings.proxy_mode = "tun".to_string();
@@ -9713,5 +10645,284 @@ table inet TachyonTable {
             .expect("connect_tcp_bypass_host should connect to ip:port");
         assert_eq!(client2.peer_addr().expect("peer_addr2"), addr2);
         let _ = accept_task2.await.expect("accept task2").expect("accept2");
+    }
+
+    #[test]
+    fn test_selective_tproxy_collects_anycast_ip_overrides() {
+        let mut store = RouterStoreData::default();
+        store.settings.proxy_mode = "tproxy".to_string();
+        store.sections.push(crate::store::RoutingSection {
+            id: "discord_desync".to_string(),
+            enabled: true,
+            label: "Discord".to_string(),
+            action: "desync".to_string(),
+            connection_type: "desync".to_string(),
+            anycast_ip_overrides: vec![
+                "media.discordapp.net=162.159.135.232".to_string(),
+                "162.159.135.233 cdn.discordapp.com".to_string(),
+            ],
+            ..Default::default()
+        });
+        let targets = collect_selective_tproxy_targets_with_ipv6(&store, false);
+        assert!(
+            targets.dst_v4.contains(&"162.159.135.232".to_string()),
+            "missing override IPv4 162.159.135.232 in {:?}",
+            targets.dst_v4
+        );
+        assert!(
+            targets.dst_v4.contains(&"162.159.135.233".to_string()),
+            "missing override IPv4 162.159.135.233 in {:?}",
+            targets.dst_v4
+        );
+    }
+
+    #[cfg(feature = "parental")]
+    #[test]
+    fn test_bug004_iface_sanitizer_and_blocked_mac_before_guest_guard() {
+        assert_eq!(sanitize_iface_name("eth0.100").as_deref(), Some("eth0.100"));
+        assert_eq!(sanitize_iface_name("br-lan:1").as_deref(), Some("br-lan:1"));
+        assert_eq!(sanitize_iface_name("tun@if2").as_deref(), Some("tun@if2"));
+        assert_eq!(sanitize_iface_name("ppp+").as_deref(), Some("ppp+"));
+        assert_eq!(sanitize_iface_name("a234567890123456"), None);
+        assert_eq!(sanitize_iface_name("."), None);
+        assert_eq!(sanitize_iface_name(".."), None);
+
+        let mut store = RouterStoreData::default();
+        store.settings.source_network_interfaces = vec![
+            "br-lan".to_string(),
+            "eth0;drop table".to_string(),
+            "br-lan\" }\n chain injected {".to_string(),
+            "a234567890123456".to_string(),
+            "wg*".to_string(),
+        ];
+        #[cfg(feature = "parental")]
+        {
+            store.guest_mode.enabled = true;
+            store.guest_mode.mode = "inverted".to_string();
+            store.guest_mode.block_router_admin = true;
+            store.guest_mode.isolate_lan = true;
+            store.guest_mode.trusted_devices = vec!["192.168.1.50".to_string()];
+            store.profiles.push(crate::store::ParentalProfile {
+                id: "paused".to_string(),
+                enabled: true,
+                paused_until_unix: i64::MAX,
+                device_ips: vec!["AA:BB:CC:DD:EE:11".to_string()],
+                ..Default::default()
+            });
+        }
+
+        let nft = compile_nftables_ruleset(&store);
+        assert!(!nft.contains("drop table"));
+        assert!(!nft.contains("chain injected"));
+        assert!(!nft.contains("a234567890123456"));
+        assert!(nft.contains("\"wg*\""));
+        #[cfg(feature = "parental")]
+        {
+            let pre_start = nft.find("chain prerouting").expect("prerouting");
+            let pre = &nft[pre_start..];
+            let blocked_pos = pre
+                .find("ether saddr aa:bb:cc:dd:ee:11 drop")
+                .expect("blocked mac drop");
+            let guest_pos = pre.find("jump guest_guard").expect("jump guest_guard");
+            assert!(
+                blocked_pos < guest_pos,
+                "blocked MAC drop must execute before guest_guard"
+            );
+        }
+        assert!(magicdns_release_on_teardown(false));
+        assert!(!magicdns_release_on_teardown(true));
+    }
+
+    #[test]
+    fn test_mss_clamp_and_corporate_vpn_gateways_before_disable_quic() {
+        let mut store = RouterStoreData::default();
+        store.settings.disable_quic_mode = "all".to_string();
+        store.settings.corporate_vpn_direct = true;
+        store.settings.corporate_vpn_gateways = vec!["198.51.100.10/32".to_string()];
+
+        let tproxy_nft = compile_nftables_ruleset(&store);
+        assert!(tproxy_nft.contains("chain mss_clamp {"));
+        assert!(tproxy_nft.contains("tcp option maxseg size set rt mtu"));
+        let idx_gw = tproxy_nft
+            .find("ip daddr 198.51.100.10/32 return")
+            .expect("corporate gateway return in prerouting");
+        let idx_quic = tproxy_nft
+            .find("udp dport 443 reject")
+            .expect("disable_quic reject in prerouting");
+        assert!(
+            idx_gw < idx_quic,
+            "corporate gateway return must precede udp dport 443 reject"
+        );
+
+        let mut tun_store = RouterStoreData::default();
+        tun_store.settings.proxy_mode = "tun".to_string();
+        tun_store.settings.corporate_vpn_direct = true;
+        tun_store.settings.corporate_vpn_gateways = vec!["203.0.113.5".to_string()];
+        let tun_nft = compile_nftables_ruleset(&tun_store);
+        assert!(tun_nft.contains("chain mss_clamp {"));
+        assert!(tun_nft.contains("tcp option maxseg size set rt mtu"));
+        assert!(tun_nft.contains("ip daddr 203.0.113.5/32 return"));
+    }
+
+    #[test]
+    fn test_prepare_nft_table_reset_preamble_avoids_create_delete_in_same_batch() {
+        let store = RouterStoreData::default();
+        let raw = compile_nftables_ruleset(&store);
+        assert!(raw.starts_with(NFT_CREATE_DELETE_PREAMBLE));
+
+        let fresh = prepare_nft_table_reset_preamble(&raw, false);
+        assert!(
+            fresh.starts_with("table inet TachyonTable {"),
+            "when table does not exist, ruleset must start directly with table definition"
+        );
+        assert!(
+            !fresh.contains("delete table inet TachyonTable"),
+            "fresh table creation must not emit delete table"
+        );
+
+        let existing = prepare_nft_table_reset_preamble(&raw, true);
+        assert!(
+            existing.starts_with("delete table inet TachyonTable\ntable inet TachyonTable {"),
+            "when table exists, ruleset must atomically replace via single delete + table definition"
+        );
+
+        assert_eq!(strip_nft_table_delete_preamble(&raw), fresh);
+        assert_eq!(strip_nft_table_delete_preamble(&existing), fresh);
+    }
+
+    #[test]
+    fn test_required_nft_kernel_modules_orders_dependencies_before_nft_exprs() {
+        let mut store = RouterStoreData::default();
+        store.settings.fakeip_enabled = true;
+        store.settings.ipv6_leak_guard = true;
+        let ruleset = compile_nftables_ruleset(&store);
+        let modules = required_nft_kernel_modules(&ruleset);
+
+        let idx_v4 = modules
+            .iter()
+            .position(|m| *m == "nf_tproxy_ipv4")
+            .expect("nf_tproxy_ipv4");
+        let idx_v6 = modules
+            .iter()
+            .position(|m| *m == "nf_tproxy_ipv6")
+            .expect("nf_tproxy_ipv6");
+        let idx_tproxy = modules
+            .iter()
+            .position(|m| *m == "nft_tproxy")
+            .expect("nft_tproxy");
+        assert!(idx_v4 < idx_tproxy && idx_v6 < idx_tproxy);
+        assert!(modules.contains(&"nft_fib_inet"));
+        assert!(modules.contains(&"nft_reject_inet"));
+    }
+
+    #[test]
+    fn test_game_console_optimizer_emits_kernel_udp_bypass_before_webrtc_and_tproxy() {
+        let mut store = RouterStoreData::default();
+        store.settings.selective_tproxy = false;
+        store.settings.webrtc_leak_protect = true;
+        store.settings.game_console_optimizer = true;
+        store.settings.game_console_ips = vec![
+            "192.168.1.55".to_string(),
+            "192.168.2.0/24".to_string(),
+            "AA:BB:CC:DD:EE:FF".to_string(),
+        ];
+
+        let nft = compile_nftables_ruleset(&store);
+        let pre_start = nft.find("chain prerouting {").expect("prerouting");
+        let pre = &nft[pre_start..];
+        let console_ip_pos = pre
+            .find("ip saddr 192.168.1.55 ip daddr != 198.18.0.0/15 meta l4proto udp return comment \"tachyon-game-console-udp\"")
+            .expect("console ipv4 udp bypass");
+        let console_cidr_pos = pre
+            .find("ip saddr 192.168.2.0/24 ip daddr != 198.18.0.0/15 meta l4proto udp return comment \"tachyon-game-console-udp\"")
+            .expect("console cidr udp bypass");
+        let console_mac_pos = pre
+            .find("ether saddr aa:bb:cc:dd:ee:ff ip daddr != 198.18.0.0/15 meta l4proto udp return comment \"tachyon-game-console-udp\"")
+            .expect("console mac udp bypass");
+        let webrtc_pos = pre.find("jump webrtc_filter").expect("jump webrtc_filter");
+        let tproxy_pos = pre
+            .find("tproxy ip to 127.0.0.1:1602")
+            .expect("tproxy intercept");
+        assert!(console_ip_pos < webrtc_pos);
+        assert!(console_cidr_pos < webrtc_pos);
+        assert!(console_mac_pos < webrtc_pos);
+        assert!(webrtc_pos < tproxy_pos);
+
+        let mut tun_store = store.clone();
+        tun_store.settings.proxy_mode = "tun".to_string();
+        let tun_nft =
+            compile_tun_guard_ruleset_with_wan6(&tun_store, true, &[]).expect("tun guard ruleset");
+        let wf_start = tun_nft
+            .find("chain webrtc_forward {")
+            .expect("webrtc_forward");
+        let wf = &tun_nft[wf_start..];
+        let tun_console_pos = wf
+            .find("ip saddr 192.168.1.55 ip daddr != 198.18.0.0/15 meta l4proto udp return comment \"tachyon-game-console-udp\"")
+            .expect("tun console udp bypass");
+        let tun_webrtc_pos = wf.find("jump webrtc_filter").expect("tun webrtc_filter");
+        assert!(tun_console_pos < tun_webrtc_pos);
+    }
+
+    #[test]
+    fn test_selective_tproxy_default_enabled_and_yields_to_smart_detect() {
+        assert!(GlobalSettings::default().selective_tproxy);
+        let mut store = RouterStoreData::default();
+        assert!(selective_tproxy_active(&store));
+        store.settings.smart_detect = true;
+        assert!(!selective_tproxy_active(&store));
+    }
+
+    #[test]
+    fn test_resolve_kernel_module_probe_plan_skips_missing_and_finds_ko_or_alias() {
+        let tmp = std::env::temp_dir().join(format!(
+            "tachyon-kmod-probe-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let extra = tmp.join("extra");
+        std::fs::create_dir_all(&extra).expect("create temp module dir");
+        std::fs::write(
+            tmp.join("modules.builtin"),
+            "kernel/net/ipv4/tcp_cubic.ko\n",
+        )
+        .expect("write modules.builtin");
+        std::fs::write(tmp.join("modules.alias"), "alias tcp_alias tcp_real\n")
+            .expect("write modules.alias");
+        let ko_path = extra.join("nft_tproxy.ko");
+        std::fs::write(&ko_path, b"").expect("write nft_tproxy.ko");
+
+        let bases = [tmp.clone()];
+        assert_eq!(
+            resolve_kernel_module_probe_plan("tcp_bbr", &bases),
+            KernelModuleProbePlan::Skip
+        );
+        assert_eq!(
+            resolve_kernel_module_probe_plan("tcp_cubic", &bases),
+            KernelModuleProbePlan::Skip
+        );
+        assert_eq!(
+            resolve_kernel_module_probe_plan("nft_tproxy", &bases),
+            KernelModuleProbePlan::RunModprobe {
+                fallback_ko: Some(ko_path.clone()),
+            }
+        );
+        assert_eq!(
+            resolve_kernel_module_probe_plan("nft-tproxy", &bases),
+            KernelModuleProbePlan::RunModprobe {
+                fallback_ko: Some(ko_path),
+            }
+        );
+        assert_eq!(
+            resolve_kernel_module_probe_plan("tcp_alias", &bases),
+            KernelModuleProbePlan::RunModprobe { fallback_ko: None }
+        );
+        assert_eq!(
+            resolve_kernel_module_probe_plan("tcp_bbr", &[]),
+            KernelModuleProbePlan::RunModprobe { fallback_ko: None }
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

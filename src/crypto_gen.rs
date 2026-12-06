@@ -159,16 +159,63 @@ pub fn is_sensitive_key(key: &str) -> bool {
         || k.contains("auth_key")
         || k.contains("token")
         || k.contains("uuid")
+        || k.contains("sub_web_page_url")
+        || k.contains("web_page_url")
+        || k.contains("webpageurl")
+        || k.contains("subscription_url")
+        || k.contains("subscription_link")
+        || k.contains("sub_url")
+        || k.contains("raw_links")
+        || k.contains("raw_config")
+        || k.contains("proxy_links")
+        || k.contains("proxy_url")
+        || k.contains("outbound_json")
+        || k.contains("custom_json")
+        || k.contains("inbound_json")
+        || k.contains("amnezia_config")
+        || k.contains("amnezia_conf")
+        || k.contains("openvpn_key")
+        || k.contains("openvpn_tls_auth")
+        || k.contains("openvpn_tls_crypt")
+        || k.contains("openvpn_cert")
+        || k.contains("openvpn_config")
+        || k == "psk"
+        || k.ends_with("_psk")
+        || k.contains("short_id")
+        || k.contains("public_key")
+        || k.contains("crypto_key")
+        || k.contains("protection_key")
+        || k.contains("cookie")
+        || matches!(
+            k.as_str(),
+            "csqtt_hashes"
+                | "csqtt_uri"
+                | "masque_uri"
+                | "warp_flow_uri"
+                | "raw_uri"
+                | "naive_extra_headers"
+                | "hwid"
+                | "sub_id"
+                | "auth_str"
+                | "sub_support_url"
+                | "masque_configs"
+        )
 }
 
 /// Redact inline URI credentials, UUIDs, and tokens from free-form text or logs.
 pub fn redact_string(input: &str) -> String {
     let mut out = input.to_string();
+    redact_string_in_place(&mut out);
+    out
+}
+
+fn redact_string_in_place(out: &mut String) {
     for scheme in [
         "vless://",
         "vmess://",
         "trojan://",
         "ss://",
+        "ssr://",
         "hysteria2://",
         "hy2://",
         "tuic://",
@@ -177,37 +224,46 @@ pub fn redact_string(input: &str) -> String {
         "wg://",
         "awg://",
         "fptn://",
+        "fptnb://",
         "wdtt://",
         "csqtt://",
         "qwdtt://",
         "anytls://",
         "naive://",
+        "naive+https://",
+        "snell://",
+        "sudoku://",
+        "masque://",
+        "tewfai://",
+        "trusttunnel://",
+        "shadowtls://",
         "socks5://",
         "socks4://",
+        "socks://",
+        "turn://",
+        "turns://",
         "http://",
         "https://",
     ] {
         let mut search_from = 0;
         while let Some(pos) = out[search_from..].find(scheme) {
             let start = search_from + pos + scheme.len();
-            if let Some(at_rel) = out[start..].find('@') {
-                let at_idx = start + at_rel;
-                let line_end = out[start..]
-                    .find(char::is_whitespace)
-                    .unwrap_or(out.len() - start)
-                    + start;
-                if at_idx < line_end {
-                    out.replace_range(start..at_idx, "[REDACTED]");
-                    search_from = start + "[REDACTED]".len() + 1;
-                    continue;
-                }
+            // Search only the current URI token. A later @ in another
+            // token must not cause repeated scans of the remaining log.
+            let token_end = out[start..]
+                .find(char::is_whitespace)
+                .map_or(out.len(), |rel| start + rel);
+            if let Some(at_rel) = out[start..token_end].find('@') {
+                out.replace_range(start..start + at_rel, "[REDACTED]");
+                search_from = start + "[REDACTED]".len() + 1;
+                continue;
             }
             search_from = start;
         }
     }
 
     // Mask opaque Base64/Brotli URI payloads without userinfo `@`.
-    for prefix in ["vmess://", "vpn://", "fptnb:", "fptn:"] {
+    for prefix in ["vmess://", "vpn://", "fptnb:", "fptn:", "ssr://", "ss://"] {
         let mut search_from = 0;
         while let Some(pos) = out[search_from..].find(prefix) {
             let start = search_from + pos + prefix.len();
@@ -224,11 +280,93 @@ pub fn redact_string(input: &str) -> String {
                     c.is_whitespace() || matches!(c, '"' | '\'' | ',' | ')' | ']' | '}' | ';' | '<')
                 })
                 .unwrap_or(out.len() - start);
+            if prefix == "ss://" {
+                // Legacy `ss://<base64>#name` has no `@`; SIP002 `ss://userinfo@host` was already handled above.
+                let token = &out[start..start + payload_len];
+                if token.contains('@') {
+                    search_from = start + payload_len;
+                    continue;
+                }
+                let mask_len = token.find('#').unwrap_or(payload_len);
+                if mask_len > 0 {
+                    out.replace_range(start..start + mask_len, "[REDACTED]");
+                    search_from = start + "[REDACTED]".len();
+                } else {
+                    search_from = start;
+                }
+                continue;
+            }
             if payload_len > 0 {
                 out.replace_range(start..start + payload_len, "[REDACTED]");
                 search_from = start + "[REDACTED]".len();
             } else {
                 search_from = start;
+            }
+        }
+    }
+
+    // Mask PEM private key blocks.
+    let mut pem_cursor = 0;
+    while let Some(rel) = out[pem_cursor..].find("-----BEGIN ") {
+        let begin_pos = pem_cursor + rel;
+        if let Some(hdr_end_rel) = out[begin_pos..].find("PRIVATE KEY-----") {
+            let hdr_end = begin_pos + hdr_end_rel + "PRIVATE KEY-----".len();
+            if let Some(end_rel) = out[hdr_end..].find("-----END ")
+                && let Some(tail_rel) = out[hdr_end + end_rel..].find("PRIVATE KEY-----")
+            {
+                let end_pos = hdr_end + end_rel + tail_rel + "PRIVATE KEY-----".len();
+                out.replace_range(begin_pos..end_pos, "[REDACTED PRIVATE KEY]");
+                pem_cursor = begin_pos + "[REDACTED PRIVATE KEY]".len();
+                continue;
+            }
+        }
+        pem_cursor = begin_pos + "-----BEGIN ".len();
+    }
+
+    // Mask WireGuard / AmneziaWG INI assignments with spaces around `=` (`PrivateKey = ...`, `PresharedKey = ...`).
+    for marker in ["privatekey", "presharedkey"] {
+        let mut cursor = 0;
+        loop {
+            let lower = out[cursor..].to_ascii_lowercase();
+            let Some(rel) = lower.find(marker) else {
+                break;
+            };
+            let match_start = cursor + rel;
+            let after_key = match_start + marker.len();
+            if !out.is_char_boundary(after_key) {
+                break;
+            }
+            let prev_is_ident = match_start > 0
+                && out.is_char_boundary(match_start)
+                && out[..match_start]
+                    .chars()
+                    .next_back()
+                    .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+            if prev_is_ident {
+                cursor = after_key;
+                continue;
+            }
+            let rest = &out[after_key..];
+            let ws_before_eq = rest.len() - rest.trim_start_matches([' ', '\t']).len();
+            let after_ws = &rest[ws_before_eq..];
+            if !after_ws.starts_with('=') {
+                cursor = after_key;
+                continue;
+            }
+            let after_eq = &after_ws[1..];
+            let ws_after_eq = after_eq.len() - after_eq.trim_start_matches([' ', '\t']).len();
+            let val_start = after_key + ws_before_eq + 1 + ws_after_eq;
+            let val_end_rel = out[val_start..]
+                .find(|c: char| {
+                    c.is_whitespace() || matches!(c, '&' | '"' | '\'' | ';' | ',' | ')' | ']')
+                })
+                .unwrap_or(out.len() - val_start);
+            let val_end = val_start + val_end_rel;
+            if val_end > val_start && &out[val_start..val_end] != "[REDACTED]" {
+                out.replace_range(val_start..val_end, "[REDACTED]");
+                cursor = val_start + "[REDACTED]".len();
+            } else {
+                cursor = val_end.max(val_start).min(out.len());
             }
         }
     }
@@ -250,6 +388,9 @@ pub fn redact_string(input: &str) -> String {
         ("private_key=", false),
         ("bot_token=", false),
         ("pass=", true),
+        ("sid=", true),
+        ("pbk=", true),
+        ("psk=", true),
     ] {
         let mut cursor = 0;
         loop {
@@ -350,7 +491,6 @@ pub fn redact_string(input: &str) -> String {
             tg_cursor = after_colon.min(out.len());
         }
     }
-    out
 }
 
 /// Deep-clone and scrub a JSON value so LLMs, support bundles, and public logs never see secrets.
@@ -360,15 +500,17 @@ pub fn redact_json_value(val: &Value) -> Value {
             let mut out = serde_json::Map::with_capacity(map.len());
             for (k, v) in map {
                 if is_sensitive_key(k) {
-                    if let Value::String(s) = v {
-                        if s.is_empty() {
-                            out.insert(k.clone(), Value::String(String::new()));
-                        } else {
-                            out.insert(k.clone(), Value::String("[REDACTED]".to_string()));
-                        }
-                    } else {
-                        out.insert(k.clone(), Value::String("[REDACTED]".to_string()));
-                    }
+                    let redact_elem = |item: &Value| match item {
+                        Value::Null => Value::Null,
+                        Value::String(s) if s.is_empty() => Value::String(String::new()),
+                        Value::String(s) if s.contains("[REDACTED]") => Value::String(s.clone()),
+                        _ => Value::String("[REDACTED]".to_string()),
+                    };
+                    let redacted_val = match v {
+                        Value::Array(arr) => Value::Array(arr.iter().map(redact_elem).collect()),
+                        other => redact_elem(other),
+                    };
+                    out.insert(k.clone(), redacted_val);
                 } else {
                     out.insert(k.clone(), redact_json_value(v));
                 }
@@ -378,6 +520,43 @@ pub fn redact_json_value(val: &Value) -> Value {
         Value::Array(arr) => Value::Array(arr.iter().map(redact_json_value).collect()),
         Value::String(s) => Value::String(redact_string(s)),
         other => other.clone(),
+    }
+}
+
+/// Redact an owned JSON value in place without recursively walking its object/array tree.
+pub(crate) fn redact_json_value_in_place(val: &mut Value) {
+    let mut pending = vec![val];
+
+    while let Some(value) = pending.pop() {
+        match value {
+            Value::Object(map) => {
+                for (key, child) in map.iter_mut() {
+                    if is_sensitive_key(key) {
+                        match child {
+                            Value::Array(items) => {
+                                for item in items {
+                                    redact_sensitive_value_in_place(item);
+                                }
+                            }
+                            other => redact_sensitive_value_in_place(other),
+                        }
+                    } else {
+                        pending.push(child);
+                    }
+                }
+            }
+            Value::Array(items) => pending.extend(items.iter_mut()),
+            Value::String(value) => redact_string_in_place(value),
+            _ => {}
+        }
+    }
+}
+
+fn redact_sensitive_value_in_place(value: &mut Value) {
+    match value {
+        Value::Null => {}
+        Value::String(text) if text.is_empty() || text.contains("[REDACTED]") => {}
+        _ => *value = Value::String("[REDACTED]".to_string()),
     }
 }
 
@@ -446,10 +625,12 @@ pub fn write_bytes_with_mode_if_changed(
         .file_name()
         .map(|s| s.to_string_lossy())
         .unwrap_or_else(|| "file".into());
-    let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let tmp_path = path.with_file_name(format!(".{base_name}.tmp.{}.{seq}", std::process::id()));
-    let write_res = (|| -> anyhow::Result<()> {
-        use std::io::Write as _;
+    let mut created: Option<(std::path::PathBuf, std::fs::File)> = None;
+    let mut last_exists_err: Option<std::io::Error> = None;
+    for _ in 0..32 {
+        let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let candidate =
+            path.with_file_name(format!(".{base_name}.tmp.{}.{seq}", std::process::id()));
         let mut opts = std::fs::OpenOptions::new();
         opts.write(true).create_new(true);
         #[cfg(unix)]
@@ -457,7 +638,32 @@ pub fn write_bytes_with_mode_if_changed(
             use std::os::unix::fs::OpenOptionsExt;
             opts.mode(mode);
         }
-        let mut file = opts.open(&tmp_path)?;
+        match opts.open(&candidate) {
+            Ok(file) => {
+                created = Some((candidate, file));
+                break;
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                last_exists_err = Some(err);
+            }
+            Err(err) => return Err(err.into()),
+        }
+    }
+    let (tmp_path, mut file) = match created {
+        Some(pair) => pair,
+        None => {
+            return Err(last_exists_err
+                .unwrap_or_else(|| {
+                    std::io::Error::new(
+                        std::io::ErrorKind::AlreadyExists,
+                        "temp file collision limit exceeded",
+                    )
+                })
+                .into());
+        }
+    };
+    let write_res = (|| -> anyhow::Result<()> {
+        use std::io::Write as _;
         file.write_all(new_bytes)?;
         file.sync_all()?;
         #[cfg(unix)]
@@ -947,6 +1153,15 @@ mod tests {
     }
 
     #[test]
+    fn redact_uri_userinfo_does_not_cross_whitespace_boundaries() {
+        let mut public = "https://example.org/path ".repeat(128);
+        public.push_str("https://example.org/path\u{2003}contact@example.org ");
+        let input = format!("{public}https://user:pass@example.org/path");
+        let expected = format!("{public}https://[REDACTED]@example.org/path");
+        assert_eq!(redact_string(&input), expected);
+    }
+
+    #[test]
     fn test_redact_secrets() {
         let s =
             "node: vless://11111111-2222-3333-4444-555555555555@1.2.3.4:443?security=reality#Test";
@@ -957,12 +1172,16 @@ mod tests {
         let j = serde_json::json!({
             "ai_doctor_api_key": "sk-secret123",
             "label": "My Section",
+            "sub_web_page_url": "https://portal.example/sub/info",
+            "webPageUrl": "https://portal.example/sub/info2",
             "proxy": "trojan://my_pass@example.com:443",
             "mieru_proxy": "mierus://testuser:supersecret@198.51.100.10?port=20100#Mieru"
         });
         let rj = redact_json_value(&j);
         assert_eq!(rj["ai_doctor_api_key"], "[REDACTED]");
         assert_eq!(rj["label"], "My Section");
+        assert_eq!(rj["sub_web_page_url"], "[REDACTED]");
+        assert_eq!(rj["webPageUrl"], "[REDACTED]");
         assert_eq!(rj["proxy"], "trojan://[REDACTED]@example.com:443");
         assert_eq!(
             rj["mieru_proxy"],
@@ -1145,5 +1364,201 @@ mod tests {
         assert!(!content_unchanged(&target, &data[..data.len() - 1]));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_bug007_write_bytes_retries_on_stale_tmp_collision() {
+        let dir = std::env::temp_dir().join(format!("tachyon_bug007_cg_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("blob.bin");
+        for seq in 0..24 {
+            let stale = dir.join(format!(".blob.bin.tmp.{}.{seq}", std::process::id()));
+            std::fs::write(stale, b"stale").unwrap();
+        }
+        let changed = write_bytes_with_mode_if_changed(&target, b"fresh-data", 0o644)
+            .expect("must retry past stale tmp collision");
+        assert!(changed);
+        assert_eq!(std::fs::read(&target).unwrap(), b"fresh-data");
+        assert_eq!(
+            std::fs::read(dir.join(format!(".blob.bin.tmp.{}.0", std::process::id()))).unwrap(),
+            b"stale"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn redact_json_value_in_place_matches_borrowed_redaction() {
+        let input = serde_json::json!({
+            "outbound_sources": [{
+                "id": "safe-source-id",
+                "subscription_urls": [
+                    "https://user:secret@example.invalid/feed",
+                    "",
+                    null,
+                    "[REDACTED]"
+                ],
+                "raw_links": ["vless://secret-uuid@example.invalid:443#node"],
+                "cached_nodes": [{
+                    "tag": "safe-node",
+                    "raw_uri": "vless://secret-uuid@example.invalid:443"
+                }],
+                "description": "request failed: Bearer abcdef123456"
+            }],
+            "nested": {
+                "token": "private-token",
+                "public_url": "https://user:password@example.invalid/path"
+            },
+            "public_values": ["plain text", 42, true, null]
+        });
+        let expected = redact_json_value(&input);
+        let mut actual = input;
+        redact_json_value_in_place(&mut actual);
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn redact_json_value_in_place_handles_deeply_nested_values() {
+        const DEPTH: usize = 16_384;
+        let mut value = serde_json::json!({ "token": "deep-private-token" });
+        for _ in 0..DEPTH {
+            value = Value::Array(vec![value]);
+        }
+
+        redact_json_value_in_place(&mut value);
+
+        // Unwrap iteratively as well, so dropping the test fixture does not recurse.
+        let mut current = value;
+        for _ in 0..DEPTH {
+            let Value::Array(mut items) = current else {
+                panic!("expected nested array");
+            };
+            current = items.pop().expect("nested array item");
+        }
+        assert_eq!(current["token"], "[REDACTED]");
+    }
+
+    #[test]
+    fn redact_json_value_masks_subscription_urls_arrays_and_raw_links() {
+        let j = serde_json::json!({
+            "outbound_sources": [
+                {
+                    "id": "sub1",
+                    "source_type": "subscription",
+                    "subscription_urls": [
+                        "https://example.invalid/private-sub-token-123",
+                        ""
+                    ],
+                    "subscription_url": "https://example.invalid/single-token",
+                    "sub_web_page_url": "https://example.invalid/panel",
+                    "raw_links": ["vless://uuid@example.com:443#Test"],
+                    "empty_urls": []
+                }
+            ]
+        });
+        let rj = redact_json_value(&j);
+        let src = &rj["outbound_sources"][0];
+        assert_eq!(src["id"], "sub1");
+        assert_eq!(
+            src["subscription_urls"],
+            serde_json::json!(["[REDACTED]", ""])
+        );
+        assert_eq!(src["subscription_url"], "[REDACTED]");
+        assert_eq!(src["sub_web_page_url"], "[REDACTED]");
+        assert_eq!(src["raw_links"], serde_json::json!(["[REDACTED]"]));
+        assert_eq!(src["empty_urls"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn redact_masks_extended_secrets_uris_pem_and_ini() {
+        let j = serde_json::json!({
+            "sections": [{
+                "id": "main",
+                "warp_flow_subscription_links": ["https://example.invalid/warp-secret-1"],
+                "olcrtc_subscription_links": ["https://example.invalid/olcrtc-secret-2"],
+                "csqtt_vk_cookie": "remixsid=secretcookie"
+            }],
+            "outbound_sources": [{
+                "id": "src1",
+                "outbound_jsons": ["{\"uuid\":\"1111-secret\"}"],
+                "amnezia_configs": ["[Interface]\nPrivateKey = superprivkey\nPresharedKey = superpsk\n"],
+                "openvpn_key": "-----BEGIN PRIVATE KEY-----\nSECRETBASE64\n-----END PRIVATE KEY-----",
+                "psk": "my-snell-psk",
+                "reality_short_id": "abcd1234",
+                "awg_header_protection_key": "awg-secret",
+                "hwid": "hw-secret-99"
+            }],
+            "inbounds": [{
+                "id": "in1",
+                "inbound_json": "{\"password\":\"inpass\"}"
+            }],
+            "log_line": "err on ss://YWVzLTI1Ni1nY206cGFzc0AxLjIuMy40OjQ0Mw==#Node1 sid=deadbeef pbk=pub123 psk=psk99"
+        });
+        let r = redact_json_value(&j);
+        assert_eq!(
+            r["sections"][0]["warp_flow_subscription_links"],
+            serde_json::json!(["[REDACTED]"])
+        );
+        assert_eq!(
+            r["sections"][0]["olcrtc_subscription_links"],
+            serde_json::json!(["[REDACTED]"])
+        );
+        assert_eq!(r["sections"][0]["csqtt_vk_cookie"], "[REDACTED]");
+        assert_eq!(
+            r["outbound_sources"][0]["outbound_jsons"],
+            serde_json::json!(["[REDACTED]"])
+        );
+        assert_eq!(
+            r["outbound_sources"][0]["amnezia_configs"],
+            serde_json::json!(["[REDACTED]"])
+        );
+        assert_eq!(r["outbound_sources"][0]["openvpn_key"], "[REDACTED]");
+        assert_eq!(r["outbound_sources"][0]["psk"], "[REDACTED]");
+        assert_eq!(r["outbound_sources"][0]["reality_short_id"], "[REDACTED]");
+        assert_eq!(
+            r["outbound_sources"][0]["awg_header_protection_key"],
+            "[REDACTED]"
+        );
+        assert_eq!(r["outbound_sources"][0]["hwid"], "[REDACTED]");
+        assert_eq!(r["inbounds"][0]["inbound_json"], "[REDACTED]");
+        let log = r["log_line"].as_str().unwrap();
+        assert!(!log.contains("YWVzLTI1Ni"));
+        assert!(!log.contains("deadbeef"));
+        assert!(!log.contains("pub123"));
+        assert!(!log.contains("psk99"));
+        assert!(log.contains("ss://[REDACTED]#Node1"));
+
+        let raw_ini = "[Interface]\nPrivateKey = AAAA1111BBBB\nPresharedKey = CCCC2222\n";
+        let ini_redacted = redact_string(raw_ini);
+        assert!(!ini_redacted.contains("AAAA1111BBBB"));
+        assert!(!ini_redacted.contains("CCCC2222"));
+
+        let pem = "cert:\n-----BEGIN EC PRIVATE KEY-----\nMIIEpAIBAAKCAQEA\n-----END EC PRIVATE KEY-----\ndone";
+        let pem_redacted = redact_string(pem);
+        assert!(!pem_redacted.contains("MIIEpAIBAAKCAQEA"));
+        assert!(pem_redacted.contains("[REDACTED PRIVATE KEY]"));
+    }
+
+    #[test]
+    fn redact_json_value_masks_masque_configs_array() {
+        let j = serde_json::json!({
+            "outbound_sources": [
+                {
+                    "id": "mq_batch",
+                    "source_type": "masque",
+                    "masque_configs": [
+                        r#"{"name":"warp-AMS","server":"162.159.198.1","server_port":4443,"private_key":"SYNTH_PRIV_KEY","auth_token":"SYNTH_AUTH_TOK"}"#
+                    ]
+                }
+            ]
+        });
+        let rj = redact_json_value(&j);
+        let serialized = serde_json::to_string(&rj).expect("serialize");
+        assert!(!serialized.contains("SYNTH_PRIV_KEY"));
+        assert!(!serialized.contains("SYNTH_AUTH_TOK"));
+        assert_eq!(
+            rj["outbound_sources"][0]["masque_configs"],
+            serde_json::json!(["[REDACTED]"])
+        );
     }
 }

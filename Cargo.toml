@@ -1,13 +1,43 @@
 [package]
 name = "tachyon"
-version = "2.0.0-rc.6"
+version = "2.0.0"
 edition = "2024"
 description = "Pure-Rust OpenWrt routing orchestrator and control panel for tachyon-core"
 license = "GPL-2.0-only"
 
+[features]
+default = ["full"]
+full = [
+    "server-inbounds",
+    "tg-bot",
+    "ai-doctor",
+    "mcp",
+    "parental",
+    "adguard-hosts",
+    "fuzzer",
+    "smart-detect",
+    "switch-history",
+    "config-history",
+    "monitoring-full",
+]
+light = []
+server-inbounds = []
+tg-bot = []
+ai-doctor = []
+mcp = []
+parental = []
+adguard-hosts = []
+fuzzer = []
+smart-detect = []
+switch-history = []
+config-history = []
+monitoring-full = []
+
 [dependencies]
 anyhow = "1.0"
 base64 = "0.22"
+miniz_oxide = { version = "0.9.1", default-features = false }
+num-bigint = "0.4"
 rand = "0.8"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"

@@ -80,6 +80,12 @@ function createDummyElement(tag: string) {
     appendChild(node: any) {
       children.push(node);
     },
+    replaceChildren(...nodes: any[]) {
+      children.length = 0;
+      for (const n of nodes) {
+        if (n != null && n !== '') children.push(n);
+      }
+    },
   };
 }
 
@@ -1785,5 +1791,216 @@ describe('renderSections', () => {
     });
     expect(emptySecBanner).not.toBeNull();
     expect(emptySecBanner.textContent).toContain('Broken custom ruleset');
+  });
+
+  it('keeps distinct sourceId subscriptions separated even when sourceGroup collides on sub:1 and show_dashboard_metadata varies', () => {
+    const ps1Outbounds = Array.from({ length: 6 }, (_, i) => ({
+      code: `ps1-node-${i + 1}`,
+      displayName: `PS1 Node ${i + 1}`,
+      type: 'VLESS',
+      sourceGroup: 'sub:1',
+      sourceId: 'ps1',
+      sourceName: 'PS1',
+      selected: i === 0,
+    }));
+    const snOutbounds = Array.from({ length: 2 }, (_, i) => ({
+      code: `sn-node-${i + 1}`,
+      displayName: `SN Node ${i + 1}`,
+      type: 'VLESS',
+      // Simulated colliding local sub:1 marker
+      sourceGroup: 'sub:1',
+      sourceId: 'sn',
+      sourceName: 'sn',
+    }));
+
+    const ps1Meta = {
+      title: 'StealthSurf VPN',
+      sourceIndex: 1,
+      sourceSection: 'Main-subscription-1',
+      sourceId: 'ps1',
+      nodeCount: 6,
+    };
+    const snMeta = {
+      title: 'South Networks',
+      sourceIndex: 2,
+      sourceSection: 'Main-subscription-2',
+      sourceId: 'sn',
+      nodeCount: 2,
+    };
+
+    const cases = [
+      {
+        label: 'both_on',
+        meta: [ps1Meta, snMeta],
+        expectedTitles: ['StealthSurf VPN', 'South Networks'],
+      },
+      {
+        label: 'ps1_off_sn_on',
+        meta: [snMeta],
+        expectedTitles: ['PS1', 'South Networks'],
+      },
+      {
+        label: 'ps1_on_sn_off',
+        meta: [ps1Meta],
+        expectedTitles: ['StealthSurf VPN', 'sn'],
+      },
+      { label: 'both_off', meta: [], expectedTitles: ['PS1', 'sn'] },
+    ];
+
+    for (const tc of cases) {
+      const onUpdateSubscription = vi.fn();
+      const el = renderSections({
+        loading: false,
+        failed: false,
+        section: {
+          code: 'Main',
+          sectionName: 'Main',
+          displayName: 'Main',
+          withTagSelect: true,
+          subscriptionSourceCount: 2,
+          subscriptionMetadata: tc.meta,
+          outbounds: [...ps1Outbounds, ...snOutbounds],
+        } as any,
+        onTestLatency: vi.fn(),
+        onChooseOutbound: vi.fn(),
+        onCopyOutbound: vi.fn(),
+        onShowUrlTestInfo: vi.fn(),
+        onShowPriorityInfo: vi.fn(),
+        onUpdateSubscription,
+        latencyFetching: false,
+        subscriptionUpdating: false,
+      });
+
+      const subHeaders = Array.from(
+        el.querySelectorAll(
+          '.tachyon_dashboard-page__subscription-meta--collapsible',
+        ),
+      ) as HTMLElement[];
+      expect(subHeaders, tc.label).toHaveLength(2);
+      expect(subHeaders[0].textContent, tc.label).toContain(
+        tc.expectedTitles[0],
+      );
+      expect(subHeaders[1].textContent, tc.label).toContain(
+        tc.expectedTitles[1],
+      );
+
+      const refreshBtn2 = subHeaders[1].querySelector(
+        '.tachyon_dashboard-page__subscription-meta__action',
+      ) as HTMLButtonElement | null;
+      expect(refreshBtn2, tc.label).not.toBeNull();
+      refreshBtn2?.click();
+      expect(onUpdateSubscription).toHaveBeenCalledTimes(1);
+      expect(onUpdateSubscription).toHaveBeenCalledWith(
+        expect.objectContaining({ sectionName: 'Main' }),
+        2,
+        'sn',
+      );
+
+      const grid = el.querySelector(
+        '.tachyon_dashboard-page__outbound-grid',
+      ) as HTMLElement;
+      expect(grid, tc.label).not.toBeNull();
+      const children = Array.from(grid.children) as HTMLElement[];
+      const idx0 = children.indexOf(subHeaders[0]);
+      const idx1 = children.indexOf(subHeaders[1]);
+      expect(idx0, tc.label).toBeGreaterThanOrEqual(0);
+      expect(idx1, tc.label).toBeGreaterThan(idx0);
+      const group1Items = children
+        .slice(idx0 + 1, idx1)
+        .filter((n) =>
+          n.classList?.contains('tachyon_dashboard-page__outbound-grid__item'),
+        );
+      const group2Items = children
+        .slice(idx1 + 1)
+        .filter((n) =>
+          n.classList?.contains('tachyon_dashboard-page__outbound-grid__item'),
+        );
+      expect(group1Items, tc.label).toHaveLength(6);
+      expect(group2Items, tc.label).toHaveLength(2);
+      expect(
+        group1Items.every((n) => n.textContent?.includes('PS1 Node')),
+        tc.label,
+      ).toBe(true);
+      expect(
+        group2Items.every((n) => n.textContent?.includes('SN Node')),
+        tc.label,
+      ).toBe(true);
+    }
+  });
+
+  it('renders Exit Country column in table mode, passes node codes to ensure, and refreshes cell on click without selecting node', () => {
+    const onChooseOutbound = vi.fn();
+    const onEnsureNodeExitCountries = vi.fn();
+    const onRefreshNodeExitCountry = vi.fn();
+
+    const el = renderSections({
+      loading: false,
+      failed: false,
+      nodesViewMode: 'table',
+      section: {
+        code: 'Main',
+        sectionName: 'Main',
+        displayName: 'Main',
+        withTagSelect: true,
+        outbounds: [
+          {
+            code: 'lv-node-1',
+            displayName: 'Riga 1',
+            type: 'vless',
+            latency: 45,
+            selected: false,
+          },
+          {
+            code: 'de-node-2',
+            displayName: 'Frankfurt 2',
+            type: 'vless',
+            latency: 60,
+            selected: true,
+          },
+        ],
+      } as any,
+      onTestLatency: vi.fn(),
+      onChooseOutbound,
+      onCopyOutbound: vi.fn(),
+      onShowUrlTestInfo: vi.fn(),
+      onShowPriorityInfo: vi.fn(),
+      onUpdateSubscription: vi.fn(),
+      latencyFetching: false,
+      subscriptionUpdating: false,
+      getNodeExitCountry: (code: string) =>
+        code === 'lv-node-1'
+          ? {
+              status: 'ok',
+              countryCode: 'LV',
+              ip: '198.51.100.10',
+              checkedAt: Date.now(),
+            }
+          : { status: 'error', error: 'timeout' },
+      onEnsureNodeExitCountries,
+      onRefreshNodeExitCountry,
+    });
+
+    expect(onEnsureNodeExitCountries).toHaveBeenCalledTimes(1);
+    expect(onEnsureNodeExitCountries).toHaveBeenCalledWith([
+      'lv-node-1',
+      'de-node-2',
+    ]);
+
+    const exitCells = el.querySelectorAll(
+      '.tachyon-dashboard-nodes-table__cell--exit-country',
+    );
+    expect(exitCells).toHaveLength(2);
+    expect(exitCells[0]['data-exit-country-node']).toBe('lv-node-1');
+    expect(exitCells[0].textContent).toContain('LV');
+    expect(exitCells[1]['data-exit-country-node']).toBe('de-node-2');
+    expect(exitCells[1].textContent).toBe('—');
+
+    // Simulate click on first exit country cell: triggers refresh, NOT row selection
+    const ev = { stopPropagation: vi.fn(), preventDefault: vi.fn() };
+    exitCells[0].click(ev);
+    expect(ev.stopPropagation).toHaveBeenCalledTimes(1);
+    expect(ev.preventDefault).toHaveBeenCalledTimes(1);
+    expect(onRefreshNodeExitCountry).toHaveBeenCalledWith('lv-node-1');
+    expect(onChooseOutbound).not.toHaveBeenCalled();
   });
 });

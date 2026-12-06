@@ -1,6 +1,6 @@
 //! Interactive Telegram Bot menus and CRUD handlers for Tachyon Router.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::net::IpAddr;
 use std::pin::Pin;
@@ -9,15 +9,15 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use crate::config_gen::{
-    build_router_subscription_payload, build_server_share_uri, build_server_wg_conf,
+    build_router_subscription_payload_from_snapshot, build_server_share_uri, build_server_wg_conf,
     compile_core_config, count_fptn_token_servers, decode_fptn_token_json_with_core_bin,
     expand_fptn_token_outbounds, normalize_fptn_token_input, parse_proxy_uri,
 };
 use crate::core_mgr::CoreManager;
 use crate::crypto_gen::auto_configure_server;
 use crate::store::{
-    AppState, InboundServer, LiveTelemetry, OutboundSource, ParsedProxyNode, RouterStoreData,
-    RoutingSection, unix_now_secs,
+    AppState, InboundClient, InboundServer, LiveTelemetry, OutboundSource, ParentalProfile,
+    ParsedProxyNode, RouterStoreData, RoutingSection, ScheduleRule, unix_now_secs,
 };
 use crate::sys_info::{
     LanDevice, collect_dnsmasq_status, collect_host_info, count_open_fds, daemon_uptime_secs,
@@ -31,6 +31,327 @@ use super::{
 
 const PER_PAGE: usize = 6;
 const LISTS_PER_PAGE: usize = 8;
+
+struct InboundServerListEntry {
+    id: String,
+    enabled: bool,
+    label: String,
+    protocol: String,
+    listen_port: u16,
+    client_count: usize,
+}
+
+impl From<&InboundServer> for InboundServerListEntry {
+    fn from(server: &InboundServer) -> Self {
+        Self {
+            id: server.id.clone(),
+            enabled: server.enabled,
+            label: server.label.trim().to_owned(),
+            protocol: server.protocol.clone(),
+            listen_port: server.listen_port,
+            client_count: server.clients.len(),
+        }
+    }
+}
+
+impl InboundServerListEntry {
+    fn display_name(&self) -> &str {
+        if self.label.is_empty() {
+            &self.id
+        } else {
+            &self.label
+        }
+    }
+}
+
+struct OutboundSourceListEntry {
+    id: String,
+    enabled: bool,
+    name: String,
+    source_type: String,
+    node_count: usize,
+    used_bytes: u64,
+    total_bytes: u64,
+}
+
+impl From<&OutboundSource> for OutboundSourceListEntry {
+    fn from(source: &OutboundSource) -> Self {
+        Self {
+            id: source.id.clone(),
+            enabled: source.enabled,
+            name: source.name.trim().to_owned(),
+            source_type: source.source_type.clone(),
+            node_count: if !source.cached_nodes.is_empty() {
+                source.cached_nodes.len()
+            } else {
+                source.proxy_links.len()
+            },
+            used_bytes: source
+                .sub_upload_bytes
+                .saturating_add(source.sub_download_bytes),
+            total_bytes: source.sub_total_bytes,
+        }
+    }
+}
+
+impl OutboundSourceListEntry {
+    fn display_name(&self) -> &str {
+        if self.name.is_empty() {
+            &self.id
+        } else {
+            &self.name
+        }
+    }
+
+    fn quota_label(&self) -> String {
+        if self.total_bytes > 0 {
+            format!(
+                " | {}/{}",
+                fmt_bytes(self.used_bytes),
+                fmt_bytes(self.total_bytes)
+            )
+        } else {
+            String::new()
+        }
+    }
+}
+
+struct RoutingSectionListEntry {
+    id: String,
+    enabled: bool,
+    label: String,
+    connection_type: String,
+    active_selected_tag: String,
+    desync_preset: String,
+    list_count: usize,
+    domain_count: usize,
+}
+
+struct ParentalProfileListEntry {
+    id: String,
+    enabled: bool,
+    label: String,
+    device_ip_count: usize,
+    safe_search: bool,
+    block_doh: bool,
+    daily_quota_minutes: u32,
+    used_minutes_today: u32,
+}
+
+impl From<&ParentalProfile> for ParentalProfileListEntry {
+    fn from(profile: &ParentalProfile) -> Self {
+        Self {
+            id: profile.id.clone(),
+            enabled: profile.enabled,
+            label: profile.label.trim().to_owned(),
+            device_ip_count: profile.device_ips.len(),
+            safe_search: profile.safe_search,
+            block_doh: profile.block_doh,
+            daily_quota_minutes: profile.daily_quota_minutes,
+            used_minutes_today: profile.used_minutes_today,
+        }
+    }
+}
+
+impl ParentalProfileListEntry {
+    fn display_name(&self) -> &str {
+        if self.label.is_empty() {
+            &self.id
+        } else {
+            &self.label
+        }
+    }
+
+    fn quota_label(&self) -> String {
+        if self.daily_quota_minutes > 0 {
+            format!("{}/{}m", self.used_minutes_today, self.daily_quota_minutes)
+        } else {
+            "-".to_owned()
+        }
+    }
+}
+struct ScheduleListEntry {
+    id: String,
+    enabled: bool,
+    label: String,
+    action: String,
+    start_time: String,
+    end_time: String,
+    days: String,
+}
+
+impl From<&ScheduleRule> for ScheduleListEntry {
+    fn from(schedule: &ScheduleRule) -> Self {
+        Self {
+            id: schedule.id.clone(),
+            enabled: schedule.enabled,
+            label: schedule.label.trim().to_owned(),
+            action: schedule.action.clone(),
+            start_time: schedule.start_time.clone(),
+            end_time: schedule.end_time.clone(),
+            days: schedule.days.join(","),
+        }
+    }
+}
+
+impl ScheduleListEntry {
+    fn display_name(&self) -> &str {
+        if self.label.is_empty() {
+            &self.id
+        } else {
+            &self.label
+        }
+    }
+
+    fn action_label(&self) -> &str {
+        if self.action.is_empty() {
+            "block"
+        } else {
+            &self.action
+        }
+    }
+
+    fn window_label(&self) -> String {
+        format!(
+            "{}-{}",
+            if self.start_time.is_empty() {
+                "00:00"
+            } else {
+                &self.start_time
+            },
+            if self.end_time.is_empty() {
+                "23:59"
+            } else {
+                &self.end_time
+            }
+        )
+    }
+}
+
+struct ServerClientListEntry {
+    index: usize,
+    enabled: bool,
+    display_name: String,
+    up: u64,
+    down: u64,
+}
+
+impl ServerClientListEntry {
+    fn from_client(index: usize, client: &InboundClient) -> Self {
+        let display_name = if !client.name.trim().is_empty() {
+            client.name.trim().to_owned()
+        } else if !client.id.trim().is_empty() {
+            client.id.trim().to_owned()
+        } else {
+            "client".to_owned()
+        };
+
+        Self {
+            index,
+            enabled: client.enabled,
+            display_name,
+            up: client.up,
+            down: client.down,
+        }
+    }
+}
+
+struct ServerClientsViewSnapshot {
+    ru: bool,
+    server_id: String,
+    server_label: String,
+    client_count: usize,
+    safe_page: usize,
+    total_pages: usize,
+    clients: Vec<ServerClientListEntry>,
+}
+
+impl ServerClientsViewSnapshot {
+    fn from_server(server: &InboundServer, page: usize, ru: bool) -> Self {
+        let (safe_page, total_pages, start, end) = paginate(server.clients.len(), page, PER_PAGE);
+        let clients = server.clients[start..end]
+            .iter()
+            .enumerate()
+            .map(|(offset, client)| ServerClientListEntry::from_client(start + offset, client))
+            .collect();
+
+        Self {
+            ru,
+            server_id: server.id.clone(),
+            server_label: server.label.clone(),
+            client_count: server.clients.len(),
+            safe_page,
+            total_pages,
+            clients,
+        }
+    }
+}
+
+struct ServerDetailViewSnapshot {
+    id: String,
+    enabled: bool,
+    label: String,
+    protocol: String,
+    listen_port: u16,
+    security: String,
+    public_host: String,
+    routing_mode: String,
+    client_count: usize,
+}
+
+impl From<&InboundServer> for ServerDetailViewSnapshot {
+    fn from(server: &InboundServer) -> Self {
+        Self {
+            id: server.id.clone(),
+            enabled: server.enabled,
+            label: server.label.clone(),
+            protocol: server.protocol.clone(),
+            listen_port: server.listen_port,
+            security: server.security.clone(),
+            public_host: server.public_host.clone(),
+            routing_mode: server.routing_mode.clone(),
+            client_count: server.clients.len(),
+        }
+    }
+}
+
+impl ServerDetailViewSnapshot {
+    fn display_name(&self) -> &str {
+        if self.label.trim().is_empty() {
+            &self.id
+        } else {
+            self.label.trim()
+        }
+    }
+
+    fn security_label(&self) -> &str {
+        if self.security.is_empty() {
+            "none"
+        } else {
+            &self.security
+        }
+    }
+
+    fn routing_mode_label(&self) -> &str {
+        if self.routing_mode.is_empty() {
+            "rules"
+        } else {
+            &self.routing_mode
+        }
+    }
+}
+
+struct GuestModeViewSnapshot {
+    ru: bool,
+    enabled: bool,
+    mode: String,
+    isolate_lan: bool,
+    block_router_admin: bool,
+    guest_device_count: usize,
+    trusted_device_count: usize,
+    bandwidth_limit_mbps: u32,
+    daily_time_limit: u32,
+}
 
 const COMMUNITY_LIST_CATALOG: &[&str] = &[
     "youtube",
@@ -431,23 +752,13 @@ fn dispatch_menu_lan<'a>(
             let page = parse_usize_or(arg, 0);
             Some(Box::pin(render_devices_list(state, page, None)))
         }
-        "dev_view" => {
-            let idx = parse_usize_or(arg, usize::MAX);
-            Some(Box::pin(render_device_view(state, idx, None)))
-        }
+        "dev_view" => Some(Box::pin(render_device_view(state, arg.trim(), None))),
         "dev_sec" => {
-            let (idx_s, sec_arg) = split_pair(arg);
-            let idx = parse_usize_or(idx_s, usize::MAX);
-            Some(Box::pin(handle_dev_section(idx, sec_arg, state, core)))
+            let (ip, sec_arg) = split_pair(arg);
+            Some(Box::pin(handle_dev_section(ip, sec_arg, state, core)))
         }
-        "dev_block" => {
-            let idx = parse_usize_or(arg, usize::MAX);
-            Some(Box::pin(handle_dev_block(idx, state, core)))
-        }
-        "dev_wol" => {
-            let idx = parse_usize_or(arg, usize::MAX);
-            Some(Box::pin(handle_dev_wol(idx, state, core)))
-        }
+        "dev_block" => Some(Box::pin(handle_dev_block(arg.trim(), state, core))),
+        "dev_wol" => Some(Box::pin(handle_dev_wol(arg.trim(), state, core))),
         "/parental" | "par_list" => {
             let page = parse_usize_or(arg, 0);
             Some(Box::pin(render_parental_list(state, page, None)))
@@ -575,9 +886,9 @@ fn format_reload_warn(warn: Option<String>) -> String {
         .unwrap_or_default()
 }
 
-fn sync_tg_store_json_and_cache(store: &RouterStoreData) {
+async fn sync_tg_store_json_and_cache(state: &AppState) {
     if std::env::var_os("TACHYON_DATA_DIR").is_some() || cfg!(not(test)) {
-        crate::ubus_bridge::sync_from_store_to_json_and_cache(store);
+        crate::ubus_bridge::sync_app_state_to_json_and_cache(state).await;
     }
 }
 
@@ -589,8 +900,7 @@ async fn commit_and_sync_tg_tx_boxed(
         state, candidate, "save",
     ))
     .await?;
-    let saved = state.data.read().await;
-    sync_tg_store_json_and_cache(&saved);
+    sync_tg_store_json_and_cache(state).await;
     Ok(())
 }
 
@@ -785,19 +1095,39 @@ fn count_conntrack_entries() -> usize {
 
 async fn render_main_menu(state: &Arc<AppState>) -> BotReply {
     state.touch_telemetry_access();
-    let d = state.data.read().await.clone();
-    let live = state.live.read().await.clone();
-    let ru = is_ru(&d);
+    let (ru, sec_on, sec_total, src_on, src_total, srv_on, srv_total) = {
+        let data = state.data.read().await;
+        (
+            is_ru(&data),
+            data.sections
+                .iter()
+                .filter(|section| section.enabled)
+                .count(),
+            data.sections.len(),
+            data.outbound_sources
+                .iter()
+                .filter(|source| source.enabled)
+                .count(),
+            data.outbound_sources.len(),
+            data.servers.iter().filter(|server| server.enabled).count(),
+            data.servers.len(),
+        )
+    };
+    let (core_running, core_version, core_uptime_secs, active_connections) = {
+        let live = state.live.read().await;
+        (
+            live.core_running,
+            live.core_version.clone(),
+            live.core_uptime_secs,
+            live.active_connections,
+        )
+    };
     let sys = collect_host_info();
     let cpu = sample_cpu_load_percent();
-
-    let sec_on = d.sections.iter().filter(|s| s.enabled).count();
-    let src_on = d.outbound_sources.iter().filter(|s| s.enabled).count();
-    let srv_on = d.servers.iter().filter(|s| s.enabled).count();
-    let core_ver = if live.core_version.is_empty() {
+    let core_ver = if core_version.is_empty() {
         "-"
     } else {
-        live.core_version.as_str()
+        core_version.as_str()
     };
 
     let text = format!(
@@ -812,11 +1142,11 @@ async fn render_main_menu(state: &Arc<AppState>) -> BotReply {
             "Tachyon Router — Control Panel"
         ),
         tr(ru, "Ядро", "Core"),
-        status_badge(live.core_running),
+        status_badge(core_running),
         escape_html(core_ver),
         tr(ru, "Аптайм", "Uptime"),
-        fmt_duration(if live.core_running {
-            live.core_uptime_secs
+        fmt_duration(if core_running {
+            core_uptime_secs
         } else {
             sys.host_uptime_secs
         }),
@@ -824,16 +1154,16 @@ async fn render_main_menu(state: &Arc<AppState>) -> BotReply {
         sys.memory_used_mb,
         sys.memory_total_mb,
         tr(ru, "Сессии", "Sessions"),
-        live.active_connections,
+        active_connections,
         tr(ru, "Секции", "Sections"),
         sec_on,
-        d.sections.len(),
+        sec_total,
         tr(ru, "Источники", "Sources"),
         src_on,
-        d.outbound_sources.len(),
+        src_total,
         tr(ru, "Серверы", "Servers"),
         srv_on,
-        d.servers.len(),
+        srv_total,
     );
 
     let kb = inline_kb(vec![
@@ -931,9 +1261,41 @@ async fn handle_sys_toggle(
 
 async fn render_system_status(state: &Arc<AppState>, notice: Option<String>) -> BotReply {
     state.touch_telemetry_access();
-    let d = state.data.read().await.clone();
-    let live = state.live.read().await.clone();
-    let ru = is_ru(&d);
+    let (ru, enable_watchdog, smart_queue, fakeip_enabled) = {
+        let data = state.data.read().await;
+        (
+            is_ru(&data),
+            data.settings.enable_watchdog,
+            data.settings.smart_queue,
+            data.settings.fakeip_enabled,
+        )
+    };
+    let (
+        core_running,
+        core_pid,
+        core_rss_bytes,
+        core_version,
+        core_uptime_secs,
+        active_connections,
+        total_up_bytes,
+        total_up_bps,
+        total_down_bytes,
+        total_down_bps,
+    ) = {
+        let live = state.live.read().await;
+        (
+            live.core_running,
+            live.core_pid,
+            live.core_rss_bytes,
+            live.core_version.clone(),
+            live.core_uptime_secs,
+            live.active_connections,
+            live.total_up_bytes,
+            live.total_up_bps,
+            live.total_down_bytes,
+            live.total_down_bps,
+        )
+    };
 
     let sys = collect_host_info();
     let dnsmasq = collect_dnsmasq_status();
@@ -950,22 +1312,22 @@ async fn render_system_status(state: &Arc<AppState>, notice: Option<String>) -> 
     let self_fds = count_open_fds(None);
     let self_up = daemon_uptime_secs();
 
-    let core_pid = live.core_pid.unwrap_or(0);
+    let core_pid = core_pid.unwrap_or(0);
     let core_rss = if core_pid > 0 {
         let r = process_rss_bytes(core_pid);
-        if r > 0 { r } else { live.core_rss_bytes }
+        if r > 0 { r } else { core_rss_bytes }
     } else {
-        live.core_rss_bytes
+        core_rss_bytes
     };
     let core_fds = if core_pid > 0 {
         count_open_fds(Some(core_pid))
     } else {
         0
     };
-    let core_ver = if live.core_version.is_empty() {
+    let core_ver = if core_version.is_empty() {
         "-"
     } else {
-        live.core_version.as_str()
+        core_version.as_str()
     };
 
     let zram_used_mb = sys.zram_used_bytes / (1024 * 1024);
@@ -993,12 +1355,12 @@ async fn render_system_status(state: &Arc<AppState>, notice: Option<String>) -> 
         fmt_bytes(self_rss),
         self_fds,
         fmt_duration(self_up),
-        status_badge(live.core_running),
+        status_badge(core_running),
         core_pid,
         escape_html(core_ver),
         fmt_bytes(core_rss),
         core_fds,
-        fmt_duration(live.core_uptime_secs),
+        fmt_duration(core_uptime_secs),
         status_badge(dnsmasq.running),
         dnsmasq.pid,
         dnsmasq.memory_rss_mb,
@@ -1019,12 +1381,12 @@ async fn render_system_status(state: &Arc<AppState>, notice: Option<String>) -> 
         escape_html(&lan_ip),
         escape_html(&wan_ip),
         tr(ru, "Сессии", "Sessions"),
-        live.active_connections,
+        active_connections,
         conntrack_cnt,
-        fmt_bytes(live.total_up_bytes),
-        fmt_bps(live.total_up_bps),
-        fmt_bytes(live.total_down_bytes),
-        fmt_bps(live.total_down_bps),
+        fmt_bytes(total_up_bytes),
+        fmt_bps(total_up_bps),
+        fmt_bytes(total_down_bytes),
+        fmt_bps(total_down_bps),
     ));
 
     let kb = inline_kb(vec![
@@ -1039,17 +1401,17 @@ async fn render_system_status(state: &Arc<AppState>, notice: Option<String>) -> 
         ],
         vec![
             cb_btn(
-                &format!("Watchdog {}", status_badge(d.settings.enable_watchdog)),
+                &format!("Watchdog {}", status_badge(enable_watchdog)),
                 "sys_toggle_wd",
             ),
             cb_btn(
-                &format!("SQM {}", status_badge(d.settings.smart_queue)),
+                &format!("SQM {}", status_badge(smart_queue)),
                 "sys_toggle_sqm",
             ),
         ],
         vec![
             cb_btn(
-                &format!("FakeIP {}", status_badge(d.settings.fakeip_enabled)),
+                &format!("FakeIP {}", status_badge(fakeip_enabled)),
                 "sys_toggle_fakeip",
             ),
             cb_btn(tr(ru, "Обновить", "Refresh"), "/core"),
@@ -1074,9 +1436,10 @@ fn section_display_name(sec: &RoutingSection) -> &str {
 
 fn collect_section_lists(d: &RouterStoreData, sec: &RoutingSection) -> Vec<String> {
     let mut lists = Vec::new();
+    let mut seen = HashSet::new();
     for item in &sec.community_lists {
         let clean = item.trim().to_string();
-        if !clean.is_empty() && !lists.contains(&clean) {
+        if !clean.is_empty() && seen.insert(clean.clone()) {
             lists.push(clean);
         }
     }
@@ -1084,7 +1447,7 @@ fn collect_section_lists(d: &RouterStoreData, sec: &RoutingSection) -> Vec<Strin
         if let Some(cond) = d.conditions.iter().find(|c| &c.id == cref) {
             for item in &cond.community_lists {
                 let clean = item.trim().to_string();
-                if !clean.is_empty() && !lists.contains(&clean) {
+                if !clean.is_empty() && seen.insert(clean.clone()) {
                     lists.push(clean);
                 }
             }
@@ -1093,11 +1456,66 @@ fn collect_section_lists(d: &RouterStoreData, sec: &RoutingSection) -> Vec<Strin
     lists
 }
 
+fn count_section_lists(d: &RouterStoreData, sec: &RoutingSection) -> usize {
+    let mut unique = HashSet::new();
+    for item in &sec.community_lists {
+        let clean = item.trim();
+        if !clean.is_empty() {
+            unique.insert(clean);
+        }
+    }
+    for condition_ref in &sec.condition_refs {
+        if let Some(condition) = d
+            .conditions
+            .iter()
+            .find(|condition| &condition.id == condition_ref)
+        {
+            for item in &condition.community_lists {
+                let clean = item.trim();
+                if !clean.is_empty() {
+                    unique.insert(clean);
+                }
+            }
+        }
+    }
+    unique.len()
+}
+
+fn count_section_domains(d: &RouterStoreData, sec: &RoutingSection) -> usize {
+    let mut unique = HashSet::new();
+    for item in sec.domains.iter().chain(sec.user_domains.iter()) {
+        let clean = item.trim();
+        if !clean.is_empty() {
+            unique.insert(clean);
+        }
+    }
+    for condition_ref in &sec.condition_refs {
+        if let Some(condition) = d
+            .conditions
+            .iter()
+            .find(|condition| &condition.id == condition_ref)
+        {
+            for item in condition
+                .domains
+                .iter()
+                .chain(condition.user_domains.iter())
+            {
+                let clean = item.trim();
+                if !clean.is_empty() {
+                    unique.insert(clean);
+                }
+            }
+        }
+    }
+    unique.len()
+}
+
 fn collect_section_domains(d: &RouterStoreData, sec: &RoutingSection) -> Vec<String> {
     let mut doms = Vec::new();
+    let mut seen = HashSet::new();
     for item in sec.domains.iter().chain(sec.user_domains.iter()) {
         let clean = item.trim().to_string();
-        if !clean.is_empty() && !doms.contains(&clean) {
+        if !clean.is_empty() && seen.insert(clean.clone()) {
             doms.push(clean);
         }
     }
@@ -1105,7 +1523,7 @@ fn collect_section_domains(d: &RouterStoreData, sec: &RoutingSection) -> Vec<Str
         if let Some(cond) = d.conditions.iter().find(|c| &c.id == cref) {
             for item in cond.domains.iter().chain(cond.user_domains.iter()) {
                 let clean = item.trim().to_string();
-                if !clean.is_empty() && !doms.contains(&clean) {
+                if !clean.is_empty() && seen.insert(clean.clone()) {
                     doms.push(clean);
                 }
             }
@@ -1119,10 +1537,38 @@ async fn render_sections_list(
     page: usize,
     notice: Option<String>,
 ) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
-
-    let (safe_page, total_pages, start, end) = paginate(d.sections.len(), page, PER_PAGE);
+    let (ru, safe_page, total_pages, start, enabled_count, total_count, entries, tag_snapshot) = {
+        let data = state.data.read().await;
+        let (safe_page, total_pages, start, end) = paginate(data.sections.len(), page, PER_PAGE);
+        let entries = data.sections[start..end]
+            .iter()
+            .map(|section| RoutingSectionListEntry {
+                id: section.id.clone(),
+                enabled: section.enabled,
+                label: section_display_name(section).to_string(),
+                connection_type: section.connection_type.clone(),
+                active_selected_tag: section.active_selected_tag.clone(),
+                desync_preset: section.desync_preset.clone(),
+                list_count: count_section_lists(&data, section),
+                domain_count: count_section_domains(&data, section),
+            })
+            .collect::<Vec<_>>();
+        let tag_snapshot = crate::ubus_bridge::telemetry_tag_display_snapshot(&data);
+        (
+            is_ru(&data),
+            safe_page,
+            total_pages,
+            start,
+            data.sections
+                .iter()
+                .filter(|section| section.enabled)
+                .count(),
+            data.sections.len(),
+            entries,
+            tag_snapshot,
+        )
+    };
+    let tag_map = crate::ubus_bridge::build_telemetry_tag_display_map_from_snapshot(&tag_snapshot);
     let mut lines = Vec::new();
     if let Some(n) = notice {
         lines.push(n);
@@ -1131,50 +1577,47 @@ async fn render_sections_list(
     lines.push(format!(
         "<b>{}</b> ({}/{})",
         tr(ru, "Секции маршрутизации", "Routing Sections"),
-        d.sections.iter().filter(|s| s.enabled).count(),
-        d.sections.len()
+        enabled_count,
+        total_count
     ));
 
-    let tag_map = crate::ubus_bridge::build_telemetry_tag_display_map(&d);
     let mut rows = Vec::new();
-    if d.sections.is_empty() {
+    if total_count == 0 {
         lines.push(tr(ru, "Секций пока нет.", "No routing sections configured.").to_string());
     } else {
-        for (offset, sec) in d.sections[start..end].iter().enumerate() {
+        for (offset, section) in entries.iter().enumerate() {
             let idx = start + offset + 1;
-            let dom_cnt = collect_section_domains(&d, sec).len();
-            let list_cnt = collect_section_lists(&d, sec).len();
-            let active = if !sec.active_selected_tag.is_empty() {
-                crate::ubus_bridge::resolve_telemetry_tag_display_name(
-                    &sec.active_selected_tag,
+            let active = if !section.active_selected_tag.is_empty() {
+                crate::ubus_bridge::resolve_telemetry_tag_display_name_from_snapshot(
+                    &section.active_selected_tag,
                     &tag_map,
-                    &d,
+                    &tag_snapshot,
                 )
-            } else if sec.connection_type == "desync" && !sec.desync_preset.is_empty() {
-                sec.desync_preset.clone()
+            } else if section.connection_type == "desync" && !section.desync_preset.is_empty() {
+                section.desync_preset.clone()
             } else {
                 "-".to_string()
             };
             lines.push(format!(
                 "#{idx} {} <b>{}</b> | <code>{}</code> | {} | L:{} D:{}",
-                status_badge(sec.enabled),
-                escape_html(section_display_name(sec)),
-                escape_html(&sec.connection_type),
+                status_badge(section.enabled),
+                escape_html(&section.label),
+                escape_html(&section.connection_type),
                 escape_html(&active),
-                list_cnt,
-                dom_cnt
+                section.list_count,
+                section.domain_count
             ));
             let btn_lbl = format!(
                 "#{} {} {}",
                 idx,
-                status_badge(sec.enabled),
-                truncate_label(section_display_name(sec), 20)
+                status_badge(section.enabled),
+                truncate_label(&section.label, 20)
             );
             rows.push(vec![
-                cb_btn(&btn_lbl, &format!("sec_view {}", sec.id)),
+                cb_btn(&btn_lbl, &format!("sec_view {}", section.id)),
                 cb_btn(
-                    if sec.enabled { "OFF" } else { "ON" },
-                    &format!("sec_tog {}", sec.id),
+                    if section.enabled { "OFF" } else { "ON" },
+                    &format!("sec_tog {}", section.id),
                 ),
             ]);
         }
@@ -1193,18 +1636,31 @@ async fn render_sections_list(
 }
 
 async fn handle_fptn_shortcut(state: &Arc<AppState>) -> BotReply {
-    let d = state.data.read().await.clone();
-    if let Some(sec) = d.sections.iter().find(|s| s.connection_type == "fptn") {
-        let sec_id = sec.id.clone();
-        drop(d);
-        return render_section_view_no_core(state, &sec_id, None).await;
+    let (ru, section_id, source_id) = {
+        let data = state.data.read().await;
+        let section_id = data
+            .sections
+            .iter()
+            .find(|section| section.connection_type == "fptn")
+            .map(|section| section.id.clone());
+        let source_id = if section_id.is_none() {
+            data.outbound_sources
+                .iter()
+                .find(|source| source.source_type == "fptn")
+                .map(|source| source.id.clone())
+        } else {
+            None
+        };
+        (is_ru(&data), section_id, source_id)
+    };
+
+    if let Some(section_id) = section_id {
+        return render_section_view_no_core(state, &section_id, None).await;
     }
-    if let Some(src) = d.outbound_sources.iter().find(|s| s.source_type == "fptn") {
-        let src_id = src.id.clone();
-        drop(d);
-        return render_source_view(state, &src_id, 0, None).await;
+    if let Some(source_id) = source_id {
+        return render_source_view(state, &source_id, 0, None).await;
     }
-    let ru = is_ru(&d);
+
     let note = tr(
         ru,
         "[!] Секция с режимом fptn не найдена. Откройте нужную секцию и переключите режим на fptn.",
@@ -1214,14 +1670,23 @@ async fn handle_fptn_shortcut(state: &Arc<AppState>) -> BotReply {
     render_sections_list(state, 0, Some(note)).await
 }
 
+fn section_active_latency_ms(live: &LiveTelemetry, active_tag: &str) -> Option<u32> {
+    live.node_latencies_ms.get(active_tag).copied()
+}
+
+fn snapshot_node_latencies(live: &LiveTelemetry, tags: &[String]) -> Vec<Option<u32>> {
+    tags.iter()
+        .map(|tag| live.node_latencies_ms.get(tag).copied())
+        .collect()
+}
+
 async fn render_section_view_no_core(
     state: &Arc<AppState>,
     sec_id: &str,
     notice: Option<String>,
 ) -> BotReply {
-    let d = state.data.read().await.clone();
-    let live = state.live.read().await.clone();
-    render_section_view_inner(&d, &live, None, sec_id, notice)
+    let d = state.data.read().await.core_config_projection();
+    render_section_view_inner(&d, state, None, sec_id, notice).await
 }
 
 async fn render_section_view(
@@ -1230,21 +1695,21 @@ async fn render_section_view(
     sec_id: &str,
     notice: Option<String>,
 ) -> BotReply {
-    let d = state.data.read().await.clone();
-    let live = state.live.read().await.clone();
-    let clash_proxies = if live.core_running {
+    let d = state.data.read().await.core_config_projection();
+    let core_running = state.live.read().await.core_running;
+    let clash_proxies = if core_running {
         Box::pin(core.clash_request("GET", "/proxies", None))
             .await
             .ok()
     } else {
         None
     };
-    render_section_view_inner(&d, &live, clash_proxies.as_ref(), sec_id, notice)
+    render_section_view_inner(&d, state, clash_proxies.as_ref(), sec_id, notice).await
 }
 
-fn render_section_view_inner(
+async fn render_section_view_inner(
     d: &RouterStoreData,
-    live: &LiveTelemetry,
+    state: &Arc<AppState>,
     clash_proxies: Option<&Value>,
     sec_id: &str,
     notice: Option<String>,
@@ -1297,14 +1762,19 @@ fn render_section_view_inner(
         escape_html(&sec.connection_type)
     ));
     if !active_tag.is_empty() {
-        let tag_map = crate::ubus_bridge::build_telemetry_tag_display_map(d);
-        let active_display =
-            crate::ubus_bridge::resolve_telemetry_tag_display_name(&active_tag, &tag_map, d);
-        let rtt = live
-            .node_latencies_ms
-            .get(&active_tag)
-            .map(|ms| format!(" ({ms} ms)"))
-            .unwrap_or_default();
+        let tag_snapshot = crate::ubus_bridge::telemetry_tag_display_snapshot(d);
+        let tag_map =
+            crate::ubus_bridge::build_telemetry_tag_display_map_from_snapshot(&tag_snapshot);
+        let active_display = crate::ubus_bridge::resolve_telemetry_tag_display_name_from_snapshot(
+            &active_tag,
+            &tag_map,
+            &tag_snapshot,
+        );
+        let rtt_ms = {
+            let live = state.live.read().await;
+            section_active_latency_ms(&live, &active_tag)
+        };
+        let rtt = rtt_ms.map(|ms| format!(" ({ms} ms)")).unwrap_or_default();
         lines.push(format!(
             "{}: <code>{}</code>{}",
             tr(ru, "Активный узел", "Active node"),
@@ -1525,9 +1995,21 @@ async fn handle_sec_move(
 }
 
 async fn render_section_modes(state: &Arc<AppState>, sec_id: &str) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
-    let Some(sec) = d.sections.iter().find(|s| s.id == sec_id) else {
+    let snapshot = {
+        let data = state.data.read().await;
+        data.sections
+            .iter()
+            .find(|section| section.id == sec_id)
+            .map(|section| {
+                (
+                    is_ru(&data),
+                    section.id.clone(),
+                    section.connection_type.clone(),
+                    section_display_name(section).to_string(),
+                )
+            })
+    };
+    let Some((ru, section_id, connection_type, section_label)) = snapshot else {
         return render_sections_list(state, 0, None).await;
     };
 
@@ -1536,14 +2018,10 @@ async fn render_section_modes(state: &Arc<AppState>, sec_id: &str) -> BotReply {
         let row = chunk
             .iter()
             .map(|&mode| {
-                let mark = if sec.connection_type == mode {
-                    "* "
-                } else {
-                    ""
-                };
+                let mark = if connection_type == mode { "* " } else { "" };
                 cb_btn(
                     &format!("{mark}{mode}"),
-                    &format!("sec_mode {} {mode}", sec.id),
+                    &format!("sec_mode {} {mode}", section_id),
                 )
             })
             .collect();
@@ -1551,14 +2029,14 @@ async fn render_section_modes(state: &Arc<AppState>, sec_id: &str) -> BotReply {
     }
     rows.push(vec![cb_btn(
         tr(ru, "<- Назад", "<- Back"),
-        &format!("sec_view {}", sec.id),
+        &format!("sec_view {}", section_id),
     )]);
 
     BotReply::with_kb(
         format!(
             "<b>{}</b>: {}",
             tr(ru, "Режим секции", "Section Mode"),
-            escape_html(section_display_name(sec))
+            escape_html(section_label.as_str())
         ),
         inline_kb(rows),
     )
@@ -1622,9 +2100,10 @@ fn candidate_section_group_tags(
     clash_proxies: Option<&Value>,
 ) -> Vec<String> {
     let mut candidates = Vec::new();
+    let mut seen = HashSet::new();
     for bal_id in &sec.balancer_refs {
         let tag = format!("bal-{}-{bal_id}", sec.id);
-        if !candidates.contains(&tag) {
+        if seen.insert(tag.clone()) {
             candidates.push(tag);
         }
     }
@@ -1635,12 +2114,12 @@ fn candidate_section_group_tags(
         let prefix = format!("bal-{}-", sec.id);
         let mut matched: Vec<String> = map
             .keys()
-            .filter(|k| k.starts_with(&prefix))
+            .filter(|key| key.starts_with(&prefix))
             .cloned()
             .collect();
         matched.sort();
         for tag in matched {
-            if !candidates.contains(&tag) {
+            if seen.insert(tag.clone()) {
                 candidates.push(tag);
             }
         }
@@ -1650,7 +2129,7 @@ fn candidate_section_group_tags(
         format!("{}-out", sec.id),
         sec.id.clone(),
     ] {
-        if !candidates.contains(&tag) {
+        if seen.insert(tag.clone()) {
             candidates.push(tag);
         }
     }
@@ -1663,6 +2142,7 @@ fn resolve_section_outbounds(
     clash_proxies: Option<&Value>,
 ) -> Vec<String> {
     let mut tags = Vec::new();
+    let mut seen = HashSet::new();
     let sel_name = format!("sel-{}", sec.id);
     let group_candidates = candidate_section_group_tags(sec, clash_proxies);
 
@@ -1673,12 +2153,12 @@ fn resolve_section_outbounds(
         for group_tag in &group_candidates {
             if let Some(arr) = px_map
                 .get(group_tag)
-                .and_then(|g| g.get("all"))
+                .and_then(|group| group.get("all"))
                 .and_then(Value::as_array)
             {
                 for item in arr.iter().filter_map(Value::as_str) {
-                    if !tags.iter().any(|t| t == item) {
-                        tags.push(item.to_string());
+                    if seen.insert(item.to_owned()) {
+                        tags.push(item.to_owned());
                     }
                 }
             }
@@ -1688,62 +2168,63 @@ fn resolve_section_outbounds(
     if let Ok(cfg) = compile_core_config(d)
         && let Some(outbounds) = cfg.get("outbounds").and_then(Value::as_array)
     {
-        for ob in outbounds {
-            let tag = ob.get("tag").and_then(Value::as_str).unwrap_or("");
+        for outbound in outbounds {
+            let tag = outbound.get("tag").and_then(Value::as_str).unwrap_or("");
             if (tag == sel_name
                 || tag == format!("{}-out", sec.id)
                 || tag == sec.id
                 || tag.starts_with(&format!("bal-{}-", sec.id)))
-                && let Some(arr) = ob.get("outbounds").and_then(Value::as_array)
+                && let Some(arr) = outbound.get("outbounds").and_then(Value::as_array)
             {
-                if tag.starts_with(&format!("bal-{}-", sec.id)) && !tags.iter().any(|t| t == tag) {
-                    tags.push(tag.to_string());
+                if tag.starts_with(&format!("bal-{}-", sec.id)) && seen.insert(tag.to_owned()) {
+                    tags.push(tag.to_owned());
                 }
-                for m in arr.iter().filter_map(Value::as_str) {
-                    if !tags.iter().any(|t| t == m) {
-                        tags.push(m.to_string());
+                for member in arr.iter().filter_map(Value::as_str) {
+                    if seen.insert(member.to_owned()) {
+                        tags.push(member.to_owned());
                     }
                 }
             }
         }
     }
 
-    for sref in &sec.outbound_source_refs {
-        if let Some(src) = d
+    for source_ref in &sec.outbound_source_refs {
+        if let Some(source) = d
             .outbound_sources
             .iter()
-            .find(|s| &s.id == sref && s.enabled)
+            .find(|source| &source.id == source_ref && source.enabled)
         {
-            for (tag, out_val, visible) in crate::config_gen::build_source_outbounds(src) {
+            for (tag, outbound, visible) in crate::config_gen::build_source_outbounds(source) {
                 if !visible {
                     continue;
                 }
-                if src.source_type == "subscription" {
-                    let is_ut = out_val.get("type").and_then(Value::as_str) == Some("urltest");
-                    let inc = if is_ut {
+                if source.source_type == "subscription" {
+                    let is_urltest =
+                        outbound.get("type").and_then(Value::as_str) == Some("urltest");
+                    let include = if is_urltest {
                         &[][..]
                     } else {
                         sec.subscription_filter_include_keywords.as_slice()
                     };
                     if !crate::config_gen::subscription_keyword_passes(
                         &tag,
-                        inc,
+                        include,
                         &sec.subscription_filter_exclude_keywords,
                     ) {
                         continue;
                     }
                 }
-                if !tags.contains(&tag) {
+                if seen.insert(tag.clone()) {
                     tags.push(tag);
                 }
             }
         }
     }
 
-    for bal_id in &sec.balancer_refs {
-        let bal_tag = format!("bal-{}-{bal_id}", sec.id);
-        if !tags.contains(&bal_tag) {
-            tags.push(bal_tag);
+    for balancer_id in &sec.balancer_refs {
+        let balancer_tag = format!("bal-{}-{balancer_id}", sec.id);
+        if seen.insert(balancer_tag.clone()) {
+            tags.push(balancer_tag);
         }
     }
 
@@ -1757,13 +2238,13 @@ async fn render_section_nodes(
     page: usize,
     notice: Option<String>,
 ) -> BotReply {
-    let d = Box::new(state.data.read().await.clone());
-    let live = state.live.read().await.clone();
+    let d = Box::new(state.data.read().await.core_config_projection());
+    let core_running = state.live.read().await.core_running;
     let ru = is_ru(&d);
     let Some(sec) = d.sections.iter().find(|s| s.id == sec_id) else {
         return Box::pin(render_sections_list(state, 0, None)).await;
     };
-    let clash_proxies = if live.core_running {
+    let clash_proxies = if core_running {
         Box::pin(core.clash_request("GET", "/proxies", None))
             .await
             .ok()
@@ -1790,8 +2271,14 @@ async fn render_section_nodes(
         }
     }
 
-    let tag_map = crate::ubus_bridge::build_telemetry_tag_display_map(&d);
+    let tag_snapshot = crate::ubus_bridge::telemetry_tag_display_snapshot(&d);
+    let tag_map = crate::ubus_bridge::build_telemetry_tag_display_map_from_snapshot(&tag_snapshot);
+
     let (safe_page, total_pages, start, end) = paginate(nodes.len(), page, PER_PAGE);
+    let page_latencies = {
+        let live = state.live.read().await;
+        snapshot_node_latencies(&live, &nodes[start..end])
+    };
     let mut lines = Vec::new();
     if let Some(n) = notice {
         lines.push(n);
@@ -1803,8 +2290,11 @@ async fn render_section_nodes(
         escape_html(section_display_name(sec))
     ));
     if !active.is_empty() {
-        let active_display =
-            crate::ubus_bridge::resolve_telemetry_tag_display_name(&active, &tag_map, &d);
+        let active_display = crate::ubus_bridge::resolve_telemetry_tag_display_name_from_snapshot(
+            &active,
+            &tag_map,
+            &tag_snapshot,
+        );
         lines.push(format!(
             "{}: <code>{}</code>",
             tr(ru, "Выбран", "Selected"),
@@ -1823,13 +2313,14 @@ async fn render_section_nodes(
             .to_string(),
         );
     } else {
-        for tag in &nodes[start..end] {
+        for (tag, latency_ms) in nodes[start..end].iter().zip(page_latencies) {
             let is_cur = active == *tag;
-            let node_display =
-                crate::ubus_bridge::resolve_telemetry_tag_display_name(tag, &tag_map, &d);
-            let lat = live
-                .node_latencies_ms
-                .get(tag)
+            let node_display = crate::ubus_bridge::resolve_telemetry_tag_display_name_from_snapshot(
+                tag,
+                &tag_map,
+                &tag_snapshot,
+            );
+            let lat = latency_ms
                 .map(|ms| format!(" ({ms} ms)"))
                 .unwrap_or_default();
             let prefix = if is_cur { "[*] " } else { "" };
@@ -1910,9 +2401,18 @@ async fn handle_sec_pick(
                 let _ = switched_via_group;
             }
             let node_display = {
-                let d_snap = state.data.read().await.clone();
-                let tag_map = crate::ubus_bridge::build_telemetry_tag_display_map(&d_snap);
-                crate::ubus_bridge::resolve_telemetry_tag_display_name(tag, &tag_map, &d_snap)
+                let tag_snapshot = {
+                    let store = state.data.read().await;
+                    crate::ubus_bridge::telemetry_tag_display_snapshot(&store)
+                };
+                let tag_map = crate::ubus_bridge::build_telemetry_tag_display_map_from_snapshot(
+                    &tag_snapshot,
+                );
+                crate::ubus_bridge::resolve_telemetry_tag_display_name_from_snapshot(
+                    tag,
+                    &tag_map,
+                    &tag_snapshot,
+                )
             };
             format!(
                 "[OK] {} -> <code>{}</code>",
@@ -1926,32 +2426,44 @@ async fn handle_sec_pick(
 }
 
 async fn render_section_desyncs(state: &Arc<AppState>, sec_id: &str) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
-    let Some(sec) = d.sections.iter().find(|s| s.id == sec_id) else {
+    let snapshot = {
+        let data = state.data.read().await;
+        data.sections
+            .iter()
+            .find(|section| section.id == sec_id)
+            .map(|section| {
+                (
+                    is_ru(&data),
+                    section.id.clone(),
+                    section.desync_preset.clone(),
+                    section_display_name(section).to_string(),
+                )
+            })
+    };
+    let Some((ru, section_id, desync_preset, section_label)) = snapshot else {
         return render_sections_list(state, 0, None).await;
     };
 
     let mut rows = Vec::new();
     for &(key, label_ru, label_en) in DESYNC_PRESETS {
-        let cur = sec.desync_preset == key
-            || (key == "adaptive" && (sec.desync_preset.is_empty() || sec.desync_preset == "auto"));
+        let cur = desync_preset == key
+            || (key == "adaptive" && (desync_preset.is_empty() || desync_preset == "auto"));
         let mark = if cur { "[*] " } else { "" };
         rows.push(vec![cb_btn(
             &format!("{mark}{} ({key})", tr(ru, label_ru, label_en)),
-            &format!("sec_desync {} {key}", sec.id),
+            &format!("sec_desync {} {key}", section_id),
         )]);
     }
     rows.push(vec![cb_btn(
         tr(ru, "<- Назад", "<- Back"),
-        &format!("sec_view {}", sec.id),
+        &format!("sec_view {}", section_id),
     )]);
 
     BotReply::with_kb(
         format!(
             "<b>{}</b> — {}",
             tr(ru, "Пресет Desync", "Desync Preset"),
-            escape_html(section_display_name(sec))
+            escape_html(section_label.as_str())
         ),
         inline_kb(rows),
     )
@@ -1990,16 +2502,47 @@ async fn render_section_conditions(
     page: usize,
     notice: Option<String>,
 ) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
-    let Some(sec) = d.sections.iter().find(|s| s.id == sec_id) else {
+    let snapshot = {
+        let data = state.data.read().await;
+        data.sections
+            .iter()
+            .find(|section| section.id == sec_id)
+            .map(|section| {
+                let linked = section
+                    .condition_refs
+                    .iter()
+                    .filter_map(|condition_id| {
+                        data.conditions
+                            .iter()
+                            .find(|condition| &condition.id == condition_id)
+                    })
+                    .map(|condition| {
+                        (
+                            condition.id.clone(),
+                            condition.enabled,
+                            if condition.name.trim().is_empty() {
+                                condition.id.clone()
+                            } else {
+                                condition.name.trim().to_string()
+                            },
+                            condition.condition_type.clone(),
+                            condition.community_lists.len(),
+                            condition.domains.len() + condition.user_domains.len(),
+                            condition.user_subnets.len(),
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                (
+                    is_ru(&data),
+                    section.id.clone(),
+                    section_display_name(section).to_string(),
+                    linked,
+                )
+            })
+    };
+    let Some((ru, section_id, section_label, linked)) = snapshot else {
         return render_sections_list(state, 0, None).await;
     };
-    let linked: Vec<_> = sec
-        .condition_refs
-        .iter()
-        .filter_map(|cid| d.conditions.iter().find(|c| &c.id == cid))
-        .collect();
 
     let (safe_page, total_pages, start, end) = paginate(linked.len(), page, PER_PAGE);
     let mut lines = Vec::new();
@@ -2010,7 +2553,7 @@ async fn render_section_conditions(
     lines.push(format!(
         "<b>{}</b> — {}",
         tr(ru, "Условия секции", "Section Conditions"),
-        escape_html(section_display_name(sec))
+        escape_html(section_label.as_str())
     ));
 
     let mut rows = Vec::new();
@@ -2024,46 +2567,39 @@ async fn render_section_conditions(
             .to_string(),
         );
     } else {
-        for cond in &linked[start..end] {
-            let cname = if cond.name.trim().is_empty() {
-                cond.id.as_str()
-            } else {
-                cond.name.trim()
-            };
+        for (condition_id, enabled, name, condition_type, list_count, domain_count, subnet_count) in
+            &linked[start..end]
+        {
             lines.push(format!(
                 "{} <b>{}</b> (<code>{}</code>) | L:{} D:{} IP:{}",
-                status_badge(cond.enabled),
-                escape_html(cname),
-                escape_html(&cond.condition_type),
-                cond.community_lists.len(),
-                cond.domains.len() + cond.user_domains.len(),
-                cond.user_subnets.len()
+                status_badge(*enabled),
+                escape_html(name),
+                escape_html(condition_type),
+                list_count,
+                domain_count,
+                subnet_count
             ));
             rows.push(vec![cb_btn(
-                &format!(
-                    "{} {}",
-                    status_badge(cond.enabled),
-                    truncate_label(cname, 24)
-                ),
-                &format!("sec_cond_tog {} {}", sec.id, cond.id),
+                &format!("{} {}", status_badge(*enabled), truncate_label(name, 24)),
+                &format!("sec_cond_tog {} {}", section_id, condition_id),
             )]);
         }
     }
 
     add_pagination_row(
         &mut rows,
-        &format!("sec_conds {}", sec.id),
+        &format!("sec_conds {}", section_id),
         safe_page,
         total_pages,
     );
     rows.push(vec![
         cb_btn(
             tr(ru, "Списки сервисов", "Service Lists"),
-            &format!("sec_lists {} 0", sec.id),
+            &format!("sec_lists {} 0", section_id),
         ),
         cb_btn(
             tr(ru, "<- Секция", "<- Section"),
-            &format!("sec_view {}", sec.id),
+            &format!("sec_view {}", section_id),
         ),
     ]);
 
@@ -2106,13 +2642,23 @@ async fn render_section_lists(
     page: usize,
     notice: Option<String>,
 ) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
-    let Some(sec) = d.sections.iter().find(|s| s.id == sec_id) else {
+    let snapshot = {
+        let data = state.data.read().await;
+        data.sections
+            .iter()
+            .find(|section| section.id == sec_id)
+            .map(|section| {
+                (
+                    is_ru(&data),
+                    section.id.clone(),
+                    section_display_name(section).to_string(),
+                    collect_section_lists(&data, section),
+                )
+            })
+    };
+    let Some((ru, section_id, section_label, active_lists)) = snapshot else {
         return render_sections_list(state, 0, None).await;
     };
-
-    let active_lists = collect_section_lists(&d, sec);
     let mut catalog: Vec<String> = COMMUNITY_LIST_CATALOG
         .iter()
         .map(|s| (*s).to_string())
@@ -2132,7 +2678,7 @@ async fn render_section_lists(
     lines.push(format!(
         "<b>{}</b> — {}",
         tr(ru, "Списки сервисов", "Service Lists"),
-        escape_html(section_display_name(sec))
+        escape_html(section_label.as_str())
     ));
     lines.push(format!(
         "{}: {}",
@@ -2152,7 +2698,7 @@ async fn render_section_lists(
                 let on = active_lists.contains(item);
                 cb_btn(
                     &format!("{} {item}", status_badge(on)),
-                    &format!("sec_list_tog {} {item}", sec.id),
+                    &format!("sec_list_tog {} {item}", section_id),
                 )
             })
             .collect();
@@ -2161,13 +2707,13 @@ async fn render_section_lists(
 
     add_pagination_row(
         &mut rows,
-        &format!("sec_lists {}", sec.id),
+        &format!("sec_lists {}", section_id),
         safe_page,
         total_pages,
     );
     rows.push(vec![cb_btn(
         tr(ru, "<- Секция", "<- Section"),
-        &format!("sec_view {}", sec.id),
+        &format!("sec_view {}", section_id),
     )]);
 
     BotReply::with_kb(lines.join("\n"), inline_kb(rows))
@@ -2250,14 +2796,16 @@ async fn prompt_section_input(
     sec_id: &str,
     mode: SectionPromptMode,
 ) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
-    let sec_label = d
-        .sections
-        .iter()
-        .find(|s| s.id == sec_id)
-        .map(|s| escape_html(section_display_name(s)))
-        .unwrap_or_else(|| escape_html(sec_id));
+    let (ru, sec_label) = {
+        let data = state.data.read().await;
+        let sec_label = data
+            .sections
+            .iter()
+            .find(|section| section.id == sec_id)
+            .map(|section| escape_html(section_display_name(section)))
+            .unwrap_or_else(|| escape_html(sec_id));
+        (is_ru(&data), sec_label)
+    };
 
     let (kind, msg) = match mode {
         SectionPromptMode::AddDomain => (
@@ -2640,17 +3188,23 @@ async fn handle_update_fptn_prompt(
 }
 
 async fn prompt_source_fptn_input(chat_id: i64, state: &Arc<AppState>, src_id: &str) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
-    let label = d
-        .outbound_sources
-        .iter()
-        .find(|s| s.id == src_id)
-        .map(|s| {
-            let n = s.name.trim();
-            if n.is_empty() { s.id.as_str() } else { n }
-        })
-        .unwrap_or(src_id);
+    let (ru, label) = {
+        let data = state.data.read().await;
+        let label = data
+            .outbound_sources
+            .iter()
+            .find(|source| source.id == src_id)
+            .map(|source| {
+                let name = source.name.trim();
+                if name.is_empty() {
+                    source.id.clone()
+                } else {
+                    name.to_owned()
+                }
+            })
+            .unwrap_or_else(|| src_id.to_owned());
+        (is_ru(&data), label)
+    };
 
     set_chat_prompt(
         chat_id,
@@ -2665,7 +3219,7 @@ async fn prompt_source_fptn_input(chat_id: i64, state: &Arc<AppState>, src_id: &
     BotReply::with_kb(
         format!(
             "<b>{}</b>\n\n{}",
-            escape_html(label),
+            escape_html(&label),
             tr(
                 ru,
                 "Отправьте новый токен доступа FPTN (<code>fptn://...</code>, <code>fptnb://...</code>, <code>fptn:...</code>, JSON или <code>.fptn</code>-файл).\nОтмена: /cancel",
@@ -2743,10 +3297,25 @@ async fn render_sources_list(
     page: usize,
     notice: Option<String>,
 ) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
+    let (ru, safe_page, total_pages, enabled_count, total_count, source_entries) = {
+        let d = state.data.read().await;
+        let (safe_page, total_pages, start, end) =
+            paginate(d.outbound_sources.len(), page, PER_PAGE);
+        let source_entries = d.outbound_sources[start..end]
+            .iter()
+            .map(OutboundSourceListEntry::from)
+            .collect::<Vec<_>>();
 
-    let (safe_page, total_pages, start, end) = paginate(d.outbound_sources.len(), page, PER_PAGE);
+        (
+            is_ru(&d),
+            safe_page,
+            total_pages,
+            d.outbound_sources.iter().filter(|src| src.enabled).count(),
+            d.outbound_sources.len(),
+            source_entries,
+        )
+    };
+
     let mut lines = Vec::new();
     if let Some(n) = notice {
         lines.push(n);
@@ -2755,12 +3324,12 @@ async fn render_sources_list(
     lines.push(format!(
         "<b>{}</b> ({}/{})",
         tr(ru, "Источники и подписки", "Outbound Sources"),
-        d.outbound_sources.iter().filter(|s| s.enabled).count(),
-        d.outbound_sources.len()
+        enabled_count,
+        total_count
     ));
 
     let mut rows = Vec::new();
-    if d.outbound_sources.is_empty() {
+    if total_count == 0 {
         lines.push(
             tr(
                 ru,
@@ -2770,30 +3339,16 @@ async fn render_sources_list(
             .to_string(),
         );
     } else {
-        for src in &d.outbound_sources[start..end] {
-            let sname = if src.name.trim().is_empty() {
-                src.id.as_str()
-            } else {
-                src.name.trim()
-            };
-            let nodes_cnt = if !src.cached_nodes.is_empty() {
-                src.cached_nodes.len()
-            } else {
-                src.proxy_links.len()
-            };
-            let quota_str = if src.sub_total_bytes > 0 {
-                let used = src.sub_upload_bytes.saturating_add(src.sub_download_bytes);
-                format!(" | {}/{}", fmt_bytes(used), fmt_bytes(src.sub_total_bytes))
-            } else {
-                String::new()
-            };
+        for src in source_entries {
+            let sname = src.display_name();
+            let quota_str = src.quota_label();
             lines.push(format!(
                 "{} <b>{}</b> (<code>{}</code>) | {}: {}{}",
                 status_badge(src.enabled),
                 escape_html(sname),
                 escape_html(&src.source_type),
                 tr(ru, "узлов", "nodes"),
-                nodes_cnt,
+                src.node_count,
                 quota_str
             ));
             rows.push(vec![
@@ -2830,40 +3385,169 @@ async fn render_sources_list(
     BotReply::with_kb(lines.join("\n"), inline_kb(rows))
 }
 
-fn collect_all_source_node_tags(d: &RouterStoreData) -> Vec<String> {
+struct SourceTagInputSnapshot {
+    id: String,
+    cached_tags: Vec<String>,
+    proxy_links: Vec<String>,
+    is_fptn: bool,
+    fptn_access_token: String,
+    fptn_sni: String,
+    sni: String,
+    fptn_bypass_method: String,
+    fptn_preferred_server: String,
+}
+
+struct SourceDetailViewSnapshot {
+    id: String,
+    enabled: bool,
+    name: String,
+    source_type: String,
+    subscription_hosts: Vec<String>,
+    sub_upload_bytes: u64,
+    sub_download_bytes: u64,
+    sub_total_bytes: u64,
+    sub_last_error: String,
+    warp_ipv4: String,
+    wg_endpoint: String,
+}
+
+impl From<&OutboundSource> for SourceDetailViewSnapshot {
+    fn from(source: &OutboundSource) -> Self {
+        Self {
+            id: source.id.clone(),
+            enabled: source.enabled,
+            name: source.name.clone(),
+            source_type: source.source_type.clone(),
+            subscription_hosts: source
+                .subscription_urls
+                .iter()
+                .map(|url| sanitize_url_host(url))
+                .collect(),
+            sub_upload_bytes: source.sub_upload_bytes,
+            sub_download_bytes: source.sub_download_bytes,
+            sub_total_bytes: source.sub_total_bytes,
+            sub_last_error: source.sub_last_error.clone(),
+            warp_ipv4: source.warp_ipv4.clone(),
+            wg_endpoint: source.wg_endpoint.clone(),
+        }
+    }
+}
+
+fn source_tag_inputs_from_store(data: &RouterStoreData) -> Vec<SourceTagInputSnapshot> {
+    data.outbound_sources
+        .iter()
+        .map(|source| {
+            let is_fptn = source.source_type == "fptn";
+            SourceTagInputSnapshot {
+                id: source.id.clone(),
+                cached_tags: source
+                    .cached_nodes
+                    .iter()
+                    .map(|node| node.tag.clone())
+                    .collect(),
+                proxy_links: source.proxy_links.clone(),
+                is_fptn,
+                fptn_access_token: if is_fptn {
+                    source.fptn_access_token.clone()
+                } else {
+                    String::new()
+                },
+                fptn_sni: if is_fptn {
+                    source.fptn_sni.clone()
+                } else {
+                    String::new()
+                },
+                sni: if is_fptn {
+                    source.sni.clone()
+                } else {
+                    String::new()
+                },
+                fptn_bypass_method: if is_fptn {
+                    source.fptn_bypass_method.clone()
+                } else {
+                    String::new()
+                },
+                fptn_preferred_server: if is_fptn {
+                    source.fptn_preferred_server.clone()
+                } else {
+                    String::new()
+                },
+            }
+        })
+        .collect()
+}
+
+fn collect_source_node_tags_for_view(source: &SourceTagInputSnapshot) -> Vec<String> {
+    let mut tags = source.cached_tags.clone();
+    let mut seen: HashSet<String> = tags.iter().cloned().collect();
+
+    for (idx, link) in source.proxy_links.iter().enumerate() {
+        if let Some(node) = parse_proxy_uri(link, idx)
+            && seen.insert(node.tag.clone())
+        {
+            tags.push(node.tag);
+        }
+    }
+
+    if source.is_fptn && !source.fptn_access_token.trim().is_empty() {
+        let sni = if !source.fptn_sni.trim().is_empty() {
+            source.fptn_sni.trim()
+        } else {
+            source.sni.trim()
+        };
+        for (tag, _) in expand_fptn_token_outbounds(
+            &format!("fptn-{}", source.id),
+            &source.fptn_access_token,
+            sni,
+            source.fptn_bypass_method.trim(),
+            source.fptn_preferred_server.trim(),
+        ) {
+            if seen.insert(tag.clone()) {
+                tags.push(tag);
+            }
+        }
+    }
+
+    tags
+}
+
+fn collect_all_source_node_tags_from_inputs(inputs: &[SourceTagInputSnapshot]) -> Vec<String> {
     let mut tags = Vec::new();
-    for src in &d.outbound_sources {
-        for n in &src.cached_nodes {
-            if !tags.contains(&n.tag) {
-                tags.push(n.tag.clone());
+    let mut seen = HashSet::new();
+
+    for source in inputs {
+        for tag in &source.cached_tags {
+            if seen.insert(tag.clone()) {
+                tags.push(tag.clone());
             }
         }
-        for (idx, link) in src.proxy_links.iter().enumerate() {
-            if let Some(n) = parse_proxy_uri(link, idx)
-                && !tags.contains(&n.tag)
+        for (idx, link) in source.proxy_links.iter().enumerate() {
+            if let Some(node) = parse_proxy_uri(link, idx)
+                && seen.insert(node.tag.clone())
             {
-                tags.push(n.tag);
+                tags.push(node.tag);
             }
         }
-        if src.source_type == "fptn" && !src.fptn_access_token.trim().is_empty() {
-            let sni_val = if !src.fptn_sni.trim().is_empty() {
-                src.fptn_sni.trim()
+        if source.is_fptn && !source.fptn_access_token.trim().is_empty() {
+            let sni = if !source.fptn_sni.trim().is_empty() {
+                source.fptn_sni.trim()
             } else {
-                src.sni.trim()
+                source.sni.trim()
             };
             for (tag, _) in expand_fptn_token_outbounds(
-                &format!("fptn-{}", src.id),
-                &src.fptn_access_token,
-                sni_val,
-                src.fptn_bypass_method.trim(),
-                src.fptn_preferred_server.trim(),
+                &format!("fptn-{}", source.id),
+                &source.fptn_access_token,
+                sni,
+                source.fptn_bypass_method.trim(),
+                source.fptn_preferred_server.trim(),
             ) {
-                if !tags.contains(&tag) {
+                if seen.insert(tag.clone()) {
                     tags.push(tag);
                 }
             }
         }
     }
+
     tags
 }
 
@@ -2873,11 +3557,26 @@ async fn render_source_view(
     page: usize,
     notice: Option<String>,
 ) -> BotReply {
-    let d = state.data.read().await.clone();
-    let live = state.live.read().await.clone();
-    let ru = is_ru(&d);
-
-    let Some(src) = d.outbound_sources.iter().find(|s| s.id == src_id) else {
+    let (ru, core_bin_path, src, tag_inputs) = {
+        let data = state.data.read().await;
+        let src = data
+            .outbound_sources
+            .iter()
+            .find(|source| source.id == src_id)
+            .map(SourceDetailViewSnapshot::from);
+        let tag_inputs = if src.is_some() {
+            source_tag_inputs_from_store(&data)
+        } else {
+            Vec::new()
+        };
+        (
+            is_ru(&data),
+            data.settings.core_bin_path.clone(),
+            src,
+            tag_inputs,
+        )
+    };
+    let Some(src) = src else {
         return render_sources_list(
             state,
             0,
@@ -2885,6 +3584,16 @@ async fn render_source_view(
         )
         .await;
     };
+    let all_tags = collect_all_source_node_tags_from_inputs(&tag_inputs);
+    let Some(source_input) = tag_inputs.iter().find(|source| source.id == src.id) else {
+        return render_sources_list(
+            state,
+            0,
+            Some(tr(ru, "[ERR] Источник не найден", "[ERR] Source not found").to_string()),
+        )
+        .await;
+    };
+    let src_nodes = collect_source_node_tags_for_view(source_input);
 
     let sname = if src.name.trim().is_empty() {
         src.id.as_str()
@@ -2905,16 +3614,11 @@ async fn render_source_view(
         tr(ru, "Тип", "Type"),
         escape_html(&src.source_type)
     ));
-    if !src.subscription_urls.is_empty() {
-        let hosts: Vec<String> = src
-            .subscription_urls
-            .iter()
-            .map(|u| sanitize_url_host(u))
-            .collect();
+    if !src.subscription_hosts.is_empty() {
         lines.push(format!(
             "URL ({}): <code>{}</code>",
-            hosts.len(),
-            escape_html(&hosts.join(", "))
+            src.subscription_hosts.len(),
+            escape_html(&src.subscription_hosts.join(", "))
         ));
     }
     if src.sub_total_bytes > 0 {
@@ -2940,49 +3644,21 @@ async fn render_source_view(
             escape_html(&src.wg_endpoint)
         ));
     }
-    if src.source_type == "fptn" {
-        let token_state = if src.fptn_access_token.trim().is_empty() {
+    if source_input.is_fptn {
+        let token_state = if source_input.fptn_access_token.trim().is_empty() {
             tr(ru, "[не задан]", "[not set]").to_string()
-        } else if let Some(dec) = decode_fptn_token_json_with_core_bin(
-            &src.fptn_access_token,
-            Some(&d.settings.core_bin_path),
+        } else if let Some(decoded) = decode_fptn_token_json_with_core_bin(
+            &source_input.fptn_access_token,
+            Some(&core_bin_path),
         ) {
-            let srv_cnt = count_fptn_token_servers(&dec);
-            format!("[OK] ({srv_cnt} {})", tr(ru, "серв.", "servers"))
+            let server_count = count_fptn_token_servers(&decoded);
+            format!("[OK] ({server_count} {})", tr(ru, "серв.", "servers"))
         } else {
             "[configured]".to_string()
         };
         lines.push(format!("FPTN Token: {token_state}"));
     }
 
-    let mut src_nodes: Vec<String> = src.cached_nodes.iter().map(|n| n.tag.clone()).collect();
-    for (idx, link) in src.proxy_links.iter().enumerate() {
-        if let Some(n) = parse_proxy_uri(link, idx)
-            && !src_nodes.contains(&n.tag)
-        {
-            src_nodes.push(n.tag);
-        }
-    }
-    if src.source_type == "fptn" && !src.fptn_access_token.trim().is_empty() {
-        let sni_val = if !src.fptn_sni.trim().is_empty() {
-            src.fptn_sni.trim()
-        } else {
-            src.sni.trim()
-        };
-        for (tag, _) in expand_fptn_token_outbounds(
-            &format!("fptn-{}", src.id),
-            &src.fptn_access_token,
-            sni_val,
-            src.fptn_bypass_method.trim(),
-            src.fptn_preferred_server.trim(),
-        ) {
-            if !src_nodes.contains(&tag) {
-                src_nodes.push(tag);
-            }
-        }
-    }
-
-    let all_tags = collect_all_source_node_tags(&d);
     let mut rows = Vec::new();
     let mut action_row = vec![cb_btn(
         if src.enabled {
@@ -3008,22 +3684,31 @@ async fn render_source_view(
 
     if !src_nodes.is_empty() {
         let (safe_page, total_pages, start, end) = paginate(src_nodes.len(), page, PER_PAGE);
+        let page_tags = &src_nodes[start..end];
+        let page_latencies = {
+            let live = state.live.read().await;
+            snapshot_node_latencies(&live, page_tags)
+        };
+        let all_tag_indexes: HashMap<&str, usize> = all_tags
+            .iter()
+            .enumerate()
+            .map(|(index, tag)| (tag.as_str(), index))
+            .collect();
+
         lines.push(format!(
             "\n<b>{} ({}):</b>",
             tr(ru, "Узлы", "Nodes"),
             src_nodes.len()
         ));
-        for tag in &src_nodes[start..end] {
-            let lat = live
-                .node_latencies_ms
-                .get(tag)
+        for (tag, latency_ms) in page_tags.iter().zip(page_latencies) {
+            let latency = latency_ms
                 .map(|ms| format!(" ({ms} ms)"))
                 .unwrap_or_default();
-            lines.push(format!("- <code>{}</code>{lat}", escape_html(tag)));
-            if let Some(global_idx) = all_tags.iter().position(|t| t == tag) {
+            lines.push(format!("- <code>{}</code>{latency}", escape_html(tag)));
+            if let Some(global_idx) = all_tag_indexes.get(tag.as_str()) {
                 rows.push(vec![cb_btn(
-                    &format!("Exit IP: {}{lat}", truncate_label(tag, 20)),
-                    &format!("src_exit {global_idx}"),
+                    &format!("Exit IP: {}{latency}", truncate_label(tag, 20)),
+                    &format!("src_exit {}", global_idx),
                 )]);
             }
         }
@@ -3077,20 +3762,23 @@ async fn handle_src_toggle(
 }
 
 async fn render_source_delete_confirm(state: &Arc<AppState>, src_id: &str) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
-    let label = d
-        .outbound_sources
-        .iter()
-        .find(|s| s.id == src_id)
-        .map(|s| {
-            if s.name.is_empty() {
-                s.id.as_str()
-            } else {
-                s.name.as_str()
-            }
-        })
-        .unwrap_or(src_id);
+    let (ru, label) = {
+        let data = state.data.read().await;
+        let label = data
+            .outbound_sources
+            .iter()
+            .find(|source| source.id == src_id)
+            .map(|source| {
+                if source.name.is_empty() {
+                    source.id.as_str()
+                } else {
+                    source.name.as_str()
+                }
+            })
+            .unwrap_or(src_id)
+            .to_string();
+        (is_ru(&data), label)
+    };
 
     let kb = inline_kb(vec![vec![
         cb_btn(
@@ -3105,7 +3793,7 @@ async fn render_source_delete_confirm(state: &Arc<AppState>, src_id: &str) -> Bo
             "<b>{}</b>\n\n{} <code>{}</code>?",
             tr(ru, "Удаление источника", "Delete Source"),
             tr(ru, "Удалить источник", "Delete source"),
-            escape_html(label)
+            escape_html(&label)
         ),
         kb,
     )
@@ -3190,8 +3878,7 @@ async fn handle_src_warp(state: &Arc<AppState>, core: &Arc<CoreManager>) -> BotR
 
 async fn handle_ping_all(state: &Arc<AppState>, core: &Arc<CoreManager>) -> BotReply {
     let results = Box::pin(core.probe_all_nodes_rtt()).await;
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
+    let ru = current_is_ru(state).await;
 
     let mut entries: Vec<(String, u32)> = results.into_iter().collect();
     entries.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
@@ -3235,12 +3922,14 @@ async fn handle_src_exit(
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
 ) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
-    let all_tags = collect_all_source_node_tags(&d);
+    let (ru, tag_inputs) = {
+        let data = state.data.read().await;
+        (is_ru(&data), source_tag_inputs_from_store(&data))
+    };
+    let all_tags = collect_all_source_node_tags_from_inputs(&tag_inputs);
     let tag = if let Ok(idx) = idx_or_tag.parse::<usize>() {
         match all_tags.get(idx) {
-            Some(t) => t.clone(),
+            Some(tag) => tag.clone(),
             None => {
                 return render_sources_list(
                     state,
@@ -3282,7 +3971,6 @@ async fn handle_src_exit(
     if !err.is_empty() {
         msg.push_str(&format!("\n[!] {}", escape_html(err)));
     }
-
     let kb = inline_kb(vec![vec![
         cb_btn(tr(ru, "<- Источники", "<- Sources"), "src_list 0"),
         cb_btn(tr(ru, "Меню", "Menu"), "menu"),
@@ -3521,14 +4209,14 @@ async fn handle_import_subscription_or_uri(
 // =========================================================================
 
 fn resolve_public_host_override<'a>(
-    d: &'a RouterStoreData,
-    srv: &'a InboundServer,
+    srv: &InboundServer,
+    subscription_host: &'a str,
     wan_ip: &'a str,
 ) -> Option<&'a str> {
     if !srv.public_host.trim().is_empty() {
         None
-    } else if !d.settings.server_subscription_host.trim().is_empty() {
-        Some(d.settings.server_subscription_host.trim())
+    } else if !subscription_host.trim().is_empty() {
+        Some(subscription_host.trim())
     } else if !wan_ip.trim().is_empty() {
         Some(wan_ip.trim())
     } else {
@@ -3541,10 +4229,24 @@ async fn render_servers_list(
     page: usize,
     notice: Option<String>,
 ) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
+    let (ru, safe_page, total_pages, enabled_count, total_count, server_entries) = {
+        let d = state.data.read().await;
+        let (safe_page, total_pages, start, end) = paginate(d.servers.len(), page, PER_PAGE);
+        let server_entries = d.servers[start..end]
+            .iter()
+            .map(InboundServerListEntry::from)
+            .collect::<Vec<_>>();
 
-    let (safe_page, total_pages, start, end) = paginate(d.servers.len(), page, PER_PAGE);
+        (
+            is_ru(&d),
+            safe_page,
+            total_pages,
+            d.servers.iter().filter(|srv| srv.enabled).count(),
+            d.servers.len(),
+            server_entries,
+        )
+    };
+
     let mut lines = Vec::new();
     if let Some(n) = notice {
         lines.push(n);
@@ -3553,20 +4255,16 @@ async fn render_servers_list(
     lines.push(format!(
         "<b>{}</b> ({}/{})",
         tr(ru, "Входящие VPN-серверы", "Inbound VPN Servers"),
-        d.servers.iter().filter(|s| s.enabled).count(),
-        d.servers.len()
+        enabled_count,
+        total_count
     ));
 
     let mut rows = Vec::new();
-    if d.servers.is_empty() {
+    if total_count == 0 {
         lines.push(tr(ru, "Серверов пока нет.", "No inbound servers configured.").to_string());
     } else {
-        for srv in &d.servers[start..end] {
-            let label = if srv.label.trim().is_empty() {
-                srv.id.as_str()
-            } else {
-                srv.label.trim()
-            };
+        for srv in server_entries {
+            let label = srv.display_name();
             lines.push(format!(
                 "{} <b>{}</b> | <code>{}</code> :{} | {}: {}",
                 status_badge(srv.enabled),
@@ -3574,7 +4272,7 @@ async fn render_servers_list(
                 escape_html(&srv.protocol),
                 srv.listen_port,
                 tr(ru, "клиенты", "clients"),
-                srv.clients.len()
+                srv.client_count
             ));
             rows.push(vec![
                 cb_btn(
@@ -3609,10 +4307,18 @@ async fn render_server_view(
     srv_id: &str,
     notice: Option<String>,
 ) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
+    let (ru, server) = {
+        let data = state.data.read().await;
+        (
+            is_ru(&data),
+            data.servers
+                .iter()
+                .find(|server| server.id == srv_id)
+                .map(ServerDetailViewSnapshot::from),
+        )
+    };
 
-    let Some(srv) = d.servers.iter().find(|s| s.id == srv_id) else {
+    let Some(server) = server else {
         return render_servers_list(
             state,
             0,
@@ -3621,77 +4327,64 @@ async fn render_server_view(
         .await;
     };
 
-    let label = if srv.label.trim().is_empty() {
-        srv.id.as_str()
-    } else {
-        srv.label.trim()
-    };
     let mut lines = Vec::new();
     if let Some(n) = notice {
         lines.push(n);
         lines.push(String::new());
     }
-    lines.push(format!("<b>{}</b>", escape_html(label)));
+    lines.push(format!("<b>{}</b>", escape_html(server.display_name())));
     lines.push(format!(
         "ID: <code>{}</code> | {}",
-        escape_html(&srv.id),
-        status_badge(srv.enabled)
+        escape_html(&server.id),
+        status_badge(server.enabled)
     ));
     lines.push(format!(
         "{}: <code>{}</code> | {}: <code>{}</code> | {}: <code>{}</code>",
         tr(ru, "Протокол", "Protocol"),
-        escape_html(&srv.protocol),
+        escape_html(&server.protocol),
         tr(ru, "Порт", "Port"),
-        srv.listen_port,
+        server.listen_port,
         tr(ru, "Защита", "Security"),
-        escape_html(if srv.security.is_empty() {
-            "none"
-        } else {
-            &srv.security
-        })
+        escape_html(server.security_label())
     ));
-    if !srv.public_host.is_empty() {
+    if !server.public_host.is_empty() {
         lines.push(format!(
             "Host: <code>{}</code>",
-            escape_html(&srv.public_host)
+            escape_html(&server.public_host)
         ));
     }
     lines.push(format!(
         "{}: <code>{}</code> | {}: {}",
         tr(ru, "Маршрутизация", "Routing"),
-        escape_html(if srv.routing_mode.is_empty() {
-            "rules"
-        } else {
-            &srv.routing_mode
-        }),
+        escape_html(server.routing_mode_label()),
         tr(ru, "Клиенты", "Clients"),
-        srv.clients.len()
+        server.client_count
     ));
 
     let mut rows = vec![vec![
         cb_btn(
-            if srv.enabled {
+            if server.enabled {
                 tr(ru, "Выключить", "Disable")
             } else {
                 tr(ru, "Включить", "Enable")
             },
-            &format!("srv_tog {}", srv.id),
+            &format!("srv_tog {}", server.id),
         ),
         cb_btn(
             tr(ru, "Share URI", "Share URI"),
-            &format!("srv_uri {}", srv.id),
+            &format!("srv_uri {}", server.id),
         ),
     ]];
-    if srv.protocol == "awg" || srv.protocol == "wireguard" {
+    if server.protocol == "awg" || server.protocol == "wireguard" {
         rows.push(vec![cb_btn(
             tr(ru, "Скачать .conf", "Download .conf"),
-            &format!("srv_wg {}", srv.id),
+            &format!("srv_wg {}", server.id),
         )]);
     }
     rows.push(vec![
         cb_btn(
-            &format!("{} ({})", tr(ru, "Клиенты", "Clients"), srv.clients.len()),
-            &format!("srv_clients {} 0", srv.id),
+            &format!("{} ({})", tr(ru, "Клиенты", "Clients"), server.client_count),
+            &format!("srv_clients {} 0", server.id),
         ),
         cb_btn(tr(ru, "<- Серверы", "<- Servers"), "srv_list 0"),
     ]);
@@ -3728,14 +4421,25 @@ async fn handle_srv_toggle(
 }
 
 async fn handle_srv_uri(srv_id: &str, state: &Arc<AppState>) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
-    let Some(srv) = d.servers.iter().find(|s| s.id == srv_id) else {
+    let snapshot = {
+        let data = state.data.read().await;
+        data.servers
+            .iter()
+            .find(|server| server.id == srv_id)
+            .map(|server| {
+                (
+                    is_ru(&data),
+                    server.clone(),
+                    data.settings.server_subscription_host.clone(),
+                )
+            })
+    };
+    let Some((ru, srv, subscription_host)) = snapshot else {
         return render_servers_list(state, 0, None).await;
     };
     let (_lan, wan_ip) = detect_router_ips();
-    let host_ov = resolve_public_host_override(&d, srv, &wan_ip);
-    let uri = build_server_share_uri(srv, host_ov);
+    let host_ov = resolve_public_host_override(&srv, &subscription_host, &wan_ip);
+    let uri = build_server_share_uri(&srv, host_ov);
 
     let kb = inline_kb(vec![vec![
         cb_btn(
@@ -3756,14 +4460,25 @@ async fn handle_srv_uri(srv_id: &str, state: &Arc<AppState>) -> BotReply {
 }
 
 async fn handle_srv_wg(srv_id: &str, state: &Arc<AppState>) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
-    let Some(srv) = d.servers.iter().find(|s| s.id == srv_id) else {
+    let snapshot = {
+        let data = state.data.read().await;
+        data.servers
+            .iter()
+            .find(|server| server.id == srv_id)
+            .map(|server| {
+                (
+                    is_ru(&data),
+                    server.clone(),
+                    data.settings.server_subscription_host.clone(),
+                )
+            })
+    };
+    let Some((ru, srv, subscription_host)) = snapshot else {
         return render_servers_list(state, 0, None).await;
     };
     let (_lan, wan_ip) = detect_router_ips();
-    let host_ov = resolve_public_host_override(&d, srv, &wan_ip);
-    let conf = build_server_wg_conf(srv, host_ov);
+    let host_ov = resolve_public_host_override(&srv, &subscription_host, &wan_ip);
+    let conf = build_server_wg_conf(&srv, host_ov);
     let safe_name: String = srv
         .id
         .chars()
@@ -3795,9 +4510,20 @@ async fn handle_srv_wg(srv_id: &str, state: &Arc<AppState>) -> BotReply {
 }
 
 async fn handle_srv_sub(state: &Arc<AppState>) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
-    let enabled_cnt = d.servers.iter().filter(|s| s.enabled).count();
+    let (ru, servers, subscription_host, subscription_format) = {
+        let data = state.data.read().await;
+        (
+            is_ru(&data),
+            data.servers
+                .iter()
+                .filter(|server| server.enabled)
+                .cloned()
+                .collect::<Vec<_>>(),
+            data.settings.server_subscription_host.clone(),
+            data.settings.server_subscription_format.clone(),
+        )
+    };
+    let enabled_cnt = servers.len();
     if enabled_cnt == 0 {
         return render_servers_list(
             state,
@@ -3815,15 +4541,16 @@ async fn handle_srv_sub(state: &Arc<AppState>) -> BotReply {
     }
 
     let (_lan, wan_ip) = detect_router_ips();
-    let host_ov = (!d.settings.server_subscription_host.trim().is_empty())
-        .then_some(d.settings.server_subscription_host.trim())
+    let host_ov = (!subscription_host.trim().is_empty())
+        .then_some(subscription_host.trim())
         .or((!wan_ip.trim().is_empty()).then_some(wan_ip.as_str()));
-    let fmt = if d.settings.server_subscription_format.trim().is_empty() {
+    let fmt = if subscription_format.trim().is_empty() {
         "plain"
     } else {
-        d.settings.server_subscription_format.trim()
+        subscription_format.trim()
     };
-    let payload = build_router_subscription_payload(&d, host_ov, fmt);
+    let payload =
+        build_router_subscription_payload_from_snapshot(&servers, &subscription_host, host_ov, fmt);
     let kb = inline_kb(vec![vec![cb_btn(
         tr(ru, "<- Серверы", "<- Servers"),
         "srv_list 0",
@@ -4052,13 +4779,17 @@ async fn render_server_clients(
     page: usize,
     notice: Option<String>,
 ) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
-    let Some(srv) = d.servers.iter().find(|s| s.id == srv_id) else {
+    let snapshot = {
+        let data = state.data.read().await;
+        data.servers
+            .iter()
+            .find(|server| server.id == srv_id)
+            .map(|server| ServerClientsViewSnapshot::from_server(server, page, is_ru(&data)))
+    };
+    let Some(snapshot) = snapshot else {
         return render_servers_list(state, 0, None).await;
     };
 
-    let (safe_page, total_pages, start, end) = paginate(srv.clients.len(), page, PER_PAGE);
     let mut lines = Vec::new();
     if let Some(n) = notice {
         lines.push(n);
@@ -4066,61 +4797,51 @@ async fn render_server_clients(
     }
     lines.push(format!(
         "<b>{}</b> — {} ({})",
-        tr(ru, "Клиенты сервера", "Server Clients"),
-        escape_html(&srv.label),
-        srv.clients.len()
+        tr(snapshot.ru, "Клиенты сервера", "Server Clients"),
+        escape_html(&snapshot.server_label),
+        snapshot.client_count
     ));
 
     let mut rows = Vec::new();
-    if srv.clients.is_empty() {
+    if snapshot.client_count == 0 {
         lines.push(
             tr(
-                ru,
+                snapshot.ru,
                 "Отдельных клиентских записей нет (используются общие ключи сервера).",
                 "No individual client entries (shared server credentials in use).",
             )
             .to_string(),
         );
     } else {
-        for (offset, cli) in srv.clients[start..end].iter().enumerate() {
-            let idx = start + offset;
-            let cname = if cli.name.trim().is_empty() {
-                if cli.id.trim().is_empty() {
-                    "client"
-                } else {
-                    cli.id.trim()
-                }
-            } else {
-                cli.name.trim()
-            };
+        for client in &snapshot.clients {
             lines.push(format!(
                 "#{} {} <b>{}</b> | TX {} / RX {}",
-                idx + 1,
-                status_badge(cli.enabled),
-                escape_html(cname),
-                fmt_bytes(cli.up),
-                fmt_bytes(cli.down)
+                client.index + 1,
+                status_badge(client.enabled),
+                escape_html(&client.display_name),
+                fmt_bytes(client.up),
+                fmt_bytes(client.down)
             ));
             rows.push(vec![cb_btn(
                 &format!(
                     "{} {}",
-                    status_badge(cli.enabled),
-                    truncate_label(cname, 24)
+                    status_badge(client.enabled),
+                    truncate_label(&client.display_name, 24)
                 ),
-                &format!("srv_client_tog {} {idx}", srv.id),
+                &format!("srv_client_tog {} {}", snapshot.server_id, client.index),
             )]);
         }
     }
 
     add_pagination_row(
         &mut rows,
-        &format!("srv_clients {}", srv.id),
-        safe_page,
-        total_pages,
+        &format!("srv_clients {}", snapshot.server_id),
+        snapshot.safe_page,
+        snapshot.total_pages,
     );
     rows.push(vec![cb_btn(
-        tr(ru, "<- Сервер", "<- Server"),
-        &format!("srv_view {}", srv.id),
+        tr(snapshot.ru, "<- Сервер", "<- Server"),
+        &format!("srv_view {}", snapshot.server_id),
     )]);
 
     BotReply::with_kb(lines.join("\n"), inline_kb(rows))
@@ -4175,50 +4896,310 @@ async fn handle_srv_client_toggle(
 // 6. LAN Devices, WoL, Parental, Guest Wi-Fi & Schedules
 // =========================================================================
 
-fn collect_devices(d: &RouterStoreData, live: &LiveTelemetry) -> Vec<LanDevice> {
-    let mut devices = if !live.lan_devices.is_empty() {
-        live.lan_devices.clone()
-    } else {
-        discover_lan_devices()
-    };
-
-    for (ip, meta) in &d.device_registry {
-        if !devices.iter().any(|dev| dev.ip == *ip) {
-            devices.push(LanDevice {
-                ip: ip.clone(),
-                mac: meta.mac.clone(),
-                custom_name: meta.custom_name.clone(),
-                note: meta.note.clone(),
-                static_lease: meta.static_lease,
-                interface: "br-lan".to_string(),
-                ..Default::default()
-            });
-        }
-    }
-
-    for dev in &mut devices {
-        if let Some(meta) = d.device_registry.get(&dev.ip) {
-            if !meta.custom_name.is_empty() {
-                dev.custom_name = meta.custom_name.clone();
-            }
-            if dev.mac.is_empty() && !meta.mac.is_empty() {
-                dev.mac = meta.mac.clone();
-            }
-            dev.static_lease = meta.static_lease;
-        }
-        dev.routed_section = d
-            .sections
-            .iter()
-            .find(|s| s.fully_routed_ips.contains(&dev.ip))
-            .map(|s| s.id.clone())
-            .unwrap_or_default();
-    }
-
-    devices.sort_by(|a, b| a.ip.cmp(&b.ip));
-    devices
+struct DeviceRegistryEntrySnapshot {
+    mac: String,
+    custom_name: String,
 }
 
-fn device_display_name(dev: &LanDevice) -> &str {
+struct DeviceSectionButtonEntry {
+    id: String,
+    display_name: String,
+}
+
+/// Shared collection data used by list, detail, mutation and WoL paths.
+struct DeviceCollectionSnapshot {
+    ru: bool,
+    registry: HashMap<String, DeviceRegistryEntrySnapshot>,
+    routed_section_by_ip: HashMap<String, String>,
+}
+
+/// Detail-only indexes are built only when a device detail screen is opened.
+struct DeviceDetailSnapshot {
+    excluded_ips: HashSet<String>,
+    section_labels: HashMap<String, String>,
+    visible_sections: Vec<DeviceSectionButtonEntry>,
+}
+
+/// Minimal Telegram view model. Avoid cloning telemetry-only fields from LanDevice.
+struct DeviceViewEntry {
+    ip: String,
+    mac: String,
+    hostname: String,
+    custom_name: String,
+    vendor: String,
+    interface: String,
+    reachable: bool,
+    routed_section: String,
+    upload_bytes: u64,
+    download_bytes: u64,
+    active_sessions: usize,
+}
+
+struct DeviceSectionCollectionInput {
+    id: String,
+    fully_routed_ips: Vec<String>,
+    detail: Option<DeviceSectionDetailInput>,
+}
+
+struct DeviceSectionDetailInput {
+    label: String,
+    excluded_ips: Vec<String>,
+}
+
+/// Clone-only read inputs captured while data -> live guards are held.
+/// Hash indexes and display projections are built only after both guards are dropped.
+struct DeviceCollectionInput {
+    ru: bool,
+    registry: Vec<(String, DeviceRegistryEntrySnapshot)>,
+    sections: Vec<DeviceSectionCollectionInput>,
+    include_details: bool,
+}
+
+impl DeviceCollectionInput {
+    fn from_store(data: &RouterStoreData, include_details: bool) -> Self {
+        let registry = data
+            .device_registry
+            .iter()
+            .map(|(ip, meta)| {
+                (
+                    ip.clone(),
+                    DeviceRegistryEntrySnapshot {
+                        mac: meta.mac.clone(),
+                        custom_name: meta.custom_name.clone(),
+                    },
+                )
+            })
+            .collect();
+
+        let sections = data
+            .sections
+            .iter()
+            .map(|section| DeviceSectionCollectionInput {
+                id: section.id.clone(),
+                fully_routed_ips: section.fully_routed_ips.clone(),
+                detail: include_details.then(|| DeviceSectionDetailInput {
+                    label: section.label.clone(),
+                    excluded_ips: section.excluded_ips.clone(),
+                }),
+            })
+            .collect();
+
+        Self {
+            ru: is_ru(data),
+            registry,
+            sections,
+            include_details,
+        }
+    }
+
+    fn into_snapshots(self) -> (DeviceCollectionSnapshot, Option<DeviceDetailSnapshot>) {
+        let mut registry = HashMap::with_capacity(self.registry.len());
+        for (ip, meta) in self.registry {
+            registry.insert(ip, meta);
+        }
+
+        let mut routed_section_by_ip = HashMap::new();
+        let mut detail = self.include_details.then(|| DeviceDetailSnapshot {
+            excluded_ips: HashSet::new(),
+            section_labels: HashMap::new(),
+            visible_sections: Vec::with_capacity(6),
+        });
+
+        for section in self.sections {
+            for ip in section.fully_routed_ips {
+                routed_section_by_ip
+                    .entry(ip)
+                    .or_insert_with(|| section.id.clone());
+            }
+
+            if let Some(section_detail) = section.detail
+                && let Some(detail) = detail.as_mut()
+            {
+                let display_name = if section_detail.label.trim().is_empty() {
+                    section.id.clone()
+                } else {
+                    section_detail.label.trim().to_owned()
+                };
+                detail
+                    .section_labels
+                    .entry(section.id.clone())
+                    .or_insert_with(|| display_name.clone());
+                detail.excluded_ips.extend(section_detail.excluded_ips);
+                if detail.visible_sections.len() < 6 {
+                    detail.visible_sections.push(DeviceSectionButtonEntry {
+                        id: section.id,
+                        display_name,
+                    });
+                }
+            }
+        }
+
+        (
+            DeviceCollectionSnapshot {
+                ru: self.ru,
+                registry,
+                routed_section_by_ip,
+            },
+            detail,
+        )
+    }
+}
+
+impl DeviceCollectionSnapshot {
+    #[cfg(test)]
+    fn from_store(data: &RouterStoreData) -> Self {
+        DeviceCollectionInput::from_store(data, false)
+            .into_snapshots()
+            .0
+    }
+
+    fn project_live_devices(&self, live_devices: &[LanDevice]) -> Vec<DeviceViewEntry> {
+        live_devices
+            .iter()
+            .map(|device| {
+                let meta = self.registry.get(&device.ip);
+                let custom_name = meta
+                    .filter(|meta| !meta.custom_name.is_empty())
+                    .map(|meta| meta.custom_name.as_str())
+                    .unwrap_or(&device.custom_name);
+                let mac = if device.mac.is_empty() {
+                    meta.map(|meta| meta.mac.as_str()).unwrap_or("")
+                } else {
+                    device.mac.as_str()
+                };
+
+                DeviceViewEntry {
+                    ip: device.ip.clone(),
+                    mac: mac.to_owned(),
+                    hostname: device.hostname.clone(),
+                    custom_name: custom_name.to_owned(),
+                    vendor: device.vendor.clone(),
+                    interface: device.interface.clone(),
+                    reachable: device.reachable,
+                    routed_section: self
+                        .routed_section_by_ip
+                        .get(&device.ip)
+                        .cloned()
+                        .unwrap_or_default(),
+                    upload_bytes: device.upload_bytes,
+                    download_bytes: device.download_bytes,
+                    active_sessions: device.active_sessions,
+                }
+            })
+            .collect()
+    }
+
+    fn finish_devices(&self, mut devices: Vec<DeviceViewEntry>) -> Vec<DeviceViewEntry> {
+        // Borrow existing IP strings: the membership index must not clone every live IP.
+        let mut known_ips: HashSet<&str> =
+            devices.iter().map(|device| device.ip.as_str()).collect();
+        let mut registry_only =
+            Vec::with_capacity(self.registry.len().saturating_sub(devices.len()));
+
+        for (ip, meta) in &self.registry {
+            if known_ips.insert(ip.as_str()) {
+                registry_only.push(DeviceViewEntry {
+                    ip: ip.clone(),
+                    mac: meta.mac.clone(),
+                    hostname: String::new(),
+                    custom_name: meta.custom_name.clone(),
+                    vendor: String::new(),
+                    interface: "br-lan".to_owned(),
+                    reachable: false,
+                    routed_section: self
+                        .routed_section_by_ip
+                        .get(ip)
+                        .cloned()
+                        .unwrap_or_default(),
+                    upload_bytes: 0,
+                    download_bytes: 0,
+                    active_sessions: 0,
+                });
+            }
+        }
+
+        drop(known_ips);
+        devices.extend(registry_only);
+        devices.sort_by(|left, right| left.ip.cmp(&right.ip));
+        devices
+    }
+
+    #[cfg(test)]
+    fn collect_devices(&self, live_devices: &[LanDevice]) -> Vec<DeviceViewEntry> {
+        self.finish_devices(self.project_live_devices(live_devices))
+    }
+}
+
+impl DeviceDetailSnapshot {
+    #[cfg(test)]
+    fn from_store(data: &RouterStoreData) -> Self {
+        DeviceCollectionInput::from_store(data, true)
+            .into_snapshots()
+            .1
+            .expect("detail input requested")
+    }
+}
+
+/// Capture only raw registry/section inputs and LAN telemetry under the established
+/// data -> live lock order. Build indexes, project entries and perform discovery afterward.
+async fn collect_device_snapshot(
+    state: &AppState,
+    include_details: bool,
+) -> (
+    DeviceCollectionSnapshot,
+    Option<DeviceDetailSnapshot>,
+    Vec<DeviceViewEntry>,
+) {
+    let (input, live_devices) = {
+        let data = state.data.read().await;
+        let live = state.live.read().await;
+        (
+            DeviceCollectionInput::from_store(&data, include_details),
+            live.lan_devices.clone(),
+        )
+    };
+
+    let (snapshot, detail_snapshot) = input.into_snapshots();
+    let devices = collect_device_entries(&snapshot, live_devices);
+    (snapshot, detail_snapshot, devices)
+}
+
+/// Mutation handlers still need a full checked candidate. Capture that candidate and the
+/// LAN vector at one data -> live read point; all projection work follows after both guards.
+async fn collect_device_mutation_snapshot(
+    state: &AppState,
+) -> (
+    Box<RouterStoreData>,
+    DeviceCollectionSnapshot,
+    Vec<DeviceViewEntry>,
+) {
+    let (candidate, live_devices) = {
+        let data = state.data.read().await;
+        let live = state.live.read().await;
+        (Box::new(data.clone()), live.lan_devices.clone())
+    };
+
+    let input = DeviceCollectionInput::from_store(&candidate, false);
+    let (snapshot, _) = input.into_snapshots();
+    let devices = collect_device_entries(&snapshot, live_devices);
+    (candidate, snapshot, devices)
+}
+
+fn collect_device_entries(
+    snapshot: &DeviceCollectionSnapshot,
+    live_devices: Vec<LanDevice>,
+) -> Vec<DeviceViewEntry> {
+    let projected = if live_devices.is_empty() {
+        let discovered = discover_lan_devices();
+        snapshot.project_live_devices(&discovered)
+    } else {
+        snapshot.project_live_devices(&live_devices)
+    };
+
+    snapshot.finish_devices(projected)
+}
+
+fn device_display_name(dev: &DeviceViewEntry) -> &str {
     if !dev.custom_name.trim().is_empty() {
         dev.custom_name.trim()
     } else if !dev.hostname.trim().is_empty() {
@@ -4230,16 +5211,66 @@ fn device_display_name(dev: &LanDevice) -> &str {
     }
 }
 
+fn find_device_index_by_ip(devices: &[DeviceViewEntry], ip: &str) -> Option<usize> {
+    devices.iter().position(|device| device.ip == ip)
+}
+
+#[cfg(test)]
+mod device_callback_identity_tests {
+    use super::*;
+
+    fn entry(ip: &str) -> DeviceViewEntry {
+        DeviceViewEntry {
+            ip: ip.to_string(),
+            mac: String::new(),
+            hostname: String::new(),
+            custom_name: String::new(),
+            vendor: String::new(),
+            interface: String::new(),
+            reachable: true,
+            routed_section: String::new(),
+            upload_bytes: 0,
+            download_bytes: 0,
+            active_sessions: 0,
+        }
+    }
+
+    #[test]
+    fn device_callback_identity_survives_list_reordering_and_fails_closed() {
+        let rendered = [entry("192.168.1.20"), entry("192.168.1.40")];
+        let selected_ip = rendered[1].ip.clone();
+        let callback = format!("dev_view {selected_ip}");
+        let callback_ip = callback.strip_prefix("dev_view ").expect("device callback");
+
+        let reordered = vec![
+            entry("192.168.1.10"),
+            entry("192.168.1.20"),
+            entry("192.168.1.40"),
+        ];
+        assert_ne!(
+            reordered[1].ip, selected_ip,
+            "the old array index now points elsewhere"
+        );
+        let resolved = find_device_index_by_ip(&reordered, callback_ip)
+            .map(|index| reordered[index].ip.as_str());
+        assert_eq!(resolved, Some("192.168.1.40"));
+
+        let removed = vec![entry("192.168.1.10"), entry("192.168.1.20")];
+        assert!(
+            find_device_index_by_ip(&removed, callback_ip).is_none(),
+            "a stale callback must not fall through to another device"
+        );
+    }
+}
+
 async fn render_devices_list(
     state: &Arc<AppState>,
     page: usize,
     notice: Option<String>,
 ) -> BotReply {
     state.touch_telemetry_access();
-    let d = state.data.read().await.clone();
-    let live = state.live.read().await.clone();
-    let ru = is_ru(&d);
-    let devices = collect_devices(&d, &live);
+    let (snapshot, _, devices) = collect_device_snapshot(state, false).await;
+    let ru = snapshot.ru;
 
     let (safe_page, total_pages, start, end) = paginate(devices.len(), page, PER_PAGE);
     let mut lines = Vec::new();
@@ -4264,8 +5295,7 @@ async fn render_devices_list(
             .to_string(),
         );
     } else {
-        for (offset, dev) in devices[start..end].iter().enumerate() {
-            let idx = start + offset;
+        for dev in &devices[start..end] {
             let name = device_display_name(dev);
             let route = if dev.routed_section.is_empty() {
                 tr(ru, "правила", "rules")
@@ -4281,7 +5311,7 @@ async fn render_devices_list(
             ));
             rows.push(vec![cb_btn(
                 &format!("{} ({})", truncate_label(name, 16), dev.ip),
-                &format!("dev_view {idx}"),
+                &format!("dev_view {}", dev.ip),
             )]);
         }
     }
@@ -4298,14 +5328,13 @@ async fn render_devices_list(
     BotReply::with_kb(lines.join("\n"), inline_kb(rows))
 }
 
-async fn render_device_view(state: &Arc<AppState>, idx: usize, notice: Option<String>) -> BotReply {
+async fn render_device_view(state: &Arc<AppState>, ip: &str, notice: Option<String>) -> BotReply {
     state.touch_telemetry_access();
-    let d = state.data.read().await.clone();
-    let live = state.live.read().await.clone();
-    let ru = is_ru(&d);
-    let devices = collect_devices(&d, &live);
+    let (snapshot, detail_snapshot, devices) = collect_device_snapshot(state, true).await;
+    let detail_snapshot = detail_snapshot.expect("device detail snapshot requested");
+    let ru = snapshot.ru;
 
-    let Some(dev) = devices.get(idx) else {
+    let Some(idx) = find_device_index_by_ip(&devices, ip) else {
         return render_devices_list(
             state,
             0,
@@ -4313,16 +5342,17 @@ async fn render_device_view(state: &Arc<AppState>, idx: usize, notice: Option<St
         )
         .await;
     };
+    let dev = &devices[idx];
 
     let name = device_display_name(dev);
-    let is_excluded = d.sections.iter().any(|s| s.excluded_ips.contains(&dev.ip));
+    let is_excluded = detail_snapshot.excluded_ips.contains(&dev.ip);
     let route_desc = if !dev.routed_section.is_empty() {
-        d.sections
-            .iter()
-            .find(|s| s.id == dev.routed_section)
-            .map(section_display_name)
+        detail_snapshot
+            .section_labels
+            .get(&dev.routed_section)
+            .map(String::as_str)
             .unwrap_or(dev.routed_section.as_str())
-            .to_string()
+            .to_owned()
     } else if is_excluded {
         tr(ru, "Исключено (Direct)", "Excluded (Direct)").to_string()
     } else {
@@ -4366,15 +5396,18 @@ async fn render_device_view(state: &Arc<AppState>, idx: usize, notice: Option<St
     ));
 
     let mut rows = Vec::new();
-    let sec_buttons: Vec<Value> = d
-        .sections
+    let sec_buttons: Vec<Value> = detail_snapshot
+        .visible_sections
         .iter()
-        .take(6)
-        .map(|s| {
-            let mark = if dev.routed_section == s.id { "* " } else { "" };
+        .map(|section| {
+            let mark = if dev.routed_section == section.id {
+                "* "
+            } else {
+                ""
+            };
             cb_btn(
-                &format!("{mark}{}", truncate_label(section_display_name(s), 16)),
-                &format!("dev_sec {idx} {}", s.id),
+                &format!("{mark}{}", truncate_label(&section.display_name, 16)),
+                &format!("dev_sec {} {}", dev.ip, section.id),
             )
         })
         .collect();
@@ -4385,20 +5418,20 @@ async fn render_device_view(state: &Arc<AppState>, idx: usize, notice: Option<St
     rows.push(vec![
         cb_btn(
             tr(ru, "Сброс (правила)", "Default (Clear)"),
-            &format!("dev_sec {idx} clear"),
+            &format!("dev_sec {} clear", dev.ip),
         ),
         cb_btn(
             tr(ru, "Исключить (Direct)", "Exclude IP"),
-            &format!("dev_sec {idx} exclude"),
+            &format!("dev_sec {} exclude", dev.ip),
         ),
     ]);
 
     let mut action_row = vec![cb_btn(
         tr(ru, "Заблокировать", "Block Device"),
-        &format!("dev_block {idx}"),
+        &format!("dev_block {}", dev.ip),
     )];
     if !dev.mac.is_empty() {
-        action_row.push(cb_btn("Wake-on-LAN", &format!("dev_wol {idx}")));
+        action_row.push(cb_btn("Wake-on-LAN", &format!("dev_wol {}", dev.ip)));
     }
     rows.push(action_row);
     rows.push(vec![
@@ -4413,17 +5446,15 @@ async fn render_device_view(state: &Arc<AppState>, idx: usize, notice: Option<St
 }
 
 async fn handle_dev_section(
-    idx: usize,
+    ip: &str,
     sec_arg: &str,
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
 ) -> BotReply {
-    let d_snap = Box::new(state.data.read().await.clone());
-    let live_snap = state.live.read().await.clone();
-    let ru = is_ru(&d_snap);
-    let devices = collect_devices(&d_snap, &live_snap);
+    let (mut candidate, snapshot, devices) = collect_device_mutation_snapshot(state).await;
+    let ru = snapshot.ru;
 
-    let Some(dev) = devices.get(idx) else {
+    let Some(idx) = find_device_index_by_ip(&devices, ip) else {
         return render_devices_list(
             state,
             0,
@@ -4431,12 +5462,10 @@ async fn handle_dev_section(
         )
         .await;
     };
-    let ip = dev.ip.clone();
-    let mut candidate = d_snap;
-
+    let device_ip = devices[idx].ip.clone();
     for s in &mut candidate.sections {
-        s.fully_routed_ips.retain(|x| x != &ip);
-        s.excluded_ips.retain(|x| x != &ip);
+        s.fully_routed_ips.retain(|x| x != &device_ip);
+        s.excluded_ips.retain(|x| x != &device_ip);
     }
 
     let action_desc = if sec_arg.is_empty() || sec_arg == "clear" || sec_arg == "default" {
@@ -4444,7 +5473,7 @@ async fn handle_dev_section(
     } else if sec_arg == "exclude" {
         for s in &mut candidate.sections {
             if s.connection_type != "direct" && s.connection_type != "block" {
-                s.excluded_ips.push(ip.clone());
+                s.excluded_ips.push(device_ip.clone());
             }
         }
         tr(
@@ -4454,7 +5483,7 @@ async fn handle_dev_section(
         )
         .to_string()
     } else if let Some(target_sec) = candidate.sections.iter_mut().find(|s| s.id == sec_arg) {
-        target_sec.fully_routed_ips.push(ip.clone());
+        target_sec.fully_routed_ips.push(device_ip.clone());
         format!(
             "{} -> {}",
             tr(ru, "Направлено в", "Routed to"),
@@ -4463,7 +5492,7 @@ async fn handle_dev_section(
     } else {
         return render_device_view(
             state,
-            idx,
+            &device_ip,
             Some(tr(ru, "[ERR] Секция не найдена", "[ERR] Section not found").to_string()),
         )
         .await;
@@ -4473,16 +5502,14 @@ async fn handle_dev_section(
         Ok(()) => format!("[OK] {action_desc}"),
         Err(e) => format!("[ERR] {}", escape_html(&e.to_string())),
     };
-    render_device_view(state, idx, Some(note)).await
+    render_device_view(state, &device_ip, Some(note)).await
 }
 
-async fn handle_dev_block(idx: usize, state: &Arc<AppState>, core: &Arc<CoreManager>) -> BotReply {
-    let d_snap = Box::new(state.data.read().await.clone());
-    let live_snap = state.live.read().await.clone();
-    let ru = is_ru(&d_snap);
-    let devices = collect_devices(&d_snap, &live_snap);
+async fn handle_dev_block(ip: &str, state: &Arc<AppState>, core: &Arc<CoreManager>) -> BotReply {
+    let (mut candidate, snapshot, devices) = collect_device_mutation_snapshot(state).await;
+    let ru = snapshot.ru;
 
-    let Some(dev) = devices.get(idx) else {
+    let Some(idx) = find_device_index_by_ip(&devices, ip) else {
         return render_devices_list(
             state,
             0,
@@ -4490,12 +5517,10 @@ async fn handle_dev_block(idx: usize, state: &Arc<AppState>, core: &Arc<CoreMana
         )
         .await;
     };
-    let ip = dev.ip.clone();
-    let mut candidate = d_snap;
-
+    let device_ip = devices[idx].ip.clone();
     for s in &mut candidate.sections {
-        s.fully_routed_ips.retain(|x| x != &ip);
-        s.excluded_ips.retain(|x| x != &ip);
+        s.fully_routed_ips.retain(|x| x != &device_ip);
+        s.excluded_ips.retain(|x| x != &device_ip);
     }
 
     if let Some(block_sec) = candidate
@@ -4504,8 +5529,8 @@ async fn handle_dev_block(idx: usize, state: &Arc<AppState>, core: &Arc<CoreMana
         .find(|s| s.connection_type == "block" || s.id == "block" || s.id == "sec_block")
     {
         block_sec.enabled = true;
-        if !block_sec.fully_routed_ips.contains(&ip) {
-            block_sec.fully_routed_ips.push(ip.clone());
+        if !block_sec.fully_routed_ips.contains(&device_ip) {
+            block_sec.fully_routed_ips.push(device_ip.clone());
         }
     } else {
         candidate.sections.insert(
@@ -4516,7 +5541,7 @@ async fn handle_dev_block(idx: usize, state: &Arc<AppState>, core: &Arc<CoreMana
                 label: "Blocked Devices".to_string(),
                 connection_type: "block".to_string(),
                 action: "block".to_string(),
-                fully_routed_ips: vec![ip.clone()],
+                fully_routed_ips: vec![device_ip.clone()],
                 ..Default::default()
             },
         );
@@ -4526,20 +5551,18 @@ async fn handle_dev_block(idx: usize, state: &Arc<AppState>, core: &Arc<CoreMana
         Ok(()) => format!(
             "[OK] {} <code>{}</code>",
             tr(ru, "Устройство заблокировано", "Blocked device"),
-            escape_html(&ip)
+            escape_html(&device_ip)
         ),
         Err(e) => format!("[ERR] {}", escape_html(&e.to_string())),
     };
-    render_device_view(state, idx, Some(note)).await
+    render_device_view(state, &device_ip, Some(note)).await
 }
 
-async fn handle_dev_wol(idx: usize, state: &Arc<AppState>, core: &Arc<CoreManager>) -> BotReply {
-    let d = state.data.read().await.clone();
-    let live = state.live.read().await.clone();
-    let ru = is_ru(&d);
-    let devices = collect_devices(&d, &live);
+async fn handle_dev_wol(ip: &str, state: &Arc<AppState>, core: &Arc<CoreManager>) -> BotReply {
+    let (snapshot, _, devices) = collect_device_snapshot(state, false).await;
+    let ru = snapshot.ru;
 
-    let Some(dev) = devices.get(idx) else {
+    let Some(idx) = find_device_index_by_ip(&devices, ip) else {
         return render_devices_list(
             state,
             0,
@@ -4547,10 +5570,12 @@ async fn handle_dev_wol(idx: usize, state: &Arc<AppState>, core: &Arc<CoreManage
         )
         .await;
     };
+    let dev = &devices[idx];
+    let device_ip = dev.ip.clone();
     if dev.mac.trim().is_empty() {
         return render_device_view(
             state,
-            idx,
+            &device_ip,
             Some(
                 tr(
                     ru,
@@ -4562,36 +5587,39 @@ async fn handle_dev_wol(idx: usize, state: &Arc<AppState>, core: &Arc<CoreManage
         )
         .await;
     }
+    let mac = dev.mac.clone();
     let iface = if dev.interface.trim().is_empty() {
-        "br-lan"
+        "br-lan".to_owned()
     } else {
-        dev.interface.trim()
+        dev.interface.trim().to_owned()
     };
-    let note = match Box::pin(core.send_wake_on_lan(&dev.mac, iface)).await {
+    let note = match Box::pin(core.send_wake_on_lan(&mac, &iface)).await {
         Ok(()) => format!(
             "[OK] WoL -> <code>{}</code> ({})",
-            escape_html(&dev.mac),
-            escape_html(iface)
+            escape_html(&mac),
+            escape_html(&iface)
         ),
         Err(e) => format!("[ERR] WoL: {}", escape_html(&e.to_string())),
     };
-    render_device_view(state, idx, Some(note)).await
+    render_device_view(state, &device_ip, Some(note)).await
 }
 
 async fn handle_wol_command(arg: &str, state: &Arc<AppState>, core: &Arc<CoreManager>) -> BotReply {
-    let d = state.data.read().await.clone();
-    let live = state.live.read().await.clone();
-    let ru = is_ru(&d);
-    let devices = collect_devices(&d, &live);
+    let (snapshot, _, devices) = collect_device_snapshot(state, false).await;
+    let ru = snapshot.ru;
 
     if !arg.is_empty() {
-        if let Some((idx, _)) = devices.iter().enumerate().find(|(_, dev)| {
-            dev.mac.eq_ignore_ascii_case(arg)
-                || dev.ip == arg
-                || dev.hostname.eq_ignore_ascii_case(arg)
-                || dev.custom_name.eq_ignore_ascii_case(arg)
-        }) {
-            return handle_dev_wol(idx, state, core).await;
+        if let Some(device_ip) = devices
+            .iter()
+            .find(|dev| {
+                dev.mac.eq_ignore_ascii_case(arg)
+                    || dev.ip == arg
+                    || dev.hostname.eq_ignore_ascii_case(arg)
+                    || dev.custom_name.eq_ignore_ascii_case(arg)
+            })
+            .map(|dev| dev.ip.clone())
+        {
+            return handle_dev_wol(&device_ip, state, core).await;
         }
         let msg = match Box::pin(core.send_wake_on_lan(arg, "br-lan")).await {
             Ok(()) => format!("[OK] WoL -> <code>{}</code>", escape_html(arg)),
@@ -4615,7 +5643,7 @@ async fn handle_wol_command(arg: &str, state: &Arc<AppState>, core: &Arc<CoreMan
         )
     )];
     let mut rows = Vec::new();
-    for (idx, dev) in devices.iter().enumerate() {
+    for dev in &devices {
         if dev.mac.is_empty() || rows.len() >= PER_PAGE {
             continue;
         }
@@ -4628,7 +5656,7 @@ async fn handle_wol_command(arg: &str, state: &Arc<AppState>, core: &Arc<CoreMan
         ));
         rows.push(vec![cb_btn(
             &format!("WoL: {} ({})", truncate_label(name, 16), dev.mac),
-            &format!("dev_wol {idx}"),
+            &format!("dev_wol {}", dev.ip),
         )]);
     }
     if rows.is_empty() {
@@ -4653,10 +5681,24 @@ async fn render_parental_list(
     page: usize,
     notice: Option<String>,
 ) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
+    let (ru, safe_page, total_pages, enabled_count, total_count, profile_entries) = {
+        let d = state.data.read().await;
+        let (safe_page, total_pages, start, end) = paginate(d.profiles.len(), page, PER_PAGE);
+        let profile_entries = d.profiles[start..end]
+            .iter()
+            .map(ParentalProfileListEntry::from)
+            .collect::<Vec<_>>();
 
-    let (safe_page, total_pages, start, end) = paginate(d.profiles.len(), page, PER_PAGE);
+        (
+            is_ru(&d),
+            safe_page,
+            total_pages,
+            d.profiles.iter().filter(|profile| profile.enabled).count(),
+            d.profiles.len(),
+            profile_entries,
+        )
+    };
+
     let mut lines = Vec::new();
     if let Some(n) = notice {
         lines.push(n);
@@ -4665,12 +5707,12 @@ async fn render_parental_list(
     lines.push(format!(
         "<b>{}</b> ({}/{})",
         tr(ru, "Родительский контроль", "Parental Control"),
-        d.profiles.iter().filter(|p| p.enabled).count(),
-        d.profiles.len()
+        enabled_count,
+        total_count
     ));
 
     let mut rows = Vec::new();
-    if d.profiles.is_empty() {
+    if total_count == 0 {
         lines.push(
             tr(
                 ru,
@@ -4680,24 +5722,15 @@ async fn render_parental_list(
             .to_string(),
         );
     } else {
-        for prof in &d.profiles[start..end] {
-            let pname = if prof.label.trim().is_empty() {
-                prof.id.as_str()
-            } else {
-                prof.label.trim()
-            };
-            let quota = if prof.daily_quota_minutes > 0 {
-                format!("{}/{}m", prof.used_minutes_today, prof.daily_quota_minutes)
-            } else {
-                "-".to_string()
-            };
+        for prof in profile_entries {
+            let pname = prof.display_name();
             lines.push(format!(
                 "{} <b>{}</b> | IP:{} | {}: {} | SafeSearch:{} DoH:{}",
                 status_badge(prof.enabled),
                 escape_html(pname),
-                prof.device_ips.len(),
+                prof.device_ip_count,
                 tr(ru, "Квота", "Quota"),
-                quota,
+                prof.quota_label(),
                 status_badge(prof.safe_search),
                 status_badge(prof.block_doh)
             ));
@@ -4751,9 +5784,21 @@ async fn handle_parental_toggle(
 }
 
 async fn render_guest_view(state: &Arc<AppState>, notice: Option<String>) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
-    let g = &d.guest_mode;
+    let snapshot = {
+        let data = state.data.read().await;
+        let guest = &data.guest_mode;
+        GuestModeViewSnapshot {
+            ru: is_ru(&data),
+            enabled: guest.enabled,
+            mode: guest.mode.clone(),
+            isolate_lan: guest.isolate_lan,
+            block_router_admin: guest.block_router_admin,
+            guest_device_count: guest.guest_devices.len(),
+            trusted_device_count: guest.trusted_devices.len(),
+            bandwidth_limit_mbps: guest.bandwidth_limit_mbps,
+            daily_time_limit: guest.daily_time_limit,
+        }
+    };
 
     let mut lines = Vec::new();
     if let Some(n) = notice {
@@ -4762,32 +5807,32 @@ async fn render_guest_view(state: &Arc<AppState>, notice: Option<String>) -> Bot
     }
     lines.push(format!(
         "<b>{}</b>",
-        tr(ru, "Гостевой режим Wi-Fi", "Guest Wi-Fi Mode")
+        tr(snapshot.ru, "Гостевой режим Wi-Fi", "Guest Wi-Fi Mode")
     ));
     lines.push(format!(
         "{}: {} | {}: <code>{}</code>\n\
          {}: {} | Block Admin: {}\n\
          {}: {} | {}: {}\n\
          {}: {} Mbps | {}: {} min",
-        tr(ru, "Статус", "Enabled"),
-        status_badge(g.enabled),
-        tr(ru, "Режим", "Mode"),
-        escape_html(if g.mode.is_empty() {
+        tr(snapshot.ru, "Статус", "Enabled"),
+        status_badge(snapshot.enabled),
+        tr(snapshot.ru, "Режим", "Mode"),
+        escape_html(if snapshot.mode.is_empty() {
             "selected"
         } else {
-            &g.mode
+            &snapshot.mode
         }),
-        tr(ru, "Изоляция LAN", "Isolate LAN"),
-        status_badge(g.isolate_lan),
-        status_badge(g.block_router_admin),
-        tr(ru, "Гостевых устр.", "Guest devices"),
-        g.guest_devices.len(),
-        tr(ru, "Доверенных", "Trusted"),
-        g.trusted_devices.len(),
-        tr(ru, "Лимит скорости", "Speed limit"),
-        g.bandwidth_limit_mbps,
-        tr(ru, "Лимит времени", "Time limit"),
-        g.daily_time_limit
+        tr(snapshot.ru, "Изоляция LAN", "Isolate LAN"),
+        status_badge(snapshot.isolate_lan),
+        status_badge(snapshot.block_router_admin),
+        tr(snapshot.ru, "Гостевых устр.", "Guest devices"),
+        snapshot.guest_device_count,
+        tr(snapshot.ru, "Доверенных", "Trusted"),
+        snapshot.trusted_device_count,
+        tr(snapshot.ru, "Лимит скорости", "Speed limit"),
+        snapshot.bandwidth_limit_mbps,
+        tr(snapshot.ru, "Лимит времени", "Time limit"),
+        snapshot.daily_time_limit
     ));
 
     let kb = inline_kb(vec![
@@ -4795,23 +5840,23 @@ async fn render_guest_view(state: &Arc<AppState>, notice: Option<String>) -> Bot
             cb_btn(
                 &format!(
                     "{} {}",
-                    tr(ru, "Гостевой режим", "Guest Mode"),
-                    status_badge(g.enabled)
+                    tr(snapshot.ru, "Гостевой режим", "Guest Mode"),
+                    status_badge(snapshot.enabled)
                 ),
                 "guest_tog",
             ),
             cb_btn(
                 &format!(
                     "{} {}",
-                    tr(ru, "Изоляция LAN", "Isolate LAN"),
-                    status_badge(g.isolate_lan)
+                    tr(snapshot.ru, "Изоляция LAN", "Isolate LAN"),
+                    status_badge(snapshot.isolate_lan)
                 ),
                 "guest_iso",
             ),
         ],
         vec![
-            cb_btn(tr(ru, "Родители", "Parental"), "par_list"),
-            cb_btn(tr(ru, "<- Меню", "<- Menu"), "menu"),
+            cb_btn(tr(snapshot.ru, "Родители", "Parental"), "par_list"),
+            cb_btn(tr(snapshot.ru, "<- Меню", "<- Menu"), "menu"),
         ],
     ]);
     BotReply::with_kb(lines.join("\n"), kb)
@@ -4848,10 +5893,27 @@ async fn render_schedules_list(
     page: usize,
     notice: Option<String>,
 ) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
+    let (ru, safe_page, total_pages, enabled_count, total_count, schedule_entries) = {
+        let d = state.data.read().await;
+        let (safe_page, total_pages, start, end) = paginate(d.schedules.len(), page, PER_PAGE);
+        let schedule_entries = d.schedules[start..end]
+            .iter()
+            .map(ScheduleListEntry::from)
+            .collect::<Vec<_>>();
 
-    let (safe_page, total_pages, start, end) = paginate(d.schedules.len(), page, PER_PAGE);
+        (
+            is_ru(&d),
+            safe_page,
+            total_pages,
+            d.schedules
+                .iter()
+                .filter(|schedule| schedule.enabled)
+                .count(),
+            d.schedules.len(),
+            schedule_entries,
+        )
+    };
+
     let mut lines = Vec::new();
     if let Some(n) = notice {
         lines.push(n);
@@ -4860,12 +5922,12 @@ async fn render_schedules_list(
     lines.push(format!(
         "<b>{}</b> ({}/{})",
         tr(ru, "Правила расписания", "Schedule Rules"),
-        d.schedules.iter().filter(|s| s.enabled).count(),
-        d.schedules.len()
+        enabled_count,
+        total_count
     ));
 
     let mut rows = Vec::new();
-    if d.schedules.is_empty() {
+    if total_count == 0 {
         lines.push(
             tr(
                 ru,
@@ -4875,37 +5937,16 @@ async fn render_schedules_list(
             .to_string(),
         );
     } else {
-        for sched in &d.schedules[start..end] {
-            let sname = if sched.label.trim().is_empty() {
-                sched.id.as_str()
-            } else {
-                sched.label.trim()
-            };
-            let window = format!(
-                "{}-{}",
-                if sched.start_time.is_empty() {
-                    "00:00"
-                } else {
-                    &sched.start_time
-                },
-                if sched.end_time.is_empty() {
-                    "23:59"
-                } else {
-                    &sched.end_time
-                }
-            );
-            let act = if sched.action.is_empty() {
-                "block"
-            } else {
-                sched.action.as_str()
-            };
+        for sched in schedule_entries {
+            let sname = sched.display_name();
+            let window = sched.window_label();
             lines.push(format!(
                 "{} <b>{}</b> | <code>{}</code> | {} | {}",
                 status_badge(sched.enabled),
                 escape_html(sname),
-                escape_html(act),
+                escape_html(sched.action_label()),
                 escape_html(&window),
-                escape_html(&sched.days.join(","))
+                escape_html(&sched.days)
             ));
             rows.push(vec![cb_btn(
                 &format!(
@@ -4993,5 +6034,641 @@ impl StrFallback for String {
         } else {
             self
         }
+    }
+}
+#[cfg(test)]
+mod list_projection_tests {
+    use super::*;
+
+    #[test]
+    fn inbound_server_projection_preserves_list_fields_and_label_fallback() {
+        let server = InboundServer {
+            id: "server-1".to_owned(),
+            enabled: false,
+            label: "  Edge node  ".to_owned(),
+            protocol: "vless".to_owned(),
+            listen_port: 443,
+            ..Default::default()
+        };
+
+        let entry = InboundServerListEntry::from(&server);
+        assert_eq!(entry.id, "server-1");
+        assert!(!entry.enabled);
+        assert_eq!(entry.display_name(), "Edge node");
+        assert_eq!(entry.protocol, "vless");
+        assert_eq!(entry.listen_port, 443);
+        assert_eq!(entry.client_count, 0);
+
+        let unnamed = InboundServerListEntry::from(&InboundServer {
+            id: "fallback-id".to_owned(),
+            label: "  ".to_owned(),
+            ..Default::default()
+        });
+        assert_eq!(unnamed.display_name(), "fallback-id");
+    }
+
+    #[test]
+    fn outbound_source_projection_preserves_node_and_quota_semantics() {
+        let source = OutboundSource {
+            id: "source-1".to_owned(),
+            enabled: true,
+            name: "  Main subscription  ".to_owned(),
+            source_type: "subscription".to_owned(),
+            proxy_links: vec!["vless://one".to_owned(), "vless://two".to_owned()],
+            sub_upload_bytes: u64::MAX,
+            sub_download_bytes: 1,
+            sub_total_bytes: 4096,
+            ..Default::default()
+        };
+
+        let entry = OutboundSourceListEntry::from(&source);
+        assert_eq!(entry.id, "source-1");
+        assert!(entry.enabled);
+        assert_eq!(entry.display_name(), "Main subscription");
+        assert_eq!(entry.source_type, "subscription");
+        assert_eq!(entry.node_count, 2);
+        assert_eq!(entry.used_bytes, u64::MAX);
+        assert_eq!(entry.total_bytes, 4096);
+        assert!(!entry.quota_label().is_empty());
+
+        let no_quota = OutboundSourceListEntry::from(&OutboundSource::default());
+        assert!(no_quota.quota_label().is_empty());
+    }
+
+    #[test]
+    fn schedule_projection_preserves_display_defaults() {
+        let schedule = ScheduleRule {
+            id: "schedule-1".to_owned(),
+            enabled: true,
+            label: "  School nights  ".to_owned(),
+            action: String::new(),
+            start_time: String::new(),
+            end_time: "07:30".to_owned(),
+            days: vec!["mon".to_owned(), "wed".to_owned()],
+            ..Default::default()
+        };
+
+        let entry = ScheduleListEntry::from(&schedule);
+        assert_eq!(entry.id, "schedule-1");
+        assert!(entry.enabled);
+        assert_eq!(entry.display_name(), "School nights");
+        assert_eq!(entry.action_label(), "block");
+        assert_eq!(entry.window_label(), "00:00-07:30");
+        assert_eq!(entry.days, "mon,wed");
+
+        let fallback = ScheduleListEntry::from(&ScheduleRule {
+            id: "fallback-id".to_owned(),
+            ..Default::default()
+        });
+        assert_eq!(fallback.display_name(), "fallback-id");
+        assert_eq!(fallback.action_label(), "block");
+        assert_eq!(fallback.window_label(), "00:00-23:59");
+    }
+
+    #[test]
+    fn parental_profile_projection_preserves_display_fields_and_fallbacks() {
+        let profile = ParentalProfile {
+            id: "family-1".to_owned(),
+            enabled: false,
+            label: "  Family  ".to_owned(),
+            device_ips: vec!["192.0.2.1".to_owned(), "192.0.2.2".to_owned()],
+            safe_search: true,
+            block_doh: true,
+            daily_quota_minutes: 120,
+            used_minutes_today: 45,
+            ..Default::default()
+        };
+
+        let entry = ParentalProfileListEntry::from(&profile);
+        assert_eq!(entry.id, "family-1");
+        assert!(!entry.enabled);
+        assert_eq!(entry.display_name(), "Family");
+        assert_eq!(entry.device_ip_count, 2);
+        assert!(entry.safe_search);
+        assert!(entry.block_doh);
+        assert_eq!(entry.quota_label(), "45/120m");
+
+        let no_quota = ParentalProfileListEntry::from(&ParentalProfile {
+            id: "fallback-id".to_owned(),
+            label: "  ".to_owned(),
+            ..Default::default()
+        });
+        assert_eq!(no_quota.display_name(), "fallback-id");
+        assert_eq!(no_quota.quota_label(), "-");
+    }
+
+    #[test]
+    fn device_collection_snapshot_preserves_registry_and_first_section_route() {
+        let mut data = RouterStoreData::empty_base();
+        data.device_registry.insert(
+            "192.0.2.1".to_owned(),
+            crate::store::DeviceMeta {
+                ip: "192.0.2.1".to_owned(),
+                mac: "02:00:00:00:00:01".to_owned(),
+                custom_name: " Office ".to_owned(),
+                note: "desk".to_owned(),
+                static_lease: true,
+                ..Default::default()
+            },
+        );
+        data.device_registry.insert(
+            "192.0.2.2".to_owned(),
+            crate::store::DeviceMeta {
+                ip: "192.0.2.2".to_owned(),
+                mac: "02:00:00:00:00:02".to_owned(),
+                custom_name: "Printer".to_owned(),
+                ..Default::default()
+            },
+        );
+        data.sections.push(RoutingSection {
+            id: "first".to_owned(),
+            fully_routed_ips: vec!["192.0.2.1".to_owned()],
+            excluded_ips: vec!["192.0.2.2".to_owned()],
+            ..Default::default()
+        });
+        data.sections.push(RoutingSection {
+            id: "second".to_owned(),
+            fully_routed_ips: vec!["192.0.2.1".to_owned()],
+            ..Default::default()
+        });
+        let live = LiveTelemetry {
+            lan_devices: vec![LanDevice {
+                ip: "192.0.2.1".to_owned(),
+                hostname: "workstation".to_owned(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+
+        let snapshot = DeviceCollectionSnapshot::from_store(&data);
+        let devices = snapshot.collect_devices(&live.lan_devices);
+        assert_eq!(devices.len(), 2);
+        assert_eq!(devices[0].ip, "192.0.2.1");
+        assert_eq!(devices[0].mac, "02:00:00:00:00:01");
+        assert_eq!(devices[0].custom_name, " Office ");
+        assert_eq!(devices[0].routed_section, "first");
+        assert_eq!(devices[1].ip, "192.0.2.2");
+        assert_eq!(devices[1].custom_name, "Printer");
+        assert_eq!(devices[1].interface, "br-lan");
+    }
+
+    #[test]
+    fn page_node_latency_snapshot_preserves_visible_order_and_missing_values() {
+        let mut live = LiveTelemetry::default();
+        live.node_latencies_ms.insert("alpha".to_owned(), 12);
+        live.node_latencies_ms.insert("beta".to_owned(), 34);
+        let visible_tags = vec!["alpha".to_owned(), "missing".to_owned(), "beta".to_owned()];
+
+        assert_eq!(
+            snapshot_node_latencies(&live, &visible_tags),
+            vec![Some(12), None, Some(34)]
+        );
+    }
+
+    #[test]
+    fn source_tag_snapshot_preserves_first_seen_order_and_deduplicates() {
+        let inputs = vec![
+            SourceTagInputSnapshot {
+                id: "source-1".to_owned(),
+                cached_tags: vec![
+                    "node-a".to_owned(),
+                    "node-b".to_owned(),
+                    "node-a".to_owned(),
+                ],
+                proxy_links: Vec::new(),
+                is_fptn: false,
+                fptn_access_token: String::new(),
+                fptn_sni: String::new(),
+                sni: String::new(),
+                fptn_bypass_method: String::new(),
+                fptn_preferred_server: String::new(),
+            },
+            SourceTagInputSnapshot {
+                id: "source-2".to_owned(),
+                cached_tags: vec!["node-b".to_owned(), "node-c".to_owned()],
+                proxy_links: Vec::new(),
+                is_fptn: false,
+                fptn_access_token: String::new(),
+                fptn_sni: String::new(),
+                sni: String::new(),
+                fptn_bypass_method: String::new(),
+                fptn_preferred_server: String::new(),
+            },
+        ];
+
+        assert_eq!(
+            collect_all_source_node_tags_from_inputs(&inputs),
+            vec![
+                "node-a".to_owned(),
+                "node-b".to_owned(),
+                "node-c".to_owned()
+            ]
+        );
+    }
+
+    #[test]
+    fn source_detail_snapshot_copies_only_fields_used_by_the_view() {
+        let source = OutboundSource {
+            id: "source-1".to_owned(),
+            enabled: false,
+            name: "Primary".to_owned(),
+            source_type: "warp".to_owned(),
+            subscription_urls: vec!["https://sub.example.test/path".to_owned()],
+            sub_upload_bytes: 10,
+            sub_download_bytes: 20,
+            sub_total_bytes: 100,
+            sub_last_error: "last error".to_owned(),
+            warp_ipv4: "172.16.0.2".to_owned(),
+            wg_endpoint: "endpoint.example.test:2408".to_owned(),
+            ..Default::default()
+        };
+        let snapshot = SourceDetailViewSnapshot::from(&source);
+        assert_eq!(snapshot.id, "source-1");
+        assert!(!snapshot.enabled);
+        assert_eq!(snapshot.name, "Primary");
+        assert_eq!(snapshot.source_type, "warp");
+        assert_eq!(
+            snapshot.subscription_hosts,
+            vec!["sub.example.test".to_owned()]
+        );
+        assert_eq!(snapshot.sub_upload_bytes, 10);
+        assert_eq!(snapshot.sub_download_bytes, 20);
+        assert_eq!(snapshot.sub_total_bytes, 100);
+        assert_eq!(snapshot.sub_last_error, "last error");
+        assert_eq!(snapshot.warp_ipv4, "172.16.0.2");
+        assert_eq!(snapshot.wg_endpoint, "endpoint.example.test:2408");
+    }
+
+    #[test]
+    fn source_view_node_projection_preserves_cached_duplicates_and_order() {
+        let input = SourceTagInputSnapshot {
+            id: "source-1".to_owned(),
+            cached_tags: vec![
+                "cached-a".to_owned(),
+                "cached-a".to_owned(),
+                "cached-b".to_owned(),
+            ],
+            proxy_links: vec![
+                "vless://11111111-1111-4111-8111-111111111111@example.test:443?security=tls&type=tcp#cached-b"
+                    .to_owned(),
+                "vless://11111111-1111-4111-8111-111111111111@example.test:443?security=tls&type=tcp#link-a"
+                    .to_owned(),
+            ],
+            is_fptn: false,
+            fptn_access_token: String::new(),
+            fptn_sni: String::new(),
+            sni: String::new(),
+            fptn_bypass_method: String::new(),
+            fptn_preferred_server: String::new(),
+        };
+        assert_eq!(
+            collect_source_node_tags_for_view(&input),
+            vec![
+                "cached-a".to_owned(),
+                "cached-a".to_owned(),
+                "cached-b".to_owned(),
+                "link-a".to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn source_tag_input_skips_fptn_credentials_for_other_source_types() {
+        let mut data = RouterStoreData::empty_base();
+        data.outbound_sources.push(OutboundSource {
+            id: "subscription-1".to_owned(),
+            source_type: "subscription".to_owned(),
+            fptn_access_token: "unused-token".to_owned(),
+            fptn_sni: "unused-sni".to_owned(),
+            ..Default::default()
+        });
+        let snapshots = source_tag_inputs_from_store(&data);
+        assert_eq!(snapshots.len(), 1);
+        assert!(!snapshots[0].is_fptn);
+        assert!(snapshots[0].fptn_access_token.is_empty());
+        assert!(snapshots[0].fptn_sni.is_empty());
+    }
+
+    #[test]
+    fn server_clients_snapshot_copies_only_the_requested_page_and_preserves_indexes() {
+        let clients = (0..7)
+            .map(|index| InboundClient {
+                id: format!("client-{index}"),
+                name: if index == 6 {
+                    "  ".to_owned()
+                } else {
+                    format!(" Client {index} ")
+                },
+                enabled: index % 2 == 0,
+                up: index as u64 * 1024,
+                down: index as u64 * 2048,
+                ..Default::default()
+            })
+            .collect();
+        let server = InboundServer {
+            id: "server-1".to_owned(),
+            label: "Edge".to_owned(),
+            clients,
+            ..Default::default()
+        };
+
+        let snapshot = ServerClientsViewSnapshot::from_server(&server, 1, true);
+        assert!(snapshot.ru);
+        assert_eq!(snapshot.server_id, "server-1");
+        assert_eq!(snapshot.server_label, "Edge");
+        assert_eq!(snapshot.client_count, 7);
+        assert_eq!(snapshot.safe_page, 1);
+        assert_eq!(snapshot.total_pages, 2);
+        assert_eq!(snapshot.clients.len(), 1);
+        assert_eq!(snapshot.clients[0].index, 6);
+        assert_eq!(snapshot.clients[0].display_name, "client-6");
+        assert!(snapshot.clients[0].enabled);
+        assert_eq!(snapshot.clients[0].up, 6 * 1024);
+        assert_eq!(snapshot.clients[0].down, 6 * 2048);
+    }
+
+    #[cfg(feature = "parental")]
+    #[test]
+    fn guest_mode_snapshot_contains_only_fields_used_by_the_view() {
+        let mut data = RouterStoreData::empty_base();
+        data.telegram.language = "en".to_owned();
+        data.guest_mode.enabled = true;
+        data.guest_mode.mode = "all".to_owned();
+        data.guest_mode.isolate_lan = false;
+        data.guest_mode.block_router_admin = false;
+        data.guest_mode.guest_devices = vec!["192.0.2.1".to_owned()];
+        data.guest_mode.trusted_devices = vec!["192.0.2.2".to_owned()];
+        data.guest_mode.bandwidth_limit_mbps = 25;
+        data.guest_mode.daily_time_limit = 90;
+
+        let guest = &data.guest_mode;
+        let snapshot = GuestModeViewSnapshot {
+            ru: is_ru(&data),
+            enabled: guest.enabled,
+            mode: guest.mode.clone(),
+            isolate_lan: guest.isolate_lan,
+            block_router_admin: guest.block_router_admin,
+            guest_device_count: guest.guest_devices.len(),
+            trusted_device_count: guest.trusted_devices.len(),
+            bandwidth_limit_mbps: guest.bandwidth_limit_mbps,
+            daily_time_limit: guest.daily_time_limit,
+        };
+
+        assert!(!snapshot.ru);
+        assert!(snapshot.enabled);
+        assert_eq!(snapshot.mode, "all");
+        assert!(!snapshot.isolate_lan);
+        assert!(!snapshot.block_router_admin);
+        assert_eq!(snapshot.guest_device_count, 1);
+        assert_eq!(snapshot.trusted_device_count, 1);
+        assert_eq!(snapshot.bandwidth_limit_mbps, 25);
+        assert_eq!(snapshot.daily_time_limit, 90);
+    }
+    #[test]
+    fn server_detail_projection_preserves_display_fields_and_defaults() {
+        let server = InboundServer {
+            id: "server-2".to_owned(),
+            enabled: false,
+            label: "  Edge gateway  ".to_owned(),
+            protocol: "wireguard".to_owned(),
+            listen_port: 51820,
+            security: String::new(),
+            public_host: "vpn.example.test".to_owned(),
+            routing_mode: String::new(),
+            clients: vec![InboundClient::default(), InboundClient::default()],
+            ..Default::default()
+        };
+
+        let snapshot = ServerDetailViewSnapshot::from(&server);
+        assert_eq!(snapshot.display_name(), "Edge gateway");
+        assert!(!snapshot.enabled);
+        assert_eq!(snapshot.protocol, "wireguard");
+        assert_eq!(snapshot.listen_port, 51820);
+        assert_eq!(snapshot.security_label(), "none");
+        assert_eq!(snapshot.public_host, "vpn.example.test");
+        assert_eq!(snapshot.routing_mode_label(), "rules");
+        assert_eq!(snapshot.client_count, 2);
+    }
+}
+
+#[cfg(test)]
+mod section_count_projection_tests {
+    use super::*;
+
+    #[test]
+    fn candidate_group_tags_keep_balancer_then_sorted_proxy_order() {
+        let section = RoutingSection {
+            id: "main".to_owned(),
+            balancer_refs: vec![
+                "primary".to_owned(),
+                "primary".to_owned(),
+                "backup".to_owned(),
+            ],
+            ..Default::default()
+        };
+        let clash = serde_json::json!({
+            "proxies": {
+                "bal-main-backup": {},
+                "bal-main-primary": {},
+                "unrelated": {}
+            }
+        });
+
+        assert_eq!(
+            candidate_section_group_tags(&section, Some(&clash)),
+            vec![
+                "bal-main-primary".to_owned(),
+                "bal-main-backup".to_owned(),
+                "sel-main".to_owned(),
+                "main-out".to_owned(),
+                "main".to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn borrowed_section_counts_match_ordered_unique_collectors() {
+        let mut data = RouterStoreData::empty_base();
+        let mut section = RoutingSection {
+            id: "main".to_string(),
+            community_lists: vec![
+                " youtube ".to_string(),
+                "youtube".to_string(),
+                "GitHub".to_string(),
+                "github".to_string(),
+                " ".to_string(),
+            ],
+            domains: vec![
+                " example.com ".to_string(),
+                "example.com".to_string(),
+                "EXAMPLE.com".to_string(),
+            ],
+            user_domains: vec!["sub.example.com".to_string()],
+            condition_refs: vec!["cond-1".to_string()],
+            ..Default::default()
+        };
+        data.conditions.push(crate::store::TrafficCondition {
+            id: "cond-1".to_string(),
+            community_lists: vec!["youtube".to_string(), " discord ".to_string()],
+            domains: vec!["example.com".to_string(), "sub.example.com".to_string()],
+            user_domains: vec!["other.example.com".to_string()],
+            ..Default::default()
+        });
+
+        assert_eq!(
+            count_section_lists(&data, &section),
+            collect_section_lists(&data, &section).len()
+        );
+        assert_eq!(
+            count_section_domains(&data, &section),
+            collect_section_domains(&data, &section).len()
+        );
+        assert_eq!(
+            collect_section_lists(&data, &section),
+            vec![
+                "youtube".to_owned(),
+                "GitHub".to_owned(),
+                "github".to_owned(),
+                "discord".to_owned(),
+            ]
+        );
+        assert_eq!(
+            collect_section_domains(&data, &section),
+            vec![
+                "example.com".to_owned(),
+                "EXAMPLE.com".to_owned(),
+                "sub.example.com".to_owned(),
+                "other.example.com".to_owned(),
+            ]
+        );
+
+        section.community_lists.push("Discord".to_string());
+        assert_eq!(
+            count_section_lists(&data, &section),
+            collect_section_lists(&data, &section).len()
+        );
+    }
+}
+
+#[cfg(test)]
+mod device_collection_snapshot_tests {
+    use super::*;
+
+    #[test]
+    fn device_detail_snapshot_precomputes_exclusion_and_visible_section_indexes() {
+        let mut data = RouterStoreData::empty_base();
+        data.device_registry.insert(
+            "192.0.2.1".to_owned(),
+            crate::store::DeviceMeta {
+                ip: "192.0.2.1".to_owned(),
+                mac: "AA:AA:AA:AA:AA:01".to_owned(),
+                custom_name: "Registry phone".to_owned(),
+                note: "registry note".to_owned(),
+                static_lease: true,
+                ..Default::default()
+            },
+        );
+        data.device_registry.insert(
+            "192.0.2.2".to_owned(),
+            crate::store::DeviceMeta {
+                ip: "192.0.2.2".to_owned(),
+                mac: "BB:BB:BB:BB:BB:02".to_owned(),
+                custom_name: "Registry-only".to_owned(),
+                note: "managed".to_owned(),
+                static_lease: true,
+                ..Default::default()
+            },
+        );
+        data.sections = vec![
+            RoutingSection {
+                id: "first".to_owned(),
+                label: " First section ".to_owned(),
+                fully_routed_ips: vec!["192.0.2.1".to_owned()],
+                excluded_ips: vec!["192.0.2.3".to_owned()],
+                ..Default::default()
+            },
+            RoutingSection {
+                id: "second".to_owned(),
+                label: "Second section".to_owned(),
+                fully_routed_ips: vec!["192.0.2.1".to_owned(), "192.0.2.2".to_owned()],
+                ..Default::default()
+            },
+        ];
+        for index in 2..8 {
+            data.sections.push(RoutingSection {
+                id: format!("section-{index}"),
+                label: format!("Section {index}"),
+                ..Default::default()
+            });
+        }
+
+        let snapshot = DeviceCollectionSnapshot::from_store(&data);
+        let detail = DeviceDetailSnapshot::from_store(&data);
+        assert_eq!(
+            snapshot
+                .routed_section_by_ip
+                .get("192.0.2.1")
+                .map(String::as_str),
+            Some("first")
+        );
+        assert_eq!(
+            snapshot
+                .routed_section_by_ip
+                .get("192.0.2.2")
+                .map(String::as_str),
+            Some("second")
+        );
+        assert!(detail.excluded_ips.contains("192.0.2.3"));
+        assert_eq!(
+            detail.section_labels.get("first").map(String::as_str),
+            Some("First section")
+        );
+        assert_eq!(detail.visible_sections.len(), 6);
+        assert_eq!(detail.visible_sections[0].id, "first");
+        assert_eq!(detail.visible_sections[0].display_name, "First section");
+        assert_eq!(detail.visible_sections[5].id, "section-5");
+
+        let devices = snapshot.collect_devices(&[
+            LanDevice {
+                ip: "192.0.2.1".to_owned(),
+                mac: "DD:DD:DD:DD:DD:01".to_owned(),
+                custom_name: "Live phone".to_owned(),
+                ..Default::default()
+            },
+            LanDevice {
+                ip: "192.0.2.4".to_owned(),
+                ..Default::default()
+            },
+        ]);
+        assert_eq!(
+            devices
+                .iter()
+                .map(|device| device.ip.as_str())
+                .collect::<Vec<_>>(),
+            vec!["192.0.2.1", "192.0.2.2", "192.0.2.4"]
+        );
+        assert_eq!(devices[0].mac, "DD:DD:DD:DD:DD:01");
+        assert_eq!(devices[0].custom_name, "Registry phone");
+        assert_eq!(devices[0].routed_section, "first");
+        assert_eq!(devices[1].mac, "BB:BB:BB:BB:BB:02");
+        assert_eq!(devices[1].custom_name, "Registry-only");
+        assert_eq!(devices[1].interface, "br-lan");
+        assert_eq!(devices[1].routed_section, "second");
+        assert!(devices[2].routed_section.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod section_active_latency_tests {
+    use super::*;
+
+    #[test]
+    fn section_view_reads_only_the_active_node_latency() {
+        let mut live = LiveTelemetry::default();
+        live.node_latencies_ms.insert("node-a".to_string(), 42);
+        live.node_latencies_ms.insert("node-b".to_string(), 17);
+
+        assert_eq!(section_active_latency_ms(&live, "node-a"), Some(42));
+        assert_eq!(section_active_latency_ms(&live, "missing"), None);
     }
 }

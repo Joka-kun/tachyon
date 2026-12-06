@@ -9,10 +9,11 @@
     "lint": "eslint src --ext .ts,.tsx",
     "lint:fix": "eslint src --ext .ts,.tsx --fix",
     "build:views": "node --no-warnings build-views.js",
-    "build": "tsc --noEmit && tsup src/main.ts && npm run build:views",
+    "build": "tsc --noEmit && tsup src/main.ts && npm run build:views && npm run locales:distribute",
+    "build:light": "node build-light.js",
     "dev": "tsup src/main.ts --watch",
     "test": "vitest",
-    "ci": "npm run contracts:generate && npm run format && npm run lint -- --max-warnings=0 && npm run test -- --run && npm run build",
+    "ci": "node --test locales-utils.node-check.js && npm run contracts:generate && npm run format && npm run lint -- --max-warnings=0 && npm run test -- --run && npm run build",
     "locales:extract-calls": "node extract-calls.js",
     "locales:generate-pot": "node generate-pot.js",
     "locales:generate-po:ru": "node generate-po.js ru",
@@ -35,13 +36,15 @@
   },
   "overrides": {
     "@humanfs/node": ">=0.16.8",
+    "cross-spawn": "^7.1.0",
     "postcss": "8.5.23",
     "js-yaml": "^5.4.1",
     "@typescript-eslint/typescript-estree": {
-      "minimatch": "^11.0.5"
+      "minimatch": ">=11.0.8"
     },
     "sucrase": {
-      "glob": "^14.0.4"
+      "glob": ">=14.0.6",
+      "minimatch": ">=11.0.8"
     }
   },
   "optionalDependencies": {

@@ -1,0 +1,158 @@
+# Tachyon Fork — Engineering Notes
+
+Last updated: 2026-12-06
+
+## Store revision and transaction contract
+
+`RouterStoreData.base_revision` is process-local metadata (`serde(skip)`) and therefore becomes zero after JSON/LKG deserialization. It must never be treated as an implicit permission to replace the current store.
+
+- `StoreDataLock` advances its revision when a mutable write guard is dropped.
+- Ordinary `commit_transaction*` rejects revision zero and rejects a candidate whose revision differs from the current store.
+- The candidate is checked before expensive validation/compilation and again under the final store write lock before publication.
+- `commit_transaction_replacement*` is the explicit path for externally loaded replacement data. The caller must capture the expected revision before loading or parsing the replacement and pass that exact revision through.
+- Do not stamp a replacement with the current revision immediately before commit: that would conceal writes that happened during preparation.
+
+## Replacement call-site rules
+
+Use explicit replacement semantics for REST full-store import/restore, UBUS config import, LKG/history rollback, snapshot restore, factory reset and other operations that intentionally replace the whole store.
+
+Use ordinary checked transactions for partial mutations cloned from `state.data`; the clone carries its original revision and will conflict if another writer commits first.
+
+`/api/store` and `/api/wizard/apply` capture the revision before deserialization and inline subscription parsing. `/api/restore` captures it before the pre-restore snapshot and parsing. Both profile and raw JSON restore use the explicit replacement API.
+
+## JSON/UCI mirror publication
+
+A detached clone can publish stale JSON/UCI state after a newer transaction. The per-AppState mirror gate serializes publishers and seeded replacement commits. A seeded transaction releases the global commit gate before waiting for the mirror gate, then reacquires the commit gate and rechecks the Store revision under the final write guard. It registers the replacement seed before releasing the mirror gate.
+
+The JSON section map and UCI config file are process-global resources. Their canonical lock order is **global UCI transaction gate → per-AppState mirror gate → Store lock**. Never acquire the UCI gate after holding the mirror gate.
+
+- Public snapshot/capture and full-publish entry points acquire UCI, then mirror. Private `*_uci_locked` helpers are only for callers that already own the UCI gate; they acquire mirror but never recursively acquire UCI.
+- Mutating UBUS UCI calls/batches and HTTP UCI apply/rollback/revert actions run in detached completion tasks. Cancelling the HTTP caller cannot drop the UCI gate between a JSON edit and its Store import. Regression tests abort the caller while Store import is blocked, then verify the transaction completes before the gate is released. A caller may lose the response while the transaction still completes; clients should refresh state before retrying non-idempotent operations such as anonymous section creation.
+- UCI command handlers, UI preferences, lite mode, language changes, DNS recommendation apply, desync strategy and watchdog mutations retain the UCI gate across JSON persistence and Store synchronization.
+- A cache-only refresh with no pending replacement seed acquires only mirror and uses the narrow section-cache projection. If a pending seed exists, it is a JSON publisher and must acquire UCI then mirror.
+- State-aware publication captures only `mirror_sync_projection` under a short Store read guard. Store read guards are released before serialization, persistent JSON/UCI writes and section-cache generation.
+- Blocking-pool publication retains the mirror gate until the worker finishes. The revision-pinned publisher checks the Store revision after blocking work, retries against the latest projection a bounded number of times, and leaves unstable work unacknowledged so a queued publisher can publish the newer state.
+
+Snapshot/profile import and UCI synchronization capture a Store candidate and its extension-field map under the same UCI + mirror gate. A concurrent seeded commit therefore cannot make the candidate combine one Store revision with another mirror revision. Ticket import is a normal checked partial transaction and does not carry a redundant replacement seed.
+
+UCI rollback baselines capture Store and JSON/UCI sections together. The baseline revision is advanced only when it exactly matches the pre-commit revision of the UCI transaction; otherwise rollback remains stale and is rejected rather than erasing an intervening writer.
+
+Replacement seeds are registered only by the transaction that commits them. The canonical mirror flush accepts no detached seed argument, so REST, UBUS and Telegram callers cannot re-register an old seed after a newer commit. A failed transaction leaves the pending mirror seed untouched.
+
+The raw JSON snapshot setter is private. The detached Store-to-JSON helper is test-only; production callers use the state-aware publisher. Under `cfg(test)`, `json_sections_path()` uses a process-local temporary file rather than the router's configured data directory.
+
+**Boundary:** this covers UCI edits and normal Store writers that use the state-aware publication path. Direct Store mutations that bypass the transaction/publication path remain an audit target and must be routed through that boundary; do not claim that arbitrary direct writes are automatically mirrored.
+
+## Constrained async stack
+
+AI Doctor v4 assembles a comparatively large async analysis future. Heap-pin that future at entry points and test call sites so it does not inflate caller stack frames on targets and CI runs using a 512 KiB thread stack. Do not mask stack regressions by increasing `RUST_MIN_STACK` or ignoring the tool-loop test.
+
+## Read models and performance
+
+- Read-only diagnostics should copy only the fields required by the view, not full `RouterStoreData` or `LiveTelemetry`.
+- CLI snapshot metadata and LiveTelemetry reads should use method-specific projections; avoid full Store clones for version/settings/status-only methods.
+- Telegram device lists use compact `DeviceViewEntry` rows and build detail-only indexes only for detail screens.
+- Device callbacks carry stable IP identity, not a sorted-vector index; missing devices must fail closed.
+- Keep filesystem discovery, Core requests, sorting and expensive rendering outside store/live lock scopes.
+- Do not infer a runtime speedup from source-level clone counts. Record same-device CPU, RSS, allocations and lock wait/hold measurements.
+
+## Cleanup policy
+
+Before deleting any file, verify references in Rust/frontend source, build scripts, packaging manifests, CI, docs, tests and downstream compatibility paths. Retain tests, migration fixtures, provenance and compatibility re-exports unless a separate removal proof exists.
+
+## Qualification constraints
+
+- Keep one integration candidate; verify exact parent/head SHAs before promotion.
+- A passing historical CI run qualifies only its exact commit tree, not later rebases or commits.
+- Do not merge competing DEFLATE implementations together; choose one only after target-device latency, throughput, memory and package measurements.
+- Tachyon Core, the live router, service state and deployed packages are out of scope for this architecture-only work.
+
+**Store-writer boundary:** production `StoreDataLock::write()` acquires the same per-AppState mirror gate used by publication, and transaction commits acquire that gate explicitly before taking the Store write lock. This prevents a Store mutation from crossing an in-flight snapshot-to-persistence window. The gate only serializes access: direct Store mutations still need their existing explicit save/mirror-publication path, and must not be described as automatically persisted or published. Synchronous `blocking_read()` remains test-only; production writes use the async gate.
+
+## Mirror seed commit order and rollback
+
+Replacement seed generation belongs to the serialized successful commit, not preparation. Keep the pending seed until successful publication; rollback captures Store and JSON/UCI sections as one consistent pair under the documented gate order.
+
+## Async source parsing and revision pinning
+
+Capture the Store revision before asynchronous proxy-link parsing. Reject a changed revision before cloning or committing; never re-stamp an old request with a newer revision.
+
+## Panel-auth scoped compare-and-apply
+
+Authentication changes are a field-scoped mutation, not a Core configuration replacement.
+
+- Capture the complete `PanelAuthFields` set once and use that same snapshot to verify the current password and prepare the requested update.
+- Under the Store write lock, compare the current auth fields with the captured set. If they differ, return a conflict; do not overwrite newer credentials.
+- If unrelated Store fields changed, preserve them and apply only the auth fields. Do not use a whole-Store revision check for this scoped operation.
+- Persist with `save_locked` while the Store write guard is held. If persistence fails, restore only the prior auth fields and preserve unrelated current edits.
+- Keep the login verification path on the same immutable auth projection.
+
+## Subscription refresh conflict scope
+
+Subscription refreshes already retain a request snapshot and compare the current source with `subscription_request_unchanged` before applying fetched results. Prefer this source-scoped guard over a whole-Store revision check for memory-only telemetry updates: unrelated routing/settings writes should not invalidate an unchanged subscription refresh.
+
+A source-scoped path must still avoid overwriting newer telemetry. For fields such as upload/download counters, merge fetched values only when the current field still matches the pre-fetch value; otherwise preserve the newer current value. Persistent full-store candidates remain protected by the transaction engine's revision checks. Use deterministic race tests for both same-source edits and unrelated Store writes before choosing the final policy.
+
+## Snapshot metadata must stay streaming
+
+Snapshot listing and retention need only a small metadata header. Large `store_data` and `config_sections` payloads should be consumed as `IgnoredAny`, not materialized into a second object tree.
+
+- Do not use `#[serde(untagged)]` for the direct/wrapped header envelope. In the locked `serde_derive 1.0.229` implementation, untagged deserialization first builds a `Content` tree through `ContentVisitor`, defeating field-level `IgnoredAny` for large payloads.
+- Use a custom streaming `MapAccess` visitor to detect wrapped profiles without buffering the enclosing object.
+- Parse the wrapped inner header with the normal `SnapshotProfileHeader` struct deserializer. For direct profiles, retain only the small metadata fields and skip payload values.
+- Keep the full compatibility parser for legacy and incomplete formats. Direct, wrapped and legacy fixtures must preserve existing list/retention behavior.
+- A test-only allocation counter guards direct and wrapped reads of separate 4 MiB `store_data` and `config_sections` payloads; each metadata read must stay below 512 KiB of allocations.
+- Treat this allocation bound as a regression guard, not a complete runtime benchmark. Benchmark representative snapshots on the same target hardware.
+
+## JSON redaction and ownership
+
+- Keep sensitive-key matching and redaction semantics identical across borrowed and in-place APIs.
+- The in-place redactor should use an explicit work stack for objects and arrays; recursion makes stack usage proportional to untrusted JSON nesting depth.
+- If the caller already owns the JSON context, call `redact_json_value_in_place` directly. Do not construct a second complete redacted tree.
+- Sensitive values and arrays under sensitive keys are redacted as whole values/elements; do not descend into them.
+- Keep parity tests and a deep-nesting regression test. The borrowed `redact_json_value` API remains unchanged for callers that cannot transfer ownership.
+
+## Store lock accessors in tests
+
+Blocking `StoreDataLock` read helpers exist only under `#[cfg(test)]` and should be `pub(crate)`, not part of the production API. Production handlers and mutations must use the async lock interface. Do not add a synchronous production escape hatch to simplify tests.
+
+## Config-validation settings projection
+
+`GlobalSettings` has 229 fields. PR #178's source audit identified 79 settings fields read transitively by config validation/compilation. The validation path should use `config_validation_projection()` before moving work to `spawn_blocking`; preserve the full-settings projection only for consumers that demonstrably need it. Keep field-level copy tests and compare validation errors, warnings and compiled output against the full Store in both supported feature configurations.
+
+- `download_lists_via_proxy` and `download_lists_via_proxy_section` are compiler inputs via `resolve_lists_download_outbound_tag`; both must be copied. The parity fixture enables list-download proxying through a concrete proxy section/source so omitting either setting changes the compiled result.
+- `server_subscription_host` is intentionally excluded: the only production read in `config_gen.rs` is in `build_router_subscription_payload` (subscription export), not in the config-validation/compiler path. The other unprojected settings references found by the source scan (`dns_local_cache`, `disable_quic`, `hosts_list_urls`, `selective_tproxy`) are test fixtures, not production compiler reads.
+
+## Config-plan reference indexes
+
+The transaction planner builds borrowed ID indexes once per planning call. Reuse the outbound-source map for both reference-existence checks and later source lookup instead of allocating a second ID set. For outbound groups, preserve the current first-match behavior when duplicate IDs exist; for balancers, preserve the current any-enabled-match behavior. These semantics are deliberately different and have regression coverage. The index build is O(n) and reference checks are average O(1); do not claim a numeric speedup without same-device measurements.
+
+## Async lock lifetime and read-path projections
+
+- PR #202 narrows the Clash group resolver snapshot to exactly `sections`, `outbound_sources`, `balancers` and `outbound_groups`. The transitive read set is `resolve_clash_group_for_target` -> `collect_store_section_leaf_tags` -> `collect_section_sources_with_owner` -> `config_gen::build_all_source_outbounds`; the final helper consumes `outbound_sources`.
+- Preserve the existing snapshot-before-Core-GET timing in `handle_clash_set_group_proxy`; do not move the snapshot after the network request without a separate consistency analysis. The projection is detached and read-only; the canonical Store remains the source of truth.
+- PR #202 also scopes the `handle_clash_get_proxy_latencies` group resolver read guard so it is dropped before Core's delay request.
+- PR #204 reads the Live core-running flag and releases that guard before awaiting `CoreManager::has_spawned_child`; it also awaits each JoinSet probe result without holding the LiveTelemetry write lock, then takes a short write guard to publish the result.
+- PR #205 materializes owned REST response values while Store/Live state is guarded and releases the guard before writing to the client socket. The existing mirror-sync call remains unchanged and is not included in this lock-lifetime claim.
+- Treat data-lock-across-await or data-lock-across-I/O as a correctness and latency hazard. Distinguish shared-state data locks from operation-serialization mutexes that intentionally span an operation: Core `reload_lock`, subscription `sub_refresh_lock`, AdGuard `update_lock`, `DNSMASQ_INIT_LOCK` and Fuzzer `start_gate` require explicit ordering/idempotency rationale and race tests.
+- These source changes reduce copied state or lock hold duration structurally. Do not claim a numeric speedup until same-device before/after measurements include lock wait/hold, p50/p95 latency, CPU, RSS and allocations.
+
+## Subprocess timeout and cancellation contract — 2026-12-05
+
+A Tokio timeout cancels the future waiting on a child process; it does not, by itself, guarantee that the operating-system child is terminated. For timeout-bounded `tokio::process::Command` operations, set `kill_on_drop(true)` on the command before `output()`, `status()` or `spawn()`, unless the code explicitly owns the child and kills/reaps it on every cancellation/timeout path.
+
+- The shared `net_stack::run_status_with_timeout` helper already enforces `kill_on_drop(true)`; callers should use it for status-only commands when appropriate.
+- The CoreManager bounded stdin/output runner and iptables stdin runner already combine kill-on-drop with explicit kill/wait handling.
+- The 2026-12-05 audit scanned all 33 Rust source files under `src/`. Direct timeout-bounded command paths were corrected in API/UBUS authentication and neighbor lookup, nft/UCI/firewall/SQM operations, iptables diagnostics, diagnostic utilities, AI Doctor, WARP registration and WAN watchdog/route operations.
+- Preserve existing timeout values, arguments, error responses and allowlists. Do not convert an intentional long-running daemon launch into a timeout-bound child.
+- Re-run the exact-head Full/Light tests and ARM package qualification after any change to process lifecycle handling.
+
+
+## Network-stack read projections
+
+OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone the full `RouterStoreData` when they only compile firewall, DNS and network-stack inputs. The owned projection copies settings, sections, conditions, outbound sources, servers, profiles and guest-mode state, while excluding unrelated UI/runtime metadata, balancers, outbound groups, schedules and migration history.
+
+- Use the projection only where every transitive reader is covered by its copied fields; `fix_dnsmasq` also uses it because inline-host generation reads only settings and routing-section host rules.
+- Keep full Store snapshots for code paths that inspect excluded collections.
+- Regression checks compare compiled nftables, TUN guard, dnsmasq and iptables outputs, and verify feature-dependent fields are preserved while UI-only state is omitted.
+- This reduces copied state at the source level; do not claim a runtime speedup until CPU, RSS, allocations and lock wait/hold time are measured on the target router.

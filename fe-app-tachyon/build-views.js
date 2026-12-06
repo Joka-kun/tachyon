@@ -4,14 +4,24 @@ import { fileURLToPath } from 'node:url';
 import Module from 'node:module';
 import ts from 'typescript';
 import * as esbuild from 'esbuild';
+import { extractTranslationKeys } from './translation-keys.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+const edition =
+  (process.env.TACHYON_EDITION || 'full').toLowerCase() === 'light'
+    ? 'light'
+    : 'full';
+const isLightEdition = edition === 'light';
+const LIGHT_EXCLUDED_VIEWS = new Set(['server.ts', 'parental.ts']);
+
 const viewsSrcDir = path.resolve(__dirname, 'src/views');
 const viewsOutDir = path.resolve(
   __dirname,
-  '../luci-app-tachyon/htdocs/luci-static/resources/view/tachyon',
+  isLightEdition
+    ? '../luci-app-tachyon-light/htdocs/luci-static/resources/view/tachyon'
+    : '../luci-app-tachyon/htdocs/luci-static/resources/view/tachyon',
 );
 
 function stripTsTypes(tsCode, fileName) {
@@ -40,17 +50,43 @@ async function buildViews() {
     return;
   }
 
-  const tsFiles = entries.filter((f) => f.endsWith('.ts')).sort();
+  const tsFiles = entries
+    .filter((f) => f.endsWith('.ts') && (!isLightEdition || !LIGHT_EXCLUDED_VIEWS.has(f)))
+    .sort();
   if (tsFiles.length === 0) return;
 
   await fs.mkdir(viewsOutDir, { recursive: true });
 
+  if (isLightEdition) {
+    for (const excluded of LIGHT_EXCLUDED_VIEWS) {
+      const staleJs = path.join(viewsOutDir, excluded.replace(/\.ts$/, '.js'));
+      await fs.rm(staleJs, { force: true }).catch(() => null);
+    }
+  }
+
+  // Reuse translation keys from the exact generated view text instead of
+  // reopening every view from disk during Light locale generation.
+  const generatedViews = new Set();
+  const usedKeys = new Set();
   for (const tsFile of tsFiles) {
     const srcPath = path.join(viewsSrcDir, tsFile);
     const outFile = tsFile.replace(/\.ts$/, '.js');
     const outPath = path.join(viewsOutDir, outFile);
 
-    const rawTs = await fs.readFile(srcPath, 'utf8');
+    let rawTs = await fs.readFile(srcPath, 'utf8');
+    if (isLightEdition) {
+      rawTs = rawTs.replace(
+        /\/\*\s*@tachyon-full-only:start\s*\*\/[\s\S]*?\/\*\s*@tachyon-full-only:end\s*\*\//g,
+        '',
+      );
+    }
+    if (isLightEdition && tsFile === 'tachyon.ts') {
+      // Remove LuCI require directives for excluded Full-only view modules so LuCI loader does not 404
+      rawTs = rawTs.replace(
+        /^['"]require view\.tachyon\.(?:server|parental) as [^'"]+['"];\r?\n?/gm,
+        '',
+      );
+    }
     // Remove leading linter/TS directive comments that belong only to the TS source
     const cleanedTs = rawTs.replace(
       /^(?:\/\*[\s\S]*?\*\/\s*|\/\/[^\n]*\n\s*)*/,
@@ -69,9 +105,18 @@ async function buildViews() {
       minifySyntax: false,
       minifyIdentifiers: false,
       legalComments: 'none',
+      define: {
+        __TACHYON_EDITION__: JSON.stringify(edition),
+      },
     });
 
-    const cleanedJs = minifiedJs.replace(/\n*\/\/# sourceURL=[^\n]+\n*/g, '\n');
+    let cleanedJs = minifiedJs.replace(/\n*\/\/# sourceURL=[^\n]+\n*/g, '\n');
+    if (isLightEdition && tsFile === 'tachyon.ts') {
+      cleanedJs = cleanedJs.replace(
+        /(['"])require view\.tachyon\.(?:server|parental) as [^'"]+\1;?/g,
+        '',
+      );
+    }
     const luciJs = cleanedJs.replace(
       /(^|[;}\n])export default(?=\s|[{([])/,
       '$1return',
@@ -99,6 +144,10 @@ async function buildViews() {
     const existing = await fs.readFile(outPath, 'utf8').catch(() => null);
     if (existing !== luciJs) {
       await fs.writeFile(outPath, luciJs, 'utf8');
+    }
+    if (isLightEdition && outFile !== 'i18n_ru.js') {
+      generatedViews.add(outFile);
+      for (const key of extractTranslationKeys(luciJs, outFile)) usedKeys.add(key);
     }
   }
 
@@ -143,9 +192,26 @@ async function buildViews() {
       }
     }
     flush();
+    let finalTrMap = trMap;
+    if (isLightEdition) {
+      const outFiles = await fs.readdir(viewsOutDir);
+      for (const fname of outFiles) {
+        if (!fname.endsWith('.js') || fname === 'i18n_ru.js' || generatedViews.has(fname)) continue;
+        const generated = await fs.readFile(path.join(viewsOutDir, fname), 'utf8');
+        for (const key of extractTranslationKeys(generated, fname)) {
+          usedKeys.add(key);
+        }
+      }
+      finalTrMap = {};
+      for (const [k, v] of Object.entries(trMap)) {
+        if (usedKeys.has(k.trim())) {
+          finalTrMap[k] = v;
+        }
+      }
+    }
     const i18nJs =
       'window.TR = window.TR || {}; window.TR_RAW = ' +
-      JSON.stringify(trMap) +
+      JSON.stringify(finalTrMap) +
       "; if (typeof sfh === 'function' && typeof trimws === 'function') { for (const [k, v] of Object.entries(window.TR_RAW)) { if (v) window.TR[sfh(trimws(k))] = v; } }\n";
     const i18nOut = path.join(viewsOutDir, 'i18n_ru.js');
     const prevI18n = await fs.readFile(i18nOut, 'utf8').catch(() => null);
@@ -154,7 +220,16 @@ async function buildViews() {
     }
   }
 
-  console.log(`Built ${tsFiles.length} TypeScript LuCI views → ${viewsOutDir}`);
+  let totalBytes = 0;
+  for (const fname of await fs.readdir(viewsOutDir)) {
+    if (!fname.endsWith('.js')) continue;
+    const st = await fs.stat(path.join(viewsOutDir, fname));
+    totalBytes += st.size;
+  }
+
+  console.log(
+    `Built ${tsFiles.length} TypeScript LuCI views [${edition}] (${totalBytes} bytes total) -> ${viewsOutDir}`,
+  );
 }
 
 buildViews().catch((err) => {

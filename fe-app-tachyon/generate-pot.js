@@ -1,5 +1,5 @@
 import fs from 'fs/promises';
-import { getGitUser } from './locales-utils.js';
+import { getGitUser, writeLocaleIfChanged } from './locales-utils.js';
 
 const inputFile = 'locales/calls.json';
 const outputFile = 'locales/tachyon.pot';
@@ -59,9 +59,12 @@ async function generatePot() {
     const header = getPotHeader(gitUser);
     const body = entries.map(generateEntry).join('\n');
 
-    await fs.writeFile(outputFile, `${header}\n${body}`, 'utf8');
+    await writeLocaleIfChanged(outputFile, `${header}\n${body}`);
 
     console.log(`✅ POT-файл успешно создан: ${outputFile}`);
 }
 
-generatePot().catch(console.error);
+generatePot().catch((err) => {
+    console.error('Ошибка генерации POT файла:', err);
+    process.exitCode = 1;
+});

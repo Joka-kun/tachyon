@@ -1327,6 +1327,54 @@ fn test_quiet_hours_suppresses_non_critical_keeps_critical() {
     d.telegram.quiet_hours_end = "07".to_string();
 
     let night_secs = 3600; // 01:00
+    let day_secs = 12 * 3600;
+    let policy = BotNotificationPolicy::from_config(&d.telegram);
+    let policy_cases = [
+        (
+            "server_switch",
+            "<b>Переключение узла:</b> Main -> Node",
+            night_secs,
+        ),
+        ("failover", "<b>Failover:</b> backup", night_secs),
+        (
+            "auto_update",
+            "[Tachyon] Tachyon успешно обновлён: 2.0.0-beta.9 -> 2.0.0-beta.10",
+            night_secs,
+        ),
+        (
+            "restart",
+            "<b>Перезапуск ядра:</b> новый PID 123",
+            night_secs,
+        ),
+        ("wan", "<b>WAN:</b> внешний канал восстановлен", night_secs),
+        (
+            "crash",
+            "<b>Сбой ядра:</b> stopped unexpectedly",
+            night_secs,
+        ),
+        (
+            "dns_leak",
+            "<b>DNS:</b> local resolver unreachable — DNS leak risk",
+            night_secs,
+        ),
+        (
+            "wan",
+            "<b>WAN:</b> потеря связи на внешнем канале",
+            night_secs,
+        ),
+        (
+            "server_switch",
+            "<b>Переключение узла:</b> Main -> Node",
+            day_secs,
+        ),
+    ];
+    for (kind, text, now) in policy_cases {
+        assert_eq!(
+            policy.should_emit_at(kind, text, now),
+            should_emit_notification_at(&d, kind, text, now),
+            "snapshot notification policy diverged for {kind} at {now}"
+        );
+    }
     assert!(!should_emit_notification_at(
         &d,
         "server_switch",
@@ -2661,6 +2709,169 @@ async fn update_fptn_prompts_normalize_token_and_count_all_servers() {
 }
 
 #[test]
+fn bot_event_observer_snapshot_excludes_credentials_and_delivery_policy() {
+    let mut store = crate::store::RouterStoreData::empty_base();
+    store.settings.wan_failover_enabled = true;
+    store.settings.admin_pass_hash = "do-not-copy".to_string();
+    store.settings.admin_pass_salt = "do-not-copy-salt".to_string();
+    store.settings.session_secret = "do-not-copy-session".to_string();
+    store.settings.clash_api_secret = "do-not-copy-clash".to_string();
+    store.settings.agent_api_token = "do-not-copy-agent".to_string();
+    store.settings.yacd_secret_key = "do-not-copy-yacd".to_string();
+    store.settings.github_token = "do-not-copy-github".to_string();
+    store.settings.server_subscription_token = "do-not-copy-subscription".to_string();
+    store.settings.ai_doctor_api_key = "do-not-copy-ai-doctor".to_string();
+    store.telegram.enabled = true;
+    store.telegram.bot_token = "secret-bot-token".to_string();
+    store.telegram.admin_ids = vec![1001];
+    store.telegram.webhook_secret = "do-not-copy-webhook".to_string();
+    store.telegram.language = "en".to_string();
+    store.telegram.notify_server_switch = false;
+    store.telegram.quiet_hours_enabled = true;
+    store.telegram.quiet_hours_start = "22:00".to_string();
+    store.telegram.quiet_hours_end = "07:00".to_string();
+
+    store.sections.push(RoutingSection {
+        id: "main".to_string(),
+        enabled: true,
+        label: "Main VPN".to_string(),
+        active_selected_tag: "bal-main-b1".to_string(),
+        outbound_source_refs: vec!["custom1".to_string()],
+        balancer_refs: vec!["b1".to_string()],
+        description: "unrelated UI metadata".to_string(),
+        ..Default::default()
+    });
+    store.outbound_sources = vec![
+        crate::store::OutboundSource {
+            id: "sub1".to_string(),
+            source_type: "subscription".to_string(),
+            last_updated_unix: 42,
+            sub_last_error: "timeout".to_string(),
+            cached_nodes: vec![Default::default(), Default::default()],
+            ..Default::default()
+        },
+        crate::store::OutboundSource {
+            id: "custom1".to_string(),
+            name: "Custom source".to_string(),
+            source_type: "custom_json".to_string(),
+            custom_json: r#"{"tag":"custom-node","password":"must-not-be-copied"}"#.to_string(),
+            ..Default::default()
+        },
+    ];
+    store.balancers.push(crate::store::BalancerConfig {
+        id: "b1".to_string(),
+        name: "Sticky".to_string(),
+        mode: "sticky".to_string(),
+        ..Default::default()
+    });
+    store.profiles.push(crate::store::ParentalProfile {
+        id: "kids".to_string(),
+        enabled: true,
+        paused_until_unix: 2_000,
+        ..Default::default()
+    });
+    store.conditions.push(crate::store::TrafficCondition {
+        id: "smart_detect_test".to_string(),
+        name: "Smart Detect".to_string(),
+        user_domains: vec!["one.example".to_string(), "two.example".to_string()],
+        ..Default::default()
+    });
+    store.servers.push(crate::store::InboundServer {
+        id: "srv1".to_string(),
+        enabled: true,
+        label: "TLS inbound".to_string(),
+        security: "tls".to_string(),
+        tls_certificate_path: "/etc/tachyon/cert.pem".to_string(),
+        server_uuid: "must-not-be-copied".to_string(),
+        ..Default::default()
+    });
+
+    let snapshot = BotEventObserverStoreSnapshot::from_store(&store, 1_000);
+
+    assert!(snapshot.data.settings.admin_pass_hash.is_empty());
+    assert!(snapshot.data.settings.admin_pass_salt.is_empty());
+    assert!(snapshot.data.settings.session_secret.is_empty());
+    assert!(snapshot.data.settings.clash_api_secret.is_empty());
+    assert!(snapshot.data.settings.agent_api_token.is_empty());
+    assert!(snapshot.data.settings.yacd_secret_key.is_empty());
+    assert!(snapshot.data.settings.github_token.is_empty());
+    assert!(snapshot.data.settings.server_subscription_token.is_empty());
+    assert!(snapshot.data.settings.ai_doctor_api_key.is_empty());
+    assert!(snapshot.data.telegram.bot_token.is_empty());
+    assert!(snapshot.data.telegram.admin_ids.is_empty());
+    assert!(snapshot.data.telegram.webhook_secret.is_empty());
+    assert!(snapshot.data.profiles.is_empty());
+    assert!(snapshot.data.conditions.is_empty());
+    assert!(snapshot.data.outbound_sources[0].cached_nodes.is_empty());
+    assert_eq!(
+        snapshot.data.outbound_sources[1].custom_json,
+        r#"{"tag":"custom-node"}"#
+    );
+    assert_eq!(
+        snapshot.data.servers[0].tls_certificate_path,
+        "/etc/tachyon/cert.pem"
+    );
+    assert!(snapshot.data.servers[0].server_uuid.is_empty());
+    assert_eq!(snapshot.data.sections[0].active_selected_tag, "bal-main-b1");
+    assert!(snapshot.data.sections[0].description.is_empty());
+
+    assert_eq!(snapshot.subscription_state["sub1"].0, 42);
+    assert_eq!(snapshot.subscription_state["sub1"].1, "timeout");
+    assert_eq!(snapshot.subscription_node_counts.get("sub1"), Some(&2));
+    assert_eq!(snapshot.parental_blocked.get("kids"), Some(&true));
+    assert_eq!(snapshot.smart_detect_domain_count, 2);
+
+    let expected_tag_snapshot = crate::ubus_bridge::telemetry_tag_display_snapshot(&store);
+    let actual_tag_snapshot = crate::ubus_bridge::telemetry_tag_display_snapshot(&snapshot.data);
+    let expected_tags =
+        crate::ubus_bridge::build_telemetry_tag_display_map_from_snapshot(&expected_tag_snapshot);
+    let actual_tags =
+        crate::ubus_bridge::build_telemetry_tag_display_map_from_snapshot(&actual_tag_snapshot);
+    assert_eq!(actual_tags, expected_tags);
+    assert_eq!(
+        crate::ubus_bridge::resolve_telemetry_tag_display_name_from_snapshot(
+            "custom-node",
+            &actual_tags,
+            &actual_tag_snapshot,
+        ),
+        crate::ubus_bridge::resolve_telemetry_tag_display_name_from_snapshot(
+            "custom-node",
+            &expected_tags,
+            &expected_tag_snapshot,
+        )
+    );
+    assert!(is_per_flow_balancer_group(
+        &snapshot.data,
+        "main",
+        "bal-main-b1"
+    ));
+    assert_eq!(snapshot.ru, is_ru(&store));
+    assert_eq!(
+        snapshot.data.telegram.language,
+        crate::store::TgBotConfig::default().language
+    );
+    assert!(!snapshot.data.telegram.enabled);
+    assert_eq!(
+        snapshot.data.telegram.notify_server_switch,
+        crate::store::TgBotConfig::default().notify_server_switch
+    );
+    assert_ne!(
+        snapshot.data.telegram.notify_server_switch,
+        store.telegram.notify_server_switch
+    );
+    assert!(!snapshot.data.telegram.quiet_hours_enabled);
+    let policy = BotNotificationPolicy::from_config(&store.telegram);
+    assert_eq!(
+        policy.should_emit_at("server_switch", "switch", 0),
+        should_emit_notification_at(&store, "server_switch", "switch", 0)
+    );
+    assert_eq!(
+        policy.should_emit_at("crash", "crash", 0),
+        should_emit_notification_at(&store, "crash", "crash", 0)
+    );
+}
+
+#[test]
 fn test_event_observer_200_ring_does_not_replay_and_advances_seq() {
     let mut live = crate::store::LiveTelemetry::default();
     for idx in 0..204 {
@@ -2674,19 +2885,21 @@ fn test_event_observer_200_ring_does_not_replay_and_advances_seq() {
         ..Default::default()
     };
 
-    let (first, emitted_first) = collect_observed_event_notifications(&mut obs, &live, 1_000, true);
+    let (first, emitted_first) =
+        collect_observed_event_notifications(&mut obs, &live.events, 1_000, true);
     assert_eq!(first.len(), crate::store::MAX_EVENTS_RING);
     assert!(emitted_first);
     assert_eq!(obs.last_seen_event_seq, 205);
 
     // Repeating poll with a full 200-event ring must emit 0 notifications (no replay bug).
     let (second, emitted_second) =
-        collect_observed_event_notifications(&mut obs, &live, 1_005, true);
+        collect_observed_event_notifications(&mut obs, &live.events, 1_005, true);
     assert!(second.is_empty());
     assert!(!emitted_second);
 
     live.push_event("info", "core_mgr", "tachyon-core started (PID 4242)");
-    let (third, emitted_third) = collect_observed_event_notifications(&mut obs, &live, 1_305, true);
+    let (third, emitted_third) =
+        collect_observed_event_notifications(&mut obs, &live.events, 1_305, true);
     assert_eq!(third.len(), 1);
     assert!(emitted_third);
     assert!(third[0].1.contains("4242"));
@@ -2706,7 +2919,8 @@ fn test_watchdog_config_drift_restart_alert_rate_limited_300s() {
         "watchdog",
         "Watchdog action executed: L2_config_drift_reload",
     );
-    let (first, emitted_first) = collect_observed_event_notifications(&mut obs, &live, 1_000, true);
+    let (first, emitted_first) =
+        collect_observed_event_notifications(&mut obs, &live.events, 1_000, true);
     assert_eq!(first.len(), 1);
     assert_eq!(first[0].0, "restart");
     assert!(emitted_first);
@@ -2716,7 +2930,8 @@ fn test_watchdog_config_drift_restart_alert_rate_limited_300s() {
         "watchdog",
         "Watchdog action executed: L2_config_drift_reload",
     );
-    let (within_cooldown, _) = collect_observed_event_notifications(&mut obs, &live, 1_060, true);
+    let (within_cooldown, _) =
+        collect_observed_event_notifications(&mut obs, &live.events, 1_060, true);
     assert!(within_cooldown.is_empty());
 
     live.push_event(
@@ -2725,7 +2940,7 @@ fn test_watchdog_config_drift_restart_alert_rate_limited_300s() {
         "Watchdog action executed: L2_config_drift_reload",
     );
     let (after_cooldown, emitted_after) =
-        collect_observed_event_notifications(&mut obs, &live, 1_301, true);
+        collect_observed_event_notifications(&mut obs, &live.events, 1_301, true);
     assert_eq!(after_cooldown.len(), 1);
     assert_eq!(after_cooldown[0].0, "restart");
     assert!(emitted_after);
@@ -2936,17 +3151,17 @@ fn test_core_mgr_restart_alerts_rate_limited_300s() {
         ..Default::default()
     };
     live.push_event("info", "core_mgr", "Started tachyon-core (PID 101)");
-    let (n1, emitted1) = collect_observed_event_notifications(&mut obs, &live, 2_000, true);
+    let (n1, emitted1) = collect_observed_event_notifications(&mut obs, &live.events, 2_000, true);
     assert_eq!(n1.len(), 1);
     assert_eq!(n1[0].0, "restart");
     assert!(emitted1);
 
     live.push_event("info", "core_mgr", "Started tachyon-core (PID 102)");
-    let (n2, _) = collect_observed_event_notifications(&mut obs, &live, 2_050, true);
+    let (n2, _) = collect_observed_event_notifications(&mut obs, &live.events, 2_050, true);
     assert!(n2.is_empty());
 
     live.push_event("info", "core_mgr", "Started tachyon-core (PID 103)");
-    let (n3, emitted3) = collect_observed_event_notifications(&mut obs, &live, 2_301, true);
+    let (n3, emitted3) = collect_observed_event_notifications(&mut obs, &live.events, 2_301, true);
     assert_eq!(n3.len(), 1);
     assert_eq!(n3[0].0, "restart");
     assert!(emitted3);
@@ -2961,4 +3176,32 @@ fn test_update_available_notice_uses_tachyon_core_display_name() {
     let en_text = format_update_available_notice_text("sing_box", "0.6.8", "0.6.9", false);
     assert!(en_text.contains("tachyon-core"), "{en_text}");
     assert!(!en_text.contains("sing_box"), "{en_text}");
+}
+
+#[test]
+fn classify_event_notification_suppresses_russian_memory_trim_maintenance() {
+    let mut obs = BotEventObserver::default();
+    let trim_msg = "Сжатие памяти ядра (pressure=elevated, core_rss=101 МБ, limit=135 МБ авто)";
+    let res = classify_event_notification(&mut obs, "watchdog", trim_msg, 1_700_000_000, true);
+    assert!(
+        res.is_none(),
+        "expected memory trim maintenance to stay silent, got {res:?}"
+    );
+
+    let crash_msg = "stopped unexpectedly: signal 11";
+    let crash = classify_event_notification(&mut obs, "watchdog", crash_msg, 1_700_000_001, true);
+    assert_eq!(crash.as_ref().map(|(k, _)| *k), Some("crash"));
+}
+
+#[test]
+fn bounded_key_set_deduplicates_and_evicts_oldest() {
+    let mut keys = BoundedKeySet::default();
+
+    assert!(keys.insert("first".to_owned(), 2));
+    assert!(keys.insert("second".to_owned(), 2));
+    assert!(!keys.insert("first".to_owned(), 2));
+
+    assert!(keys.insert("third".to_owned(), 2));
+    assert!(!keys.insert("second".to_owned(), 2));
+    assert!(keys.insert("first".to_owned(), 2));
 }

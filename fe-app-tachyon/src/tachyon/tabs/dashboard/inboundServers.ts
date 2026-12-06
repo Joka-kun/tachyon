@@ -7,6 +7,7 @@ import {
 import { prettyBytes } from '../../../helpers/prettyBytes';
 import { fetchHostnames } from '../../fetchers/fetchHostnames';
 import { ensureOutboundDisplayFlag } from '../../helpers/country';
+import { hasEditionFeature } from '../../helpers/edition';
 import { humanizeRuntimeTag } from '../../helpers/humanizeTag';
 import { tr } from '../../helpers/i18n';
 import { isActiveLuciTab } from '../../helpers/isActiveLuciTab';
@@ -1287,6 +1288,52 @@ export function renderCollapsibleInboundsBlock(params: {
         .__tachyonSectionErrors) ||
     {};
 
+  const nextStructSig = [
+    viewMode,
+    isCollapsed,
+    selectedServerSectionFilter || '',
+  ].join('|');
+
+  const nextInboundSig = [
+    nextStructSig,
+    isTachyonRunning,
+    summary.enabledCount,
+    summary.totalCount,
+    summary.totalActiveClients,
+    summary.totalActiveConns,
+    summary.totalDownSpeed,
+    summary.totalUpSpeed,
+    summary.totalDownload,
+    summary.totalUpload,
+    servers
+      .map((s) => {
+        const st = summary.bySection.get(s.sectionId);
+        return `${s.sectionId}:${s.enabled}:${sectionErrors[s.sectionId] || ''}:${st?.activeConns || 0}:${st?.download || 0}:${st?.upload || 0}`;
+      })
+      .join(';'),
+  ].join('|');
+
+  if (container.childElementCount > 0) {
+    if (container.getAttribute?.('data-inbound-sig') === nextInboundSig) {
+      return;
+    }
+    const activeEl =
+      typeof document !== 'undefined' ? document.activeElement : null;
+    const isEditableFocus = Boolean(
+      activeEl &&
+        container.contains(activeEl) &&
+        ['INPUT', 'TEXTAREA', 'SELECT'].includes(
+          String((activeEl as HTMLElement).tagName || '').toUpperCase(),
+        ),
+    );
+    if (
+      isEditableFocus &&
+      container.getAttribute?.('data-inbound-struct-sig') === nextStructSig
+    ) {
+      return;
+    }
+  }
+
   const erroredServers = servers.filter((s) =>
     Boolean(sectionErrors[s.sectionId]),
   );
@@ -1702,6 +1749,9 @@ export function renderCollapsibleInboundsBlock(params: {
     ],
   );
 
+  container.setAttribute?.('data-inbound-sig', nextInboundSig);
+  container.setAttribute?.('data-inbound-struct-sig', nextStructSig);
+
   preserveScrollForPage(() => {
     container.replaceChildren(cardEl);
   }, container);
@@ -1717,6 +1767,13 @@ export function renderInboundServersDashboardWidget(options?: {
   }
   const container = document.getElementById('dashboard-widget-inbounds');
   if (!container) return;
+
+  if (!hasEditionFeature('server_inbounds')) {
+    container.replaceChildren();
+    container.style.display = 'none';
+    return;
+  }
+  container.style.display = '';
 
   const servers = options?.serversOverride ?? getConfiguredServerInbounds();
   const enabledServers = servers.filter((s) => s.enabled);
@@ -1854,6 +1911,17 @@ export function openServerSubscriptionModal(): boolean {
   return false;
 }
 
+let serverTabStoreUnsubscribe: (() => void) | null = null;
+
+export function stopServerTabLifecycle() {
+  stopServerTabPolling();
+  if (serverTabStoreUnsubscribe) {
+    serverTabStoreUnsubscribe();
+    serverTabStoreUnsubscribe = null;
+  }
+  serverTabLifecycleInitialized = false;
+}
+
 export function registerServerSectionController(
   sectionRef: any,
   callbacks: Omit<IServerSectionControllerCallbacks, 'sectionRef'> = {},
@@ -1865,7 +1933,7 @@ export function registerServerSectionController(
 
   if (!serverTabLifecycleInitialized) {
     serverTabLifecycleInitialized = true;
-    store.subscribe((next, prev, diff) => {
+    serverTabStoreUnsubscribe = store.subscribe((next, prev, diff) => {
       if (
         diff.tabService &&
         next.tabService.current !== prev.tabService.current

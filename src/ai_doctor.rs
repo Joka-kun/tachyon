@@ -80,6 +80,7 @@ struct ProviderTarget {
     url: String,
     api_key: String,
     key_required: bool,
+    timeout_secs: u64,
 }
 
 fn is_loopback_url(url: &str) -> bool {
@@ -141,6 +142,7 @@ fn resolve_provider_target(d: &RouterStoreData, endpoint_override: Option<&str>)
     };
 
     let key_required = provider != "ollama" && !is_loopback_url(&url);
+    let timeout_secs = d.settings.ai_doctor_timeout.clamp(10, 300);
     ProviderTarget {
         kind,
         provider_name: provider,
@@ -148,6 +150,7 @@ fn resolve_provider_target(d: &RouterStoreData, endpoint_override: Option<&str>)
         url,
         api_key: d.settings.ai_doctor_api_key.trim().to_string(),
         key_required,
+        timeout_secs,
     }
 }
 
@@ -186,7 +189,11 @@ async fn post_json_via_curl(
     url: &str,
     headers: &[(String, String)],
     payload: &Value,
+    timeout_secs: u64,
 ) -> anyhow::Result<(u16, String)> {
+    let clamped_timeout = timeout_secs.clamp(10, 300);
+    let wait_timeout = clamped_timeout.saturating_add(5);
+    let max_time_arg = clamped_timeout.to_string();
     let clean_url = validate_ai_endpoint_url(url)?;
     let payload_guard = TempFileGuard::new("tachyon-ai-payload", "json");
     let payload_bytes = serde_json::to_vec(payload)?;
@@ -204,12 +211,13 @@ async fn post_json_via_curl(
 
     let payload_arg = format!("@{}", payload_guard.path().display());
     let output = tokio::time::timeout(
-        Duration::from_secs(35),
+        Duration::from_secs(wait_timeout),
         Command::new("curl")
+            .kill_on_drop(true)
             .args([
                 "-sS",
                 "--max-time",
-                "30",
+                max_time_arg.as_str(),
                 "-X",
                 "POST",
                 "-K",
@@ -228,7 +236,9 @@ async fn post_json_via_curl(
             .output(),
     )
     .await
-    .map_err(|_| anyhow::anyhow!("Таймаут ожидания ответа от LLM-провайдера (35 с)"))??;
+    .map_err(|_| {
+        anyhow::anyhow!("Таймаут ожидания ответа от LLM-провайдера ({wait_timeout} с)")
+    })??;
 
     if !output.status.success() && output.stdout.is_empty() {
         let err_txt = crypto_gen::redact_string(&String::from_utf8_lossy(&output.stderr));
@@ -371,17 +381,17 @@ async fn execute_readonly_tool(
     name: &str,
     args: &Value,
 ) -> (Value, String) {
-    let raw = match name {
+    let mut raw = match name {
         "get_core_health" => match core.get_core_health().await {
             Ok(v) => v,
             Err(e) => {
-                let live = state.live.read().await.clone();
+                let live = state.live.read().await;
                 json!({
                     "error": e.to_string(),
                     "core_running": live.core_running,
                     "wan_healthy": live.wan_healthy,
                     "dns_healthy": live.dns_healthy,
-                    "outbound_health": live.outbound_health,
+                    "outbound_health": &live.outbound_health,
                 })
             }
         },
@@ -416,7 +426,7 @@ async fn execute_readonly_tool(
                 .unwrap_or_else(|e| json!({ "error": e.to_string(), "entries": [] }))
         }
         "explain_route" => {
-            let d = Box::new(state.data.read().await.clone());
+            let d = diagnostics::route_explain_snapshot_from_state(state).await;
             let target = args
                 .get("target")
                 .and_then(Value::as_str)
@@ -445,11 +455,11 @@ async fn execute_readonly_tool(
                 let plan = transaction::analyze_config_plan(&d);
                 (plan.valid, plan.errors, plan.warnings)
             };
-            let live = state.live.read().await.clone();
+            let live = state.live.read().await;
             json!({
                 "config_drift": live.config_drift,
-                "desired_digest": live.desired_config_digest,
-                "applied_digest": live.applied_config_digest,
+                "desired_digest": &live.desired_config_digest,
+                "applied_digest": &live.applied_config_digest,
                 "plan_valid": plan_valid,
                 "plan_errors": plan_errors,
                 "plan_warnings": plan_warnings,
@@ -463,7 +473,8 @@ async fn execute_readonly_tool(
         other => json!({ "error": format!("Неизвестный инструмент read-only: {other}") }),
     };
 
-    let redacted = crypto_gen::redact_json_value(&raw);
+    crypto_gen::redact_json_value_in_place(&mut raw);
+    let redacted = raw;
     let summary = match name {
         "get_core_health" => format!(
             "outbounds: {}, dns_servers: {}",
@@ -678,8 +689,13 @@ async fn run_openai_compat_loop(
             "tool_choice": "auto",
             "temperature": 0.1
         });
-        let (status, resp_raw) =
-            post_json_via_curl(&target.url, &auth_headers, &req_payload).await?;
+        let (status, resp_raw) = post_json_via_curl(
+            &target.url,
+            &auth_headers,
+            &req_payload,
+            target.timeout_secs,
+        )
+        .await?;
         if status >= 400 {
             if step == 0 {
                 // Provider or endpoint may reject `tools`: fall back cleanly to single-shot
@@ -711,16 +727,17 @@ async fn run_openai_compat_loop(
                     .pointer("/function/arguments")
                     .and_then(Value::as_str)
                     .unwrap_or("{}");
-                let parsed_args =
+                let mut parsed_args =
                     serde_json::from_str::<Value>(raw_args).unwrap_or_else(|_| json!({}));
                 let t0 = Instant::now();
                 let (result, summary) =
                     execute_readonly_tool(state, core, tool_name, &parsed_args).await;
                 let dur_ms = u64::try_from(t0.elapsed().as_millis()).unwrap_or(0);
+                crypto_gen::redact_json_value_in_place(&mut parsed_args);
                 tool_trace.push(json!({
                     "step": step + 1,
                     "tool": tool_name,
-                    "arguments": crypto_gen::redact_json_value(&parsed_args),
+                    "arguments": parsed_args,
                     "duration_ms": dur_ms,
                     "summary": summary,
                 }));
@@ -750,7 +767,13 @@ async fn run_openai_compat_loop(
         "messages": messages,
         "temperature": 0.1
     });
-    let (status, resp_raw) = post_json_via_curl(&target.url, &auth_headers, &req_payload).await?;
+    let (status, resp_raw) = post_json_via_curl(
+        &target.url,
+        &auth_headers,
+        &req_payload,
+        target.timeout_secs,
+    )
+    .await?;
     if status >= 400 {
         anyhow::bail!("HTTP {status} на финальном шаге LLM");
     }
@@ -773,7 +796,8 @@ async fn run_openai_single_shot(
         "messages": base_messages,
         "temperature": 0.1
     });
-    let (status, resp_raw) = post_json_via_curl(&target.url, auth_headers, &req_payload).await?;
+    let (status, resp_raw) =
+        post_json_via_curl(&target.url, auth_headers, &req_payload, target.timeout_secs).await?;
     if status >= 400 {
         anyhow::bail!(
             "HTTP {status} от LLM: {}",
@@ -824,8 +848,13 @@ async fn run_anthropic_loop(
             "tools": tools,
             "messages": messages,
         });
-        let (status, resp_raw) =
-            post_json_via_curl(&target.url, &auth_headers, &req_payload).await?;
+        let (status, resp_raw) = post_json_via_curl(
+            &target.url,
+            &auth_headers,
+            &req_payload,
+            target.timeout_secs,
+        )
+        .await?;
         if status >= 400 {
             if step == 0 {
                 let ss = json!({
@@ -834,7 +863,9 @@ async fn run_anthropic_loop(
                     "system": system_prompt_ru(),
                     "messages": &messages[..1],
                 });
-                let (st2, raw2) = post_json_via_curl(&target.url, &auth_headers, &ss).await?;
+                let (st2, raw2) =
+                    post_json_via_curl(&target.url, &auth_headers, &ss, target.timeout_secs)
+                        .await?;
                 if st2 >= 400 {
                     anyhow::bail!("HTTP {st2} от Anthropic");
                 }
@@ -865,14 +896,15 @@ async fn run_anthropic_loop(
             for tu in tool_uses {
                 let id = tu.get("id").and_then(Value::as_str).unwrap_or("tu_0");
                 let name = tu.get("name").and_then(Value::as_str).unwrap_or("");
-                let args = tu.get("input").cloned().unwrap_or_else(|| json!({}));
+                let mut args = tu.get("input").cloned().unwrap_or_else(|| json!({}));
                 let t0 = Instant::now();
                 let (res, summary) = execute_readonly_tool(state, core, name, &args).await;
                 let dur_ms = u64::try_from(t0.elapsed().as_millis()).unwrap_or(0);
+                crypto_gen::redact_json_value_in_place(&mut args);
                 tool_trace.push(json!({
                     "step": step + 1,
                     "tool": name,
-                    "arguments": crypto_gen::redact_json_value(&args),
+                    "arguments": args,
                     "duration_ms": dur_ms,
                     "summary": summary,
                 }));
@@ -932,14 +964,17 @@ async fn run_gemini_loop(
             "tools": [{ "functionDeclarations": decls }],
             "contents": contents,
         });
-        let (status, resp_raw) = post_json_via_curl(&target.url, &auth_headers, &payload).await?;
+        let (status, resp_raw) =
+            post_json_via_curl(&target.url, &auth_headers, &payload, target.timeout_secs).await?;
         if status >= 400 {
             if step == 0 {
                 let ss = json!({
                     "systemInstruction": { "parts": [{ "text": system_prompt_ru() }] },
                     "contents": &contents[..1],
                 });
-                let (st2, raw2) = post_json_via_curl(&target.url, &auth_headers, &ss).await?;
+                let (st2, raw2) =
+                    post_json_via_curl(&target.url, &auth_headers, &ss, target.timeout_secs)
+                        .await?;
                 if st2 >= 400 {
                     anyhow::bail!("HTTP {st2} от Gemini");
                 }
@@ -969,14 +1004,15 @@ async fn run_gemini_loop(
             for fc_part in fn_calls {
                 let fc = &fc_part["functionCall"];
                 let name = fc.get("name").and_then(Value::as_str).unwrap_or("");
-                let args = fc.get("args").cloned().unwrap_or_else(|| json!({}));
+                let mut args = fc.get("args").cloned().unwrap_or_else(|| json!({}));
                 let t0 = Instant::now();
                 let (res, summary) = execute_readonly_tool(state, core, name, &args).await;
                 let dur_ms = u64::try_from(t0.elapsed().as_millis()).unwrap_or(0);
+                crypto_gen::redact_json_value_in_place(&mut args);
                 tool_trace.push(json!({
                     "step": step + 1,
                     "tool": name,
-                    "arguments": crypto_gen::redact_json_value(&args),
+                    "arguments": args,
                     "duration_ms": dur_ms,
                     "summary": summary,
                 }));
@@ -1002,12 +1038,63 @@ async fn run_gemini_loop(
 }
 
 /// Public AI Doctor v4 entry point used by `/api/diagnostics/ai-doctor`.
+struct AiDoctorTelemetrySnapshot {
+    core_running: bool,
+    core_pid: Option<u32>,
+    core_rss_bytes: u64,
+    core_pressure_level: String,
+    core_fd_open: u64,
+    core_fd_limit: u64,
+    wan_healthy: bool,
+    wan_probe_ms: u64,
+    dns_healthy: bool,
+    dns_probe_ms: u64,
+    fakeip_v4_used: u64,
+    fakeip_v4_cap: u64,
+    fakeip_evictions: u64,
+    udp_nat_active: u64,
+    udp_nat_evictions: u64,
+    config_drift: bool,
+    outbound_health: Vec<crate::store::OutboundHealthEntry>,
+    recent_flight_failures: usize,
+    anomalies_count: usize,
+}
+
+impl AiDoctorTelemetrySnapshot {
+    fn from_live(live: &crate::store::LiveTelemetry) -> Self {
+        Self {
+            core_running: live.core_running,
+            core_pid: live.core_pid,
+            core_rss_bytes: live.core_rss_bytes,
+            core_pressure_level: live.core_pressure_level.clone(),
+            core_fd_open: live.core_fd_open,
+            core_fd_limit: live.core_fd_limit,
+            wan_healthy: live.wan_healthy,
+            wan_probe_ms: live.wan_probe_ms,
+            dns_healthy: live.dns_healthy,
+            dns_probe_ms: live.dns_probe_ms,
+            fakeip_v4_used: live.fakeip_v4_used,
+            fakeip_v4_cap: live.fakeip_v4_cap,
+            fakeip_evictions: live.fakeip_evictions,
+            udp_nat_active: live.udp_nat_active,
+            udp_nat_evictions: live.udp_nat_evictions,
+            config_drift: live.config_drift,
+            outbound_health: live.outbound_health.clone(),
+            recent_flight_failures: live.recent_flight_failures,
+            anomalies_count: live.anomalies_count,
+        }
+    }
+}
+
 pub async fn run_ai_doctor_v4(
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
     user_query: Option<&str>,
 ) -> Value {
-    run_ai_doctor_v4_with_endpoint(state, core, user_query, None).await
+    Box::pin(run_ai_doctor_v4_with_endpoint(
+        state, core, user_query, None,
+    ))
+    .await
 }
 
 /// Internal testable AI Doctor v4 entry point allowing custom HTTP endpoint override for mock tests.
@@ -1022,7 +1109,10 @@ pub async fn run_ai_doctor_v4_with_endpoint(
         let d = state.data.read().await;
         resolve_provider_target(&d, endpoint_override)
     };
-    let live = Box::new(state.live.read().await.clone());
+    let live = {
+        let live = state.live.read().await;
+        AiDoctorTelemetrySnapshot::from_live(&live)
+    };
     let sys = sys_info::collect_host_info();
     let query_str = user_query
         .map(str::trim)
@@ -1038,7 +1128,7 @@ pub async fn run_ai_doctor_v4_with_endpoint(
         .filter_map(|i| serde_json::to_value(i).ok())
         .collect();
 
-    let redacted_context = crypto_gen::redact_json_value(&json!({
+    let mut redacted_context = json!({
         "platform_info": {
             "platform": sys.platform,
             "is_entware": crate::platform::is_entware(),
@@ -1076,7 +1166,8 @@ pub async fn run_ai_doctor_v4_with_endpoint(
         },
         "rag_hits": rag_hits,
         "recent_incidents": similar_incidents,
-    }));
+    });
+    crypto_gen::redact_json_value_in_place(&mut redacted_context);
 
     let mut tool_trace: Vec<Value> = Vec::new();
     let mut llm_error: Option<String> = None;
@@ -1256,7 +1347,7 @@ pub async fn run_ai_doctor_v4_with_endpoint(
         "provider": target.provider_name,
         "model": target.model,
         "healthy": report.healthy,
-        "root_cause": root_cause,
+        "root_cause": crypto_gen::redact_string(&root_cause),
         "confidence": confidence,
         "analysis": crypto_gen::redact_string(&analysis_text),
         "tool_trace": tool_trace,
@@ -1284,6 +1375,59 @@ mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
+
+    #[test]
+    fn ai_doctor_telemetry_snapshot_preserves_report_fields() {
+        let mut live = crate::store::LiveTelemetry {
+            core_running: true,
+            core_pid: Some(4321),
+            core_rss_bytes: 12_345,
+            core_pressure_level: "elevated".to_string(),
+            core_fd_open: 12,
+            core_fd_limit: 1024,
+            wan_healthy: true,
+            wan_probe_ms: 25,
+            dns_healthy: false,
+            dns_probe_ms: 50,
+            fakeip_v4_used: 10,
+            fakeip_v4_cap: 100,
+            fakeip_evictions: 2,
+            udp_nat_active: 4,
+            udp_nat_evictions: 1,
+            config_drift: true,
+            recent_flight_failures: 3,
+            anomalies_count: 5,
+            ..Default::default()
+        };
+        live.outbound_health
+            .push(crate::store::OutboundHealthEntry {
+                tag: "proxy-a".to_string(),
+                ..Default::default()
+            });
+        live.throughput_history.push((1, 2, 3));
+
+        let snapshot = AiDoctorTelemetrySnapshot::from_live(&live);
+        assert!(snapshot.core_running);
+        assert_eq!(snapshot.core_pid, Some(4321));
+        assert_eq!(snapshot.core_rss_bytes, 12_345);
+        assert_eq!(snapshot.core_pressure_level, "elevated");
+        assert_eq!(snapshot.core_fd_open, 12);
+        assert_eq!(snapshot.core_fd_limit, 1024);
+        assert!(snapshot.wan_healthy);
+        assert_eq!(snapshot.wan_probe_ms, 25);
+        assert!(!snapshot.dns_healthy);
+        assert_eq!(snapshot.dns_probe_ms, 50);
+        assert_eq!(snapshot.fakeip_v4_used, 10);
+        assert_eq!(snapshot.fakeip_v4_cap, 100);
+        assert_eq!(snapshot.fakeip_evictions, 2);
+        assert_eq!(snapshot.udp_nat_active, 4);
+        assert_eq!(snapshot.udp_nat_evictions, 1);
+        assert!(snapshot.config_drift);
+        assert_eq!(snapshot.outbound_health.len(), 1);
+        assert_eq!(snapshot.outbound_health[0].tag, "proxy-a");
+        assert_eq!(snapshot.recent_flight_failures, 3);
+        assert_eq!(snapshot.anomalies_count, 5);
+    }
 
     #[test]
     fn test_backend_enforces_risk_tier_over_llm_claim() {
@@ -1415,12 +1559,12 @@ mod tests {
         });
 
         let endpoint = format!("http://{addr}/v1/chat/completions");
-        let res = run_ai_doctor_v4_with_endpoint(
+        let res = Box::pin(run_ai_doctor_v4_with_endpoint(
             &state,
             &core,
             Some("Check DNS timeout with key=my_inline_secret_xyz"),
             Some(&endpoint),
-        )
+        ))
         .await;
 
         assert_eq!(res["mode"], "llm_agent");
@@ -1445,7 +1589,13 @@ mod tests {
         let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
         let core = CoreManager::new(Arc::clone(&state));
 
-        let no_key = run_ai_doctor_v4_with_endpoint(&state, &core, Some("DNS check"), None).await;
+        let no_key = Box::pin(run_ai_doctor_v4_with_endpoint(
+            &state,
+            &core,
+            Some("DNS check"),
+            None,
+        ))
+        .await;
         assert_eq!(no_key["mode"], "local_fallback");
         assert!(no_key["llm_error"].as_str().is_some());
         assert!(!no_key["remediation_plan"].as_array().unwrap().is_empty());
@@ -1467,8 +1617,13 @@ mod tests {
         });
 
         let endpoint = format!("http://{err_addr}/v1/chat/completions");
-        let on_err =
-            run_ai_doctor_v4_with_endpoint(&state, &core, Some("DNS check"), Some(&endpoint)).await;
+        let on_err = Box::pin(run_ai_doctor_v4_with_endpoint(
+            &state,
+            &core,
+            Some("DNS check"),
+            Some(&endpoint),
+        ))
+        .await;
         assert_eq!(on_err["mode"], "local_fallback");
         assert!(on_err["llm_error"].as_str().is_some());
 
@@ -1485,5 +1640,20 @@ mod tests {
         assert!(validate_ai_endpoint_url("-K /tmp/foo").is_err());
         assert!(validate_ai_endpoint_url("file:///etc/passwd").is_err());
         assert!(validate_ai_endpoint_url("https://api.example.com/\nX-Evil: 1").is_err());
+    }
+
+    #[test]
+    fn resolve_provider_target_clamps_ai_doctor_timeout() {
+        let mut store = RouterStoreData::default();
+        assert_eq!(resolve_provider_target(&store, None).timeout_secs, 30);
+
+        store.settings.ai_doctor_timeout = 3;
+        assert_eq!(resolve_provider_target(&store, None).timeout_secs, 10);
+
+        store.settings.ai_doctor_timeout = 999;
+        assert_eq!(resolve_provider_target(&store, None).timeout_secs, 300);
+
+        store.settings.ai_doctor_timeout = 90;
+        assert_eq!(resolve_provider_target(&store, None).timeout_secs, 90);
     }
 }

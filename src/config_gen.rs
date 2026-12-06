@@ -11,10 +11,35 @@ use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD as B64_STD, URL_SAFE_NO_PAD as B64_URL};
 use serde_json::{Map, Value, json};
 
+use crate::deflate::{inflate_zlib_bounded, looks_like_zlib_or_qt};
+
+#[cfg(any(feature = "parental", feature = "server-inbounds"))]
+use crate::store::unix_now_secs;
 use crate::store::{
-    BalancerConfig, GlobalSettings, InboundClient, InboundServer, OutboundGroup, OutboundSource,
-    ParsedProxyNode, RouterStoreData, RoutingSection, TrafficCondition, parse_csqtt_hashes_tokens,
-    unix_now_secs, url_encode_component,
+    BalancerConfig, GlobalSettings, OutboundGroup, OutboundSource, ParsedProxyNode,
+    RouterStoreData, RoutingSection, TrafficCondition, url_encode_component,
+};
+#[cfg(feature = "server-inbounds")]
+use crate::store::{InboundClient, InboundServer};
+
+mod masque;
+mod proxy_uri;
+mod uri_common;
+mod wdtt;
+use self::masque::{
+    build_masque_config_entry_outbound, convert_usque_config_to_masque_outbound,
+    normalize_masque_key_b64, normalize_masque_vhttp,
+};
+#[cfg(test)]
+use self::masque::{is_valid_masque_private_key_b64, is_valid_masque_public_key_b64};
+pub use self::proxy_uri::parse_proxy_uri;
+pub(crate) use self::uri_common::url_decode_percent;
+pub(super) use self::uri_common::{
+    decode_b64_flex, parse_query_params, split_host_port, url_decode,
+};
+use self::wdtt::{
+    WdttParams, WdttUriOverrides, apply_wdtt_uri_overrides, build_wdtt_outbound_value,
+    parse_json_u16, parse_wdtt_uri, strip_ipv6_brackets,
 };
 
 const DIRECT_DOWNLOAD_HTTP_CLIENT_TAG: &str = "tachyon-download-direct";
@@ -103,2018 +128,6 @@ pub(crate) fn parse_fptn_token_nodes(uri: &str) -> Vec<ParsedProxyNode> {
     out
 }
 
-fn normalize_masque_key_b64(raw: &str) -> String {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return String::new();
-    }
-    if trimmed.contains("-----BEGIN") {
-        trimmed
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty() && !line.starts_with("-----"))
-            .collect::<Vec<_>>()
-            .concat()
-    } else {
-        trimmed.split_whitespace().collect::<Vec<_>>().concat()
-    }
-}
-
-fn normalize_masque_vhttp(mode: &str, legacy_bool: bool) -> Option<&'static str> {
-    match mode.trim().to_ascii_lowercase().as_str() {
-        "auto" | "1" | "true" => Some("auto"),
-        "h3" => Some("h3"),
-        "h2" => Some("h2"),
-        "" if legacy_bool => Some("auto"),
-        _ => None,
-    }
-}
-
-fn convert_usque_config_to_masque_outbound(val: &Value, fallback_tag: &str) -> Option<Value> {
-    let obj = val.as_object()?;
-    if obj
-        .get("type")
-        .and_then(Value::as_str)
-        .is_some_and(|t| !t.trim().is_empty())
-    {
-        return None;
-    }
-    let priv_key = obj
-        .get("private_key")
-        .and_then(Value::as_str)
-        .map(normalize_masque_key_b64)
-        .filter(|s| !s.is_empty())?;
-    let pub_key = obj
-        .get("endpoint_pub_key")
-        .or_else(|| obj.get("public_key"))
-        .and_then(Value::as_str)
-        .map(normalize_masque_key_b64)
-        .unwrap_or_default();
-    let ep_v4 = obj
-        .get("endpoint_v4")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .unwrap_or("");
-    let ep_v6 = obj
-        .get("endpoint_v6")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .unwrap_or("");
-    let raw_ep = if !ep_v4.is_empty() { ep_v4 } else { ep_v6 };
-    if raw_ep.is_empty() {
-        return None;
-    }
-    let (server, port) = split_host_port(raw_ep, 443).unwrap_or((raw_ep.to_string(), 443));
-    let tag = obj
-        .get("tag")
-        .or_else(|| obj.get("name"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(fallback_tag);
-
-    let mut out = Map::new();
-    out.insert("type".into(), json!("masque"));
-    out.insert("tag".into(), json!(tag));
-    out.insert("server".into(), json!(server));
-    out.insert("server_port".into(), json!(port));
-    out.insert(
-        "profile".into(),
-        json!(
-            obj.get("profile")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| matches!(*s, "cloudflare" | "standard"))
-                .unwrap_or("cloudflare")
-        ),
-    );
-    out.insert("private_key".into(), json!(priv_key));
-    if !pub_key.is_empty() {
-        out.insert("public_key".into(), json!(pub_key));
-    }
-    if let Some(ipv4) = obj
-        .get("ipv4")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        let cidr = if ipv4.contains('/') {
-            ipv4.to_string()
-        } else {
-            format!("{ipv4}/32")
-        };
-        out.insert("ip".into(), json!(cidr));
-    }
-    if let Some(ipv6) = obj
-        .get("ipv6")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        let cidr = if ipv6.contains('/') {
-            ipv6.to_string()
-        } else {
-            format!("{ipv6}/128")
-        };
-        out.insert("ipv6".into(), json!(cidr));
-    }
-    let mtu = obj
-        .get("mtu")
-        .and_then(Value::as_u64)
-        .filter(|&n| n > 0)
-        .unwrap_or(1280);
-    out.insert("mtu".into(), json!(mtu));
-    if let Some(vhttp) = obj
-        .get("vhttp")
-        .and_then(Value::as_str)
-        .and_then(|s| normalize_masque_vhttp(s, false))
-    {
-        out.insert("vhttp".into(), json!(vhttp));
-    }
-    if let Some(sni) = obj
-        .get("sni")
-        .or_else(|| obj.get("server_name"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        out.insert(
-            "tls".into(),
-            json!({
-                "enabled": true,
-                "server_name": sni
-            }),
-        );
-    }
-    Some(Value::Object(out))
-}
-
-pub fn parse_proxy_uri(uri: &str, idx: usize) -> Option<ParsedProxyNode> {
-    let uri = uri.trim();
-    if uri.is_empty() || uri.starts_with('#') {
-        return None;
-    }
-    let lower_uri = uri.to_ascii_lowercase();
-    if (lower_uri.starts_with("fptn:") || lower_uri.starts_with("fptnb:"))
-        && !lower_uri.starts_with("fptn://")
-        && !lower_uri.starts_with("fptnb://")
-        && let Some(first) = parse_fptn_token_nodes(uri).into_iter().next()
-    {
-        return Some(first);
-    }
-
-    let (scheme, rest) = uri.split_once("://")?;
-    let scheme_lower = scheme.to_ascii_lowercase();
-
-    if matches!(scheme_lower.as_str(), "csqtt" | "wdtt" | "qwdtt") {
-        return parse_wdtt_uri(uri, &scheme_lower, rest, idx);
-    }
-    if scheme_lower == "vmess" {
-        return parse_vmess_uri(uri, rest, idx);
-    }
-    if matches!(scheme_lower.as_str(), "mieru" | "mierus") {
-        return parse_mieru_uri(uri, &scheme_lower, rest);
-    }
-    if scheme_lower == "vpn" {
-        return parse_vpn_uri(uri, rest, idx);
-    }
-    if scheme_lower == "phobos" {
-        return parse_phobos_uri(uri, rest, idx);
-    }
-    if (scheme_lower == "fptn" || scheme_lower == "fptnb")
-        && let Some(first) = parse_fptn_token_nodes(uri).into_iter().next()
-    {
-        return Some(first);
-    }
-
-    let (before_hash, raw_tag) = match rest.split_once('#') {
-        Some((b, t)) => (b, url_decode_percent(t)),
-        None => (rest, String::new()),
-    };
-    let (authority_and_path, query_str) = match before_hash.split_once('?') {
-        Some((a, q)) => (a, q),
-        None => (before_hash, ""),
-    };
-    let params = parse_query_params(query_str);
-
-    let (userinfo, host_port_path) = match authority_and_path.rsplit_once('@') {
-        Some((u, hp)) => (url_decode_percent(u), hp.to_string()),
-        None if scheme_lower == "ss" || scheme_lower == "shadowsocks" => {
-            if let Some(decoded) = decode_b64_flex(authority_and_path.trim_end_matches('/'))
-                .and_then(|b| String::from_utf8(b).ok())
-                && let Some((u, hp)) = decoded.rsplit_once('@')
-            {
-                (u.to_string(), hp.to_string())
-            } else {
-                (String::new(), authority_and_path.to_string())
-            }
-        }
-        None => (String::new(), authority_and_path.to_string()),
-    };
-    let default_port = match scheme_lower.as_str() {
-        "ss" | "shadowsocks" => 8388,
-        "socks" | "socks5" | "socks4" => 1080,
-        "http" => 80,
-        "wg" | "wireguard" | "awg" | "amneziawg" => 51820,
-        "ssh" => 22,
-        _ => 443,
-    };
-    let host_port = host_port_path.split('/').next().unwrap_or(&host_port_path);
-    let (host, port) = split_host_port(host_port, default_port)?;
-
-    let tag = if !raw_tag.trim().is_empty() {
-        raw_tag.trim().to_string()
-    } else {
-        format!("{scheme_lower}-{host}:{port}-{idx}")
-    };
-    let country = detect_country_code(&tag);
-
-    let outbound_json = match scheme_lower.as_str() {
-        "vless" => {
-            let mut obj = Map::new();
-            obj.insert("type".into(), json!("vless"));
-            obj.insert("tag".into(), json!(tag));
-            obj.insert("server".into(), json!(host));
-            obj.insert("server_port".into(), json!(port));
-            obj.insert("uuid".into(), json!(userinfo));
-            if let Some(flow) = params
-                .get("flow")
-                .map(|s| s.trim())
-                .filter(|s| !s.is_empty())
-            {
-                let norm_flow = if flow.eq_ignore_ascii_case("xtls-rprx-vision-udp443") {
-                    "xtls-rprx-vision"
-                } else {
-                    flow
-                };
-                obj.insert("flow".into(), json!(norm_flow));
-            }
-            if let Some(enc) = params
-                .get("encryption")
-                .filter(|s| !s.is_empty() && *s != "none")
-            {
-                obj.insert("encryption".into(), json!(enc));
-            }
-            if let Some(tls) = build_tls_object(&params, &host) {
-                obj.insert("tls".into(), tls);
-            }
-            if let Some(tr) = build_transport_object(&params) {
-                obj.insert("transport".into(), tr);
-            }
-            Value::Object(obj)
-        }
-        "trojan" => {
-            let mut obj = Map::new();
-            obj.insert("type".into(), json!("trojan"));
-            obj.insert("tag".into(), json!(tag));
-            obj.insert("server".into(), json!(host));
-            obj.insert("server_port".into(), json!(port));
-            obj.insert("password".into(), json!(userinfo));
-            if let Some(tls) = build_tls_object_with_default(&params, &host, true) {
-                obj.insert("tls".into(), tls);
-            }
-            if let Some(tr) = build_transport_object(&params) {
-                obj.insert("transport".into(), tr);
-            }
-            Value::Object(obj)
-        }
-        "ss" | "shadowsocks" => {
-            let (method, password) = decode_ss_userinfo(&userinfo)?;
-            let mut obj = Map::new();
-            obj.insert("type".into(), json!("shadowsocks"));
-            obj.insert("tag".into(), json!(tag));
-            obj.insert("server".into(), json!(host));
-            obj.insert("server_port".into(), json!(port));
-            obj.insert("method".into(), json!(method));
-            obj.insert("password".into(), json!(password));
-            if let Some(plugin_raw) = params
-                .get("plugin")
-                .map(|s| s.trim())
-                .filter(|s| !s.is_empty())
-            {
-                let (plugin, plugin_opts) = plugin_raw
-                    .split_once(';')
-                    .map(|(p, o)| (p.trim(), o.trim()))
-                    .unwrap_or((plugin_raw, ""));
-                if !plugin.is_empty() {
-                    obj.insert("plugin".into(), json!(plugin));
-                }
-                if !plugin_opts.is_empty() {
-                    obj.insert("plugin_opts".into(), json!(plugin_opts));
-                }
-            }
-            Value::Object(obj)
-        }
-        "hysteria2" | "hy2" => {
-            let sni = params
-                .get("sni")
-                .or_else(|| params.get("peer"))
-                .map(String::as_str)
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or(&host)
-                .to_string();
-            let insecure = params
-                .get("insecure")
-                .or_else(|| params.get("allowinsecure"))
-                .or_else(|| params.get("allow_insecure"))
-                .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
-            let alpn: Vec<String> = params
-                .get("alpn")
-                .map(|s| {
-                    s.split(',')
-                        .map(str::trim)
-                        .filter(|v| !v.is_empty())
-                        .map(String::from)
-                        .collect()
-                })
-                .filter(|v: &Vec<String>| !v.is_empty())
-                .unwrap_or_else(|| vec!["h3".to_string()]);
-            let mut obj = Map::new();
-            obj.insert("type".into(), json!("hysteria2"));
-            obj.insert("tag".into(), json!(tag));
-            obj.insert("server".into(), json!(host));
-            obj.insert("server_port".into(), json!(port));
-            if let Some(mport) = params
-                .get("mport")
-                .or_else(|| params.get("ports"))
-                .map(|s| s.trim())
-                .filter(|s| !s.is_empty())
-            {
-                let ports: Vec<String> = mport
-                    .split(',')
-                    .map(|p| p.trim().replace('-', ":"))
-                    .filter(|p| !p.is_empty())
-                    .collect();
-                if !ports.is_empty() {
-                    obj.insert("server_ports".into(), json!(ports));
-                }
-            }
-            obj.insert("password".into(), json!(userinfo));
-            let mut tls = Map::new();
-            tls.insert("enabled".into(), json!(true));
-            tls.insert("server_name".into(), json!(sni));
-            tls.insert("insecure".into(), json!(insecure));
-            tls.insert("alpn".into(), json!(alpn));
-            if let Some(pin) = params
-                .get("pinsha256")
-                .map(|s| s.trim())
-                .filter(|s| !s.is_empty())
-            {
-                tls.insert("certificate_public_key_sha256".into(), json!([pin]));
-            }
-            obj.insert("tls".into(), Value::Object(tls));
-            if let Some(obfs) = params.get("obfs").filter(|s| !s.is_empty() && *s != "none") {
-                obj.insert(
-                    "obfs".into(),
-                    json!({
-                        "type": obfs,
-                        "password": params.get("obfs-password").cloned().unwrap_or_default()
-                    }),
-                );
-            }
-            Value::Object(obj)
-        }
-        "tuic" => {
-            let (uuid, password) = userinfo.split_once(':').unwrap_or((userinfo.as_str(), ""));
-            let sni = params
-                .get("sni")
-                .map(String::as_str)
-                .filter(|s| !s.is_empty())
-                .unwrap_or(&host);
-            let insecure = params
-                .get("allowinsecure")
-                .or_else(|| params.get("allow_insecure"))
-                .or_else(|| params.get("insecure"))
-                .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
-            let alpn: Vec<String> = params
-                .get("alpn")
-                .map(|s| {
-                    s.split(',')
-                        .map(str::trim)
-                        .filter(|v| !v.is_empty())
-                        .map(String::from)
-                        .collect()
-                })
-                .filter(|v: &Vec<String>| !v.is_empty())
-                .unwrap_or_else(|| vec!["h3".to_string()]);
-            let mut obj = Map::new();
-            obj.insert("type".into(), json!("tuic"));
-            obj.insert("tag".into(), json!(tag));
-            obj.insert("server".into(), json!(host));
-            obj.insert("server_port".into(), json!(port));
-            obj.insert("uuid".into(), json!(uuid));
-            obj.insert("password".into(), json!(password));
-            obj.insert(
-                "congestion_control".into(),
-                json!(
-                    params
-                        .get("congestion_control")
-                        .cloned()
-                        .unwrap_or_else(|| "bbr".to_string())
-                ),
-            );
-            if let Some(udp_mode) = params
-                .get("udp_relay_mode")
-                .map(String::as_str)
-                .filter(|s| !s.is_empty())
-            {
-                obj.insert("udp_relay_mode".into(), json!(udp_mode));
-            }
-            let mut tls = Map::new();
-            tls.insert("enabled".into(), json!(true));
-            tls.insert("server_name".into(), json!(sni));
-            tls.insert("alpn".into(), json!(alpn));
-            if insecure {
-                tls.insert("insecure".into(), json!(true));
-            }
-            obj.insert("tls".into(), Value::Object(tls));
-            Value::Object(obj)
-        }
-        "anytls" => {
-            let sni = params
-                .get("sni")
-                .map(String::as_str)
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or(&host)
-                .to_string();
-            let insecure = params
-                .get("insecure")
-                .or_else(|| params.get("allowinsecure"))
-                .or_else(|| params.get("allow_insecure"))
-                .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
-            let mut tls = Map::new();
-            tls.insert("enabled".into(), json!(true));
-            tls.insert("server_name".into(), json!(sni));
-            if insecure {
-                tls.insert("insecure".into(), json!(true));
-            }
-            if let Some(alpn_raw) = params.get("alpn").filter(|s| !s.trim().is_empty()) {
-                let alpn: Vec<&str> = alpn_raw
-                    .split(',')
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .collect();
-                if !alpn.is_empty() {
-                    tls.insert("alpn".into(), json!(alpn));
-                }
-            }
-            if let Some(fp_raw) = params
-                .get("fp")
-                .or_else(|| params.get("fingerprint"))
-                .filter(|s| !s.trim().is_empty())
-            {
-                let fp = normalize_utls_fingerprint(fp_raw);
-                if !fp.is_empty() {
-                    tls.insert("utls".into(), json!({ "enabled": true, "fingerprint": fp }));
-                }
-            }
-            json!({
-                "type": "anytls",
-                "tag": tag,
-                "server": host,
-                "server_port": port,
-                "password": userinfo,
-                "tls": Value::Object(tls)
-            })
-        }
-        "wg" | "wireguard" | "awg" | "amneziawg" => {
-            let mut obj = Map::new();
-            obj.insert("type".into(), json!("wireguard"));
-            obj.insert("tag".into(), json!(tag));
-            obj.insert("server".into(), json!(host));
-            obj.insert("server_port".into(), json!(port));
-            obj.insert("private_key".into(), json!(userinfo));
-            if let Some(pk) = params.get("publickey").or_else(|| params.get("public_key")) {
-                obj.insert("peer_public_key".into(), json!(pk));
-            }
-            if let Some(psk) = params
-                .get("presharedkey")
-                .or_else(|| params.get("preshared_key"))
-                .or_else(|| params.get("psk"))
-                .filter(|s| !s.trim().is_empty())
-            {
-                obj.insert("pre_shared_key".into(), json!(psk.trim()));
-            }
-            let addrs: Vec<String> = params
-                .get("address")
-                .map(|raw| {
-                    raw.split(',')
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(String::from)
-                        .collect()
-                })
-                .filter(|v: &Vec<String>| !v.is_empty())
-                .unwrap_or_else(|| vec!["10.0.0.2/32".to_string()]);
-            obj.insert("local_address".into(), json!(addrs));
-            if let Some(mtu) = params
-                .get("mtu")
-                .and_then(|s| s.trim().parse::<u16>().ok())
-                .filter(|&m| m >= 576)
-            {
-                obj.insert("mtu".into(), json!(mtu));
-            }
-            if let Some(res_raw) = params.get("reserved").filter(|s| !s.trim().is_empty()) {
-                let bytes: Vec<u8> = res_raw
-                    .split(',')
-                    .filter_map(|p| p.trim().parse::<u8>().ok())
-                    .collect();
-                if !bytes.is_empty() {
-                    obj.insert("reserved".into(), json!(bytes));
-                }
-            }
-            if let Some(ka) = params
-                .get("keepalive")
-                .or_else(|| params.get("persistent_keepalive"))
-                .or_else(|| params.get("persistent_keepalive_interval"))
-                .filter(|s| s.trim() != "0")
-                .and_then(|s| parse_awg_int_or_range(s))
-            {
-                obj.insert("persistent_keepalive_interval".into(), ka);
-            }
-            if let Some(ports) = params.get("server_ports").filter(|s| !s.is_empty()) {
-                let list: Vec<&str> = ports.split(',').collect();
-                obj.insert("server_ports".into(), json!(list));
-            }
-            if let Some(hop) = params.get("hop_interval").filter(|s| !s.is_empty()) {
-                obj.insert("hop_interval".into(), json!(hop));
-            }
-            for awg_key in ["jc", "jmin", "jmax", "s1", "s2", "s3", "s4"] {
-                if let Some(v) = params
-                    .get(awg_key)
-                    .and_then(|s| s.trim().parse::<i64>().ok())
-                    && v > 0
-                {
-                    obj.insert(awg_key.into(), json!(v));
-                }
-            }
-            for h_key in ["h1", "h2", "h3", "h4"] {
-                if let Some(raw_h) = params
-                    .get(h_key)
-                    .filter(|s| !s.trim().is_empty() && s.trim() != "0")
-                    && let Some(v) = parse_awg_h_value(raw_h)
-                {
-                    obj.insert(h_key.into(), v);
-                }
-            }
-            for cps_key in ["i1", "i2", "i3", "i4", "i5", "j1", "j2", "j3"] {
-                if let Some(raw_v) = params.get(cps_key)
-                    && let Some(norm) = normalize_awg_tag_chain(raw_v)
-                {
-                    obj.insert(cps_key.into(), json!(norm));
-                }
-            }
-            if let Some(it) = params
-                .get("itime")
-                .and_then(|s| s.trim().parse::<u32>().ok())
-                .filter(|&v| v > 0)
-            {
-                obj.insert("itime".into(), json!(it));
-            }
-            if let Some(hpk) = params
-                .get("header_protection_key")
-                .or_else(|| params.get("hpk"))
-                .map(|s| s.trim())
-                .filter(|s| !s.is_empty())
-            {
-                obj.insert("header_protection_key".into(), json!(hpk));
-                for sk in ["s1", "s2", "s3", "s4"] {
-                    let cur = obj.get(sk).and_then(Value::as_i64).unwrap_or(0);
-                    if cur < 12 {
-                        obj.insert(sk.into(), json!(20));
-                    }
-                }
-            }
-            if let Some(cpa) = params
-                .get("content_padding_addition")
-                .or_else(|| params.get("cpa"))
-                .map(|s| s.trim())
-                .filter(|s| !s.is_empty() && *s != "0")
-                && let Some(v) = parse_awg_int_or_range(cpa)
-            {
-                obj.insert("content_padding_addition".into(), v);
-            }
-            for bool_key in ["random_trailers", "disable_cookies"] {
-                if let Some(raw_b) = params.get(bool_key)
-                    && parse_awg_bool(raw_b) == Some(true)
-                {
-                    obj.insert(bool_key.into(), json!(true));
-                }
-            }
-            for range_key in [
-                "rekey_after_time",
-                "rekey_timeout",
-                "reject_after_time",
-                "keepalive_timeout",
-                "max_handshake_attempts",
-            ] {
-                if let Some(raw_r) = params
-                    .get(range_key)
-                    .map(|s| s.trim())
-                    .filter(|s| !s.is_empty() && *s != "0")
-                    && let Some(v) = parse_awg_int_or_range(raw_r)
-                {
-                    obj.insert(range_key.into(), v);
-                }
-            }
-            Value::Object(obj)
-        }
-        "fptn" | "fptnb" => {
-            json!({
-                "type": "fptn",
-                "tag": tag,
-                "server": host,
-                "server_port": port,
-                "token": userinfo,
-                "sni": params.get("sni").cloned().unwrap_or_else(|| host.clone()),
-            })
-        }
-        "socks" | "socks5" | "http" | "https" => {
-            let decoded_userinfo = if !userinfo.is_empty()
-                && !userinfo.contains(':')
-                && matches!(scheme_lower.as_str(), "socks" | "socks5")
-            {
-                decode_b64_flex(&userinfo)
-                    .and_then(|b| String::from_utf8(b).ok())
-                    .filter(|s| s.contains(':'))
-                    .unwrap_or_else(|| userinfo.clone())
-            } else {
-                userinfo.clone()
-            };
-            let (u, p) = decoded_userinfo
-                .split_once(':')
-                .unwrap_or((decoded_userinfo.as_str(), ""));
-            let mut obj = Map::new();
-            obj.insert(
-                "type".into(),
-                json!(if scheme_lower == "http" || scheme_lower == "https" {
-                    "http"
-                } else {
-                    "socks"
-                }),
-            );
-            obj.insert("tag".into(), json!(tag));
-            obj.insert("server".into(), json!(host));
-            obj.insert("server_port".into(), json!(port));
-            if !u.is_empty() {
-                obj.insert("username".into(), json!(u));
-                obj.insert("password".into(), json!(p));
-            }
-            if scheme_lower == "https" {
-                let sni = params
-                    .get("sni")
-                    .map(String::as_str)
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or(&host);
-                let insecure = params
-                    .get("allowinsecure")
-                    .or_else(|| params.get("allow_insecure"))
-                    .or_else(|| params.get("insecure"))
-                    .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
-                let mut tls = Map::new();
-                tls.insert("enabled".into(), json!(true));
-                tls.insert("server_name".into(), json!(sni));
-                if insecure {
-                    tls.insert("insecure".into(), json!(true));
-                }
-                obj.insert("tls".into(), Value::Object(tls));
-            }
-            Value::Object(obj)
-        }
-        "naive" | "naive+https" | "naive+quic" | "naive+h2" | "naive+http2" | "naive+h3" => {
-            let (u, p) = userinfo.split_once(':').unwrap_or((userinfo.as_str(), ""));
-            let mut obj = Map::new();
-            obj.insert("type".into(), json!("naive"));
-            obj.insert("tag".into(), json!(tag));
-            obj.insert("server".into(), json!(host));
-            obj.insert("server_port".into(), json!(port));
-            if !u.is_empty() {
-                obj.insert("username".into(), json!(u));
-            }
-            if !p.is_empty() {
-                obj.insert("password".into(), json!(p));
-            }
-            if matches!(scheme_lower.as_str(), "naive+quic" | "naive+h3")
-                || params
-                    .get("quic")
-                    .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-            {
-                obj.insert("quic".into(), json!(true));
-            }
-            if let Some(tls) = build_tls_object_with_default(&params, &host, true) {
-                obj.insert("tls".into(), tls);
-            }
-            Value::Object(obj)
-        }
-        "hysteria" | "hy" => {
-            let auth = if !userinfo.is_empty() {
-                userinfo.clone()
-            } else {
-                params
-                    .get("auth")
-                    .or_else(|| params.get("auth_str"))
-                    .or_else(|| params.get("password"))
-                    .cloned()
-                    .unwrap_or_default()
-            };
-            let mut obj = Map::new();
-            obj.insert("type".into(), json!("hysteria"));
-            obj.insert("tag".into(), json!(tag));
-            obj.insert("server".into(), json!(host));
-            obj.insert("server_port".into(), json!(port));
-            if !auth.is_empty() {
-                obj.insert("auth_str".into(), json!(auth));
-            }
-            if let Some(obfs) = params
-                .get("obfs")
-                .or_else(|| params.get("obfsparam"))
-                .filter(|s| !s.trim().is_empty())
-            {
-                obj.insert("obfs".into(), json!(obfs.trim()));
-            }
-            let up = params
-                .get("upmbps")
-                .or_else(|| params.get("up_mbps"))
-                .or_else(|| params.get("up"))
-                .and_then(|v| v.trim().parse::<u64>().ok())
-                .filter(|&n| n > 0)
-                .unwrap_or(100);
-            let down = params
-                .get("downmbps")
-                .or_else(|| params.get("down_mbps"))
-                .or_else(|| params.get("down"))
-                .and_then(|v| v.trim().parse::<u64>().ok())
-                .filter(|&n| n > 0)
-                .unwrap_or(100);
-            obj.insert("up_mbps".into(), json!(up));
-            obj.insert("down_mbps".into(), json!(down));
-            if let Some(tls) = build_tls_object_with_default(&params, &host, true) {
-                obj.insert("tls".into(), tls);
-            }
-            Value::Object(obj)
-        }
-        "snell" => {
-            if userinfo.is_empty() {
-                return None;
-            }
-            let raw_version = params
-                .get("version")
-                .or_else(|| params.get("v"))
-                .map(|s| s.trim())
-                .filter(|s| !s.is_empty());
-            let version = match raw_version {
-                Some(raw) => raw.parse::<u64>().ok().filter(|v| (4..=6).contains(v))?,
-                None => 5,
-            };
-            let mut obj = Map::new();
-            obj.insert("type".into(), json!("snell"));
-            obj.insert("tag".into(), json!(tag));
-            obj.insert("server".into(), json!(host));
-            obj.insert("server_port".into(), json!(port));
-            obj.insert("psk".into(), json!(userinfo));
-            obj.insert("version".into(), json!(version));
-            if version != 6
-                && let Some(obfs) = params
-                    .get("obfs")
-                    .or_else(|| params.get("plugin"))
-                    .map(|s| s.trim().to_ascii_lowercase())
-                    .filter(|s| matches!(s.as_str(), "http" | "tls"))
-            {
-                let mut om = Map::new();
-                om.insert("mode".into(), json!(obfs));
-                if let Some(h) = params
-                    .get("obfs-host")
-                    .or_else(|| params.get("obfs_host"))
-                    .or_else(|| params.get("host"))
-                    .filter(|s| !s.trim().is_empty())
-                {
-                    om.insert("host".into(), json!(h.trim()));
-                }
-                obj.insert("obfs".into(), Value::Object(om));
-            }
-            Value::Object(obj)
-        }
-        "shadowtls" | "stls" => {
-            let pw = if !userinfo.is_empty() {
-                userinfo.clone()
-            } else {
-                params
-                    .get("password")
-                    .or_else(|| params.get("pass"))
-                    .cloned()
-                    .unwrap_or_default()
-            };
-            let version = params
-                .get("version")
-                .or_else(|| params.get("v"))
-                .and_then(|v| v.trim().parse::<u64>().ok())
-                .unwrap_or(3);
-            let mut obj = Map::new();
-            obj.insert("type".into(), json!("shadowtls"));
-            obj.insert("tag".into(), json!(tag));
-            obj.insert("server".into(), json!(host));
-            obj.insert("server_port".into(), json!(port));
-            obj.insert("version".into(), json!(version));
-            if !pw.is_empty() {
-                obj.insert("password".into(), json!(pw));
-            }
-            if let Some(tls) = build_tls_object_with_default(&params, &host, true) {
-                obj.insert("tls".into(), tls);
-            }
-            Value::Object(obj)
-        }
-        "ssh" => {
-            let (u, p) = userinfo.split_once(':').unwrap_or((userinfo.as_str(), ""));
-            let mut obj = Map::new();
-            obj.insert("type".into(), json!("ssh"));
-            obj.insert("tag".into(), json!(tag));
-            obj.insert("server".into(), json!(host));
-            obj.insert("server_port".into(), json!(port));
-            if !u.is_empty() {
-                obj.insert("user".into(), json!(u));
-            }
-            if !p.is_empty() {
-                obj.insert("password".into(), json!(p));
-            } else if let Some(pw) = params
-                .get("password")
-                .or_else(|| params.get("pass"))
-                .filter(|s| !s.is_empty())
-            {
-                obj.insert("password".into(), json!(pw));
-            }
-            if let Some(pk) = params
-                .get("pk")
-                .or_else(|| params.get("private_key"))
-                .filter(|s| !s.trim().is_empty())
-            {
-                obj.insert("private_key".into(), json!(pk));
-            }
-            Value::Object(obj)
-        }
-        "tailscale" => {
-            let mut obj = Map::new();
-            obj.insert("type".into(), json!("tailscale"));
-            obj.insert("tag".into(), json!(tag));
-            if !userinfo.trim().is_empty() {
-                obj.insert("auth_key".into(), json!(userinfo.trim()));
-            }
-            if !host.trim().is_empty() {
-                obj.insert("hostname".into(), json!(host.trim()));
-            }
-            if let Some(cu) = params.get("control_url").filter(|s| !s.trim().is_empty()) {
-                obj.insert("control_url".into(), json!(cu.trim()));
-            }
-            if let Some(en) = params
-                .get("exit_node")
-                .or_else(|| params.get("use_exit_node"))
-                .filter(|s| !s.trim().is_empty())
-            {
-                obj.insert("exit_node".into(), json!(en.trim()));
-            }
-            if params
-                .get("accept_routes")
-                .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-            {
-                obj.insert("accept_routes".into(), json!(true));
-            }
-            if params
-                .get("ephemeral")
-                .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-            {
-                obj.insert("ephemeral".into(), json!(true));
-            }
-            Value::Object(obj)
-        }
-        "masque" => {
-            let mut obj = Map::new();
-            obj.insert("type".into(), json!("masque"));
-            obj.insert("tag".into(), json!(tag));
-            obj.insert("server".into(), json!(host));
-            obj.insert("server_port".into(), json!(port));
-
-            let profile = params
-                .get("profile")
-                .map(|s| s.trim().to_ascii_lowercase())
-                .filter(|s| matches!(s.as_str(), "cloudflare" | "standard"))
-                .unwrap_or_else(|| "cloudflare".to_string());
-            obj.insert("profile".into(), json!(profile));
-
-            if let Some(priv_key) = params
-                .get("private_key")
-                .or_else(|| params.get("priv_key"))
-                .or_else(|| params.get("privatekey"))
-                .map(|s| normalize_masque_key_b64(s))
-                .filter(|s| !s.is_empty())
-            {
-                obj.insert("private_key".into(), json!(priv_key));
-            }
-            if let Some(pub_key) = params
-                .get("public_key")
-                .or_else(|| params.get("pub_key"))
-                .or_else(|| params.get("publickey"))
-                .or_else(|| params.get("pbk"))
-                .or_else(|| params.get("endpoint_pub_key"))
-                .map(|s| normalize_masque_key_b64(s))
-                .filter(|s| !s.is_empty())
-            {
-                obj.insert("public_key".into(), json!(pub_key));
-            }
-            if let Some(ipv4) = params
-                .get("ip")
-                .or_else(|| params.get("ipv4"))
-                .or_else(|| params.get("local_address"))
-                .map(|s| s.trim())
-                .filter(|s| !s.is_empty())
-            {
-                obj.insert("ip".into(), json!(ipv4));
-            }
-            if let Some(ipv6) = params
-                .get("ipv6")
-                .map(|s| s.trim())
-                .filter(|s| !s.is_empty())
-            {
-                obj.insert("ipv6".into(), json!(ipv6));
-            }
-            if let Some(u) = params
-                .get("uri")
-                .map(|s| s.trim())
-                .filter(|s| !s.is_empty())
-            {
-                obj.insert("uri".into(), json!(u));
-            }
-            if let Some(mtu) = params
-                .get("mtu")
-                .and_then(|s| s.trim().parse::<u16>().ok())
-                .filter(|&m| m > 0)
-            {
-                obj.insert("mtu".into(), json!(mtu));
-            }
-            if let Some(vhttp) = params
-                .get("vhttp")
-                .and_then(|s| normalize_masque_vhttp(s, false))
-            {
-                obj.insert("vhttp".into(), json!(vhttp));
-            }
-            let auth_token = params
-                .get("auth_token")
-                .or_else(|| params.get("token"))
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-                .or_else(|| {
-                    let u = userinfo.trim();
-                    (!u.is_empty()).then(|| u.to_string())
-                });
-            if let Some(token) = auth_token {
-                obj.insert("auth_token".into(), json!(token));
-            }
-            let sni = params
-                .get("sni")
-                .or_else(|| params.get("server_name"))
-                .map(|s| s.trim())
-                .filter(|s| !s.is_empty());
-            let insecure = params
-                .get("insecure")
-                .or_else(|| params.get("allowInsecure"))
-                .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
-            if sni.is_some() || insecure {
-                let mut tls = json!({ "enabled": true });
-                if let Some(s) = sni {
-                    tls["server_name"] = json!(s);
-                }
-                if insecure {
-                    tls["insecure"] = json!(true);
-                }
-                obj.insert("tls".into(), tls);
-            }
-            Value::Object(obj)
-        }
-        _ => return None,
-    };
-
-    Some(ParsedProxyNode {
-        tag,
-        protocol: scheme_lower,
-        server: host,
-        server_port: port,
-        country,
-        raw_uri: uri.to_string(),
-        outbound_json,
-    })
-}
-
-pub(crate) fn url_decode_percent(s: &str) -> String {
-    let mut bytes = Vec::with_capacity(s.len());
-    let raw = s.as_bytes();
-    let mut i = 0;
-    while i < raw.len() {
-        if raw[i] == b'%'
-            && i + 2 < raw.len()
-            && let (Some(hi), Some(lo)) = (
-                (raw[i + 1] as char).to_digit(16),
-                (raw[i + 2] as char).to_digit(16),
-            )
-        {
-            bytes.push(((hi << 4) | lo) as u8);
-            i += 3;
-            continue;
-        }
-        bytes.push(raw[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&bytes).into_owned()
-}
-
-fn decode_b64_flex(s: &str) -> Option<Vec<u8>> {
-    let clean: String = s
-        .trim()
-        .trim_end_matches('/')
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .collect();
-    if clean.is_empty() {
-        return None;
-    }
-    let mut padded = clean.replace('-', "+").replace('_', "/");
-    while !padded.len().is_multiple_of(4) {
-        padded.push('=');
-    }
-    B64_STD
-        .decode(&padded)
-        .or_else(|_| B64_URL.decode(clean.trim_end_matches('=')))
-        .ok()
-}
-
-fn parse_wdtt_port_val(raw: &str) -> Option<u16> {
-    let p: u16 = raw.trim().parse().ok()?;
-    (p >= 1).then_some(p)
-}
-
-fn parse_json_u16(val: &Value) -> Option<u16> {
-    val.as_u64()
-        .and_then(|n| u16::try_from(n).ok())
-        .filter(|&p| p >= 1)
-        .or_else(|| val.as_str().and_then(parse_wdtt_port_val))
-}
-
-fn strip_ipv6_brackets(host: &str) -> String {
-    let t = host.trim();
-    if t.starts_with('[') && t.ends_with(']') && t.len() >= 2 {
-        t[1..t.len() - 1].trim().to_string()
-    } else {
-        t.to_string()
-    }
-}
-
-fn parse_csqtt_v2_peer(raw: &str) -> (String, Option<u16>) {
-    let s = raw.trim();
-    if s.is_empty() {
-        return (String::new(), None);
-    }
-    if s.bytes().all(|b| b.is_ascii_digit())
-        && let Some(p) = parse_wdtt_port_val(s)
-    {
-        return (String::new(), Some(p));
-    }
-    if let Some(stripped) = s.strip_prefix('[') {
-        if let Some((h, port_str)) = stripped.split_once("]:") {
-            return (h.trim().to_string(), parse_wdtt_port_val(port_str));
-        }
-        if s.ends_with(']') {
-            return (strip_ipv6_brackets(s), None);
-        }
-    }
-    if let Some((h, p_str)) = s.rsplit_once(':')
-        && !h.contains(':')
-        && let Some(port) = parse_wdtt_port_val(p_str)
-    {
-        return (h.trim().to_string(), Some(port));
-    }
-    (strip_ipv6_brackets(s), None)
-}
-
-fn parse_csqtt_v2_pairs(query: &str) -> Vec<(String, String)> {
-    if query.contains('&') {
-        return query
-            .split('&')
-            .filter(|part| !part.is_empty())
-            .filter_map(|part| {
-                let (k, v) = part.split_once('=')?;
-                (!k.is_empty()).then(|| (k.to_string(), v.to_string()))
-            })
-            .collect();
-    }
-
-    const KNOWN_KEYS: &[&str] = &[
-        "turn_transport=",
-        "turn_username=",
-        "turn_password=",
-        "turn_server=",
-        "device_id=",
-        "srtp_mode=",
-        "vk_token=",
-        "password=",
-        "streams=",
-        "workers=",
-        "server=",
-        "hashes=",
-        "chunk1=",
-        "token=",
-        "hash=",
-        "host=",
-        "peer=",
-        "port=",
-        "pass=",
-        "obfs=",
-        "srtp=",
-        "mode=",
-        "name=",
-        "did=",
-        "mtu=",
-        "ip=",
-        "v=",
-    ];
-
-    let bytes = query.as_bytes();
-    let mut spans: Vec<(usize, usize)> = Vec::new();
-    let mut i = 0;
-    while i < bytes.len() {
-        if !query.is_char_boundary(i) {
-            i += 1;
-            continue;
-        }
-        let rest_lc = query[i..].to_ascii_lowercase();
-        let matched = KNOWN_KEYS.iter().copied().find(|k| {
-            if *k == "v=" && i > 0 {
-                return false;
-            }
-            rest_lc.starts_with(k)
-        });
-        if let Some(k) = matched {
-            spans.push((i, i + k.len()));
-            i += k.len();
-        } else {
-            i += 1;
-        }
-    }
-
-    if spans.is_empty() {
-        return query
-            .split_once('=')
-            .filter(|(k, _)| !k.is_empty())
-            .map(|(k, v)| vec![(k.to_string(), v.to_string())])
-            .unwrap_or_default();
-    }
-
-    spans
-        .iter()
-        .enumerate()
-        .map(|(idx, &(k_start, val_start))| {
-            let val_end = spans.get(idx + 1).map_or(query.len(), |&(next, _)| next);
-            let k_name = &query[k_start..val_start - 1];
-            let val = &query[val_start..val_end];
-            (k_name.to_string(), val.to_string())
-        })
-        .collect()
-}
-
-struct WdttParams<'a> {
-    server: &'a str,
-    server_port: u16,
-    password: &'a str,
-    mode: &'a str,
-    obfs: &'a str,
-    raw_port: u16,
-    wg_port: u16,
-    local_port: u16,
-    hashes: &'a [String],
-    vk_auth_mode: &'a str,
-    vk_cookie: &'a str,
-    vk_client_ids: &'a [String],
-    turn_server: &'a str,
-    turn_urls: &'a [String],
-    turn_username: &'a str,
-    turn_password: &'a str,
-    turn_transport: &'a str,
-    workers: u16,
-    device_id: &'a str,
-    mtu: u16,
-    chunk1: bool,
-    wg_private_key: &'a str,
-    wg_peer_public_key: &'a str,
-    wg_address: &'a str,
-}
-
-struct WdttUriOverrides<'a> {
-    workers: u16,
-    mtu: u16,
-    device_id: &'a str,
-    obfs: &'a str,
-    vk_auth_mode: &'a str,
-    vk_cookie: &'a str,
-    turn_server: &'a str,
-    turn_transport: &'a str,
-}
-
-fn is_valid_wdtt_vk_auth_mode(mode: &str) -> bool {
-    matches!(
-        mode,
-        "vkcalls"
-            | "legacy"
-            | "cookie"
-            | "oneme"
-            | "max"
-            | "yandex"
-            | "telemost"
-            | "auto"
-            | "anonymous"
-            | "token"
-    )
-}
-
-fn apply_wdtt_uri_overrides(obj: &mut Map<String, Value>, ov: &WdttUriOverrides<'_>) {
-    if (1..=126).contains(&ov.workers) {
-        obj.insert("workers".into(), json!(ov.workers));
-    }
-    if (576..=1500).contains(&ov.mtu) {
-        obj.insert("mtu".into(), json!(ov.mtu));
-    }
-    let did = ov.device_id.trim();
-    if !did.is_empty() && !obj.contains_key("device_id") {
-        obj.insert("device_id".into(), json!(did));
-    }
-    let obfs = ov.obfs.trim().to_ascii_lowercase();
-    if matches!(obfs.as_str(), "audio" | "video" | "unified") {
-        obj.insert("obfs".into(), json!(obfs));
-    }
-    let vk_auth = ov.vk_auth_mode.trim().to_ascii_lowercase();
-    if is_valid_wdtt_vk_auth_mode(&vk_auth) {
-        obj.insert("vk_auth_mode".into(), json!(vk_auth));
-    }
-    if !ov.vk_cookie.is_empty() {
-        obj.insert("vk_cookie".into(), json!(ov.vk_cookie));
-    }
-    if !ov.turn_server.trim().is_empty() {
-        obj.insert("turn_server".into(), json!(ov.turn_server.trim()));
-    }
-    let turn_tr = ov.turn_transport.trim().to_ascii_lowercase();
-    if matches!(turn_tr.as_str(), "auto" | "tcp" | "udp" | "tcp_tls" | "tls") {
-        obj.insert("turn_transport".into(), json!(turn_tr));
-    }
-}
-
-fn build_wdtt_outbound_value(tag: &str, p: &WdttParams<'_>) -> Option<Value> {
-    let server = p.server.trim();
-    if server.is_empty() || p.password.is_empty() {
-        return None;
-    }
-    let mode_lc = p.mode.trim().to_ascii_lowercase();
-    let mode = match mode_lc.as_str() {
-        "wg" | "raw" | "csqtt" | "csqtt_v1" => mode_lc.as_str(),
-        _ => "csqtt",
-    };
-    let default_port = if mode == "wg" || mode == "raw" {
-        56000
-    } else {
-        46000
-    };
-    let port = if p.server_port > 0 {
-        p.server_port
-    } else {
-        default_port
-    };
-
-    let mut obj = Map::new();
-    obj.insert("type".into(), json!("wdtt"));
-    obj.insert("tag".into(), json!(tag));
-    obj.insert("server".into(), json!(server));
-    obj.insert("server_port".into(), json!(port));
-    obj.insert("password".into(), json!(p.password));
-    obj.insert("mode".into(), json!(mode));
-    if p.raw_port > 0 {
-        obj.insert("raw_port".into(), json!(p.raw_port));
-    }
-    if p.wg_port > 0 {
-        obj.insert("wg_port".into(), json!(p.wg_port));
-    }
-    if p.local_port > 0 {
-        obj.insert("local_port".into(), json!(p.local_port));
-    }
-    let obfs = p.obfs.trim().to_ascii_lowercase();
-    if matches!(obfs.as_str(), "audio" | "video" | "unified") {
-        obj.insert("obfs".into(), json!(obfs));
-    }
-    if !p.hashes.is_empty() {
-        obj.insert("hashes".into(), json!(p.hashes));
-    }
-    let vk_auth = p.vk_auth_mode.trim().to_ascii_lowercase();
-    if is_valid_wdtt_vk_auth_mode(&vk_auth) {
-        obj.insert("vk_auth_mode".into(), json!(vk_auth));
-    }
-    if !p.vk_cookie.is_empty() {
-        obj.insert("vk_cookie".into(), json!(p.vk_cookie));
-    }
-    if !p.vk_client_ids.is_empty() {
-        obj.insert("vk_client_ids".into(), json!(p.vk_client_ids));
-    }
-    if !p.turn_server.trim().is_empty() {
-        obj.insert("turn_server".into(), json!(p.turn_server.trim()));
-    }
-    if !p.turn_urls.is_empty() {
-        obj.insert("turn_urls".into(), json!(p.turn_urls));
-    }
-    if !p.turn_username.is_empty() {
-        obj.insert("turn_username".into(), json!(p.turn_username));
-    }
-    if !p.turn_password.is_empty() {
-        obj.insert("turn_password".into(), json!(p.turn_password));
-    }
-    let turn_tr = p.turn_transport.trim().to_ascii_lowercase();
-    if matches!(turn_tr.as_str(), "auto" | "tcp" | "udp" | "tcp_tls" | "tls") {
-        obj.insert("turn_transport".into(), json!(turn_tr));
-    }
-    if (1..=126).contains(&p.workers) {
-        obj.insert("workers".into(), json!(p.workers));
-    }
-    if !p.device_id.trim().is_empty() {
-        obj.insert("device_id".into(), json!(p.device_id.trim()));
-    }
-    if (576..=1500).contains(&p.mtu) {
-        obj.insert("mtu".into(), json!(p.mtu));
-    }
-    if p.chunk1 {
-        obj.insert("chunk1".into(), json!(true));
-    }
-    if !p.wg_private_key.trim().is_empty() {
-        obj.insert("wg_private_key".into(), json!(p.wg_private_key.trim()));
-    }
-    if !p.wg_peer_public_key.trim().is_empty() {
-        obj.insert(
-            "wg_peer_public_key".into(),
-            json!(p.wg_peer_public_key.trim()),
-        );
-    }
-    if !p.wg_address.trim().is_empty() {
-        obj.insert("wg_address".into(), json!(p.wg_address.trim()));
-    }
-    Some(Value::Object(obj))
-}
-
-fn make_wdtt_node(
-    full_uri: &str,
-    frag_tag: &str,
-    name_fallback: &str,
-    default_prefix: &str,
-    p: &WdttParams<'_>,
-) -> Option<ParsedProxyNode> {
-    let server = strip_ipv6_brackets(p.server);
-    if server.is_empty() || p.password.is_empty() {
-        return None;
-    }
-    let port = if p.server_port > 0 {
-        p.server_port
-    } else if p.mode == "wg" || p.mode == "raw" {
-        56000
-    } else {
-        46000
-    };
-    let tag = if !frag_tag.is_empty() {
-        frag_tag.to_string()
-    } else if !name_fallback.trim().is_empty() {
-        name_fallback.trim().to_string()
-    } else {
-        format!("{default_prefix}-{server}:{port}")
-    };
-    let mut normalized = WdttParams {
-        server: &server,
-        server_port: port,
-        password: p.password,
-        mode: p.mode,
-        obfs: p.obfs,
-        raw_port: p.raw_port,
-        wg_port: p.wg_port,
-        local_port: p.local_port,
-        hashes: p.hashes,
-        vk_auth_mode: p.vk_auth_mode,
-        vk_cookie: p.vk_cookie,
-        vk_client_ids: p.vk_client_ids,
-        turn_server: p.turn_server,
-        turn_urls: p.turn_urls,
-        turn_username: p.turn_username,
-        turn_password: p.turn_password,
-        turn_transport: p.turn_transport,
-        workers: p.workers,
-        device_id: p.device_id,
-        mtu: p.mtu,
-        chunk1: p.chunk1,
-        wg_private_key: p.wg_private_key,
-        wg_peer_public_key: p.wg_peer_public_key,
-        wg_address: p.wg_address,
-    };
-    if normalized.mode.is_empty() {
-        normalized.mode = "wg";
-    }
-    let outbound_json = build_wdtt_outbound_value(&tag, &normalized)?;
-    let country = detect_country_code(&tag);
-    Some(ParsedProxyNode {
-        tag,
-        protocol: "wdtt".to_string(),
-        server,
-        server_port: port,
-        country,
-        raw_uri: full_uri.to_string(),
-        outbound_json,
-    })
-}
-
-fn parse_wdtt_uri(
-    full_uri: &str,
-    scheme_lower: &str,
-    rest: &str,
-    _idx: usize,
-) -> Option<ParsedProxyNode> {
-    let (body, frag_tag) = match rest.split_once('#') {
-        Some((b, f)) => (b.trim(), url_decode_percent(f).trim().to_string()),
-        None => (rest.trim(), String::new()),
-    };
-    if body.is_empty() {
-        return None;
-    }
-
-    let body_lc = body.to_ascii_lowercase();
-
-    // 0. csqtt://connect?v=2&host=...&peer=...&password=...
-    if scheme_lower == "csqtt" && (body_lc.starts_with("connect?") || body_lc == "connect") {
-        let query = body.split_once('?').map_or("", |(_, q)| q);
-        let mut params: HashMap<String, String> = HashMap::new();
-        for (k_raw, v_raw) in parse_csqtt_v2_pairs(query) {
-            let k = k_raw.trim().to_ascii_lowercase();
-            if k.is_empty() {
-                continue;
-            }
-            let v = if k == "hashes" || k == "hash" {
-                url_decode_percent(&v_raw)
-            } else {
-                url_decode(&v_raw)
-            };
-            params.insert(k, v);
-        }
-        let (peer_host, peer_port) = params
-            .get("peer")
-            .map(|s| parse_csqtt_v2_peer(s))
-            .unwrap_or_default();
-        let server = params
-            .get("host")
-            .or_else(|| params.get("server"))
-            .or_else(|| params.get("ip"))
-            .map(|s| strip_ipv6_brackets(s))
-            .filter(|s| !s.is_empty())
-            .unwrap_or(peer_host);
-        let password = params
-            .get("password")
-            .or_else(|| params.get("pass"))
-            .cloned()
-            .unwrap_or_default();
-        if server.is_empty() || password.is_empty() {
-            return None;
-        }
-        let server_port = peer_port
-            .or_else(|| params.get("port").and_then(|s| parse_wdtt_port_val(s)))
-            .unwrap_or(46000);
-        let mode_lc = params
-            .get("mode")
-            .map(|s| s.trim().to_ascii_lowercase())
-            .unwrap_or_default();
-        let mode = if matches!(mode_lc.as_str(), "csqtt_v1" | "wg" | "raw") {
-            mode_lc
-        } else if params.get("v").is_some_and(|v| v.trim() == "1") {
-            "csqtt_v1".to_string()
-        } else {
-            "csqtt".to_string()
-        };
-        let hashes = params
-            .get("hashes")
-            .or_else(|| params.get("hash"))
-            .map(|raw| parse_csqtt_hashes_tokens([raw.as_str()]))
-            .unwrap_or_default();
-        let workers = params
-            .get("workers")
-            .or_else(|| params.get("streams"))
-            .and_then(|s| s.trim().parse::<u16>().ok())
-            .filter(|&w| (1..=126).contains(&w))
-            .unwrap_or(0);
-        let mtu = params
-            .get("mtu")
-            .and_then(|s| s.trim().parse::<u16>().ok())
-            .filter(|&m| (576..=1500).contains(&m))
-            .unwrap_or(0);
-        let raw_port = params
-            .get("raw_port")
-            .or_else(|| params.get("raw"))
-            .and_then(|s| parse_wdtt_port_val(s))
-            .unwrap_or(0);
-        let chunk1 = params.get("chunk1").is_some_and(|v| {
-            matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes")
-        });
-        return make_wdtt_node(
-            full_uri,
-            &frag_tag,
-            params.get("name").map_or("", String::as_str),
-            "csqtt",
-            &WdttParams {
-                server: &server,
-                server_port,
-                password: &password,
-                mode: &mode,
-                obfs: params.get("obfs").map_or("", String::as_str),
-                raw_port,
-                wg_port: 0,
-                local_port: 0,
-                hashes: &hashes,
-                vk_auth_mode: "",
-                vk_cookie: "",
-                vk_client_ids: &[],
-                turn_server: params.get("turn_server").map_or("", String::as_str),
-                turn_urls: &[],
-                turn_username: params.get("turn_username").map_or("", String::as_str),
-                turn_password: params.get("turn_password").map_or("", String::as_str),
-                turn_transport: params.get("turn_transport").map_or("", String::as_str),
-                workers,
-                device_id: params
-                    .get("did")
-                    .or_else(|| params.get("device_id"))
-                    .map_or("", String::as_str),
-                mtu,
-                chunk1,
-                wg_private_key: "",
-                wg_peer_public_key: "",
-                wg_address: "",
-            },
-        );
-    }
-
-    // 1. qwdtt://config?ip=...&dtls=...&hashes=...&pass=<unencoded_password>
-    if scheme_lower == "qwdtt" {
-        let query_raw = body.split_once('?').map_or(body, |(_, q)| q);
-        let has_known_qwdtt_keys_after = |tail: &str| {
-            let tail_lc = tail.to_ascii_lowercase();
-            [
-                "&ip=",
-                "&server=",
-                "&host=",
-                "&dtls=",
-                "&port=",
-                "&raw=",
-                "&hashes=",
-                "&hash=",
-                "&mode=",
-                "&vpn=",
-                "&obfs=",
-                "&streams=",
-                "&workers=",
-                "&name=",
-            ]
-            .iter()
-            .any(|k| tail_lc.contains(k))
-        };
-        let params = if let Some((head, tail)) = query_raw.split_once("&pass=")
-            && !has_known_qwdtt_keys_after(tail)
-        {
-            let mut p = parse_query_params(head);
-            p.insert("pass".to_string(), url_decode_percent(tail));
-            p
-        } else if let Some(tail) = query_raw.strip_prefix("pass=")
-            && !has_known_qwdtt_keys_after(tail)
-        {
-            let mut p = HashMap::new();
-            p.insert("pass".to_string(), url_decode_percent(tail));
-            p
-        } else {
-            parse_query_params(query_raw)
-        };
-        let server = params
-            .get("ip")
-            .or_else(|| params.get("server"))
-            .or_else(|| params.get("host"))
-            .map(|s| strip_ipv6_brackets(s))
-            .unwrap_or_default();
-        let password = params
-            .get("pass")
-            .or_else(|| params.get("password"))
-            .cloned()
-            .unwrap_or_default();
-        if server.is_empty() || password.is_empty() {
-            return None;
-        }
-        let mode_lc = params
-            .get("mode")
-            .or_else(|| params.get("vpn"))
-            .map(|s| s.trim().to_ascii_lowercase())
-            .unwrap_or_default();
-        let mode = match mode_lc.as_str() {
-            "raw" | "csqtt" | "csqtt_v1" => mode_lc,
-            _ => "wg".to_string(),
-        };
-        let dtls_port = params
-            .get("dtls")
-            .or_else(|| params.get("port"))
-            .and_then(|s| parse_wdtt_port_val(s))
-            .unwrap_or(if mode == "csqtt" || mode == "csqtt_v1" {
-                46000
-            } else {
-                56000
-            });
-        let raw_port = params
-            .get("raw")
-            .and_then(|s| parse_wdtt_port_val(s))
-            .unwrap_or(0);
-        let server_port = if mode == "raw" && raw_port > 0 {
-            raw_port
-        } else {
-            dtls_port
-        };
-        let hashes = params
-            .get("hashes")
-            .or_else(|| params.get("hash"))
-            .map(|raw| parse_csqtt_hashes_tokens([raw.as_str()]))
-            .unwrap_or_default();
-        let workers = params
-            .get("streams")
-            .or_else(|| params.get("workers"))
-            .and_then(|s| s.trim().parse::<u16>().ok())
-            .filter(|&w| (1..=126).contains(&w))
-            .unwrap_or(0);
-        return make_wdtt_node(
-            full_uri,
-            &frag_tag,
-            params.get("name").map_or("", String::as_str),
-            "wdtt",
-            &WdttParams {
-                server: &server,
-                server_port,
-                password: &password,
-                mode: &mode,
-                obfs: params.get("obfs").map_or("", String::as_str),
-                raw_port,
-                wg_port: 0,
-                local_port: 0,
-                hashes: &hashes,
-                vk_auth_mode: "",
-                vk_cookie: "",
-                vk_client_ids: &[],
-                turn_server: "",
-                turn_urls: &[],
-                turn_username: "",
-                turn_password: "",
-                turn_transport: "",
-                workers,
-                device_id: "",
-                mtu: 0,
-                chunk1: false,
-                wg_private_key: "",
-                wg_peer_public_key: "",
-                wg_address: "",
-            },
-        );
-    }
-
-    // 2. Base64 / URL-safe Base64 JSON: wdtt://eyJ... or csqtt://eyJ...
-    let b64_candidate = body.trim_end_matches('/');
-    if !b64_candidate.contains(':')
-        && !b64_candidate.contains('?')
-        && !b64_candidate.contains('@')
-        && let Some(decoded) = decode_b64_flex(b64_candidate)
-        && let Ok(Value::Object(jmap)) = serde_json::from_slice::<Value>(&decoded)
-    {
-        let server = jmap
-            .get("ip")
-            .or_else(|| jmap.get("add"))
-            .or_else(|| jmap.get("server"))
-            .or_else(|| jmap.get("host"))
-            .and_then(Value::as_str)
-            .map(strip_ipv6_brackets)
-            .unwrap_or_default();
-        let password = jmap
-            .get("pass")
-            .or_else(|| jmap.get("id"))
-            .or_else(|| jmap.get("password"))
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        if server.is_empty() || password.is_empty() {
-            return None;
-        }
-        let raw_mode = jmap
-            .get("vpn")
-            .or_else(|| jmap.get("mode"))
-            .and_then(Value::as_str)
-            .map(|s| s.trim().to_ascii_lowercase())
-            .unwrap_or_default();
-        let mode = if scheme_lower == "csqtt" {
-            if raw_mode == "csqtt_v1" {
-                "csqtt_v1".to_string()
-            } else {
-                "csqtt".to_string()
-            }
-        } else if matches!(raw_mode.as_str(), "raw" | "csqtt" | "csqtt_v1") {
-            raw_mode
-        } else {
-            "wg".to_string()
-        };
-        let dtls_port = jmap
-            .get("dtls")
-            .or_else(|| jmap.get("port"))
-            .and_then(parse_json_u16)
-            .unwrap_or(if mode == "csqtt" || mode == "csqtt_v1" {
-                46000
-            } else {
-                56000
-            });
-        let raw_port = jmap.get("raw").and_then(parse_json_u16).unwrap_or(0);
-        let server_port = if mode == "raw" {
-            if raw_port > 0 {
-                raw_port
-            } else if dtls_port <= 65532 {
-                dtls_port + 3
-            } else {
-                dtls_port
-            }
-        } else {
-            dtls_port
-        };
-        let hashes = match jmap.get("hash").or_else(|| jmap.get("hashes")) {
-            Some(Value::String(s)) => parse_csqtt_hashes_tokens([s.as_str()]),
-            Some(Value::Array(arr)) => {
-                let items: Vec<&str> = arr.iter().filter_map(Value::as_str).collect();
-                parse_csqtt_hashes_tokens(items)
-            }
-            _ => Vec::new(),
-        };
-        let workers = jmap
-            .get("workers")
-            .or_else(|| jmap.get("streams"))
-            .and_then(parse_json_u16)
-            .filter(|&w| (1..=126).contains(&w))
-            .unwrap_or(0);
-        let mtu = jmap
-            .get("mtu")
-            .and_then(parse_json_u16)
-            .filter(|&m| (576..=1500).contains(&m))
-            .unwrap_or(0);
-        let turn_urls: Vec<String> = jmap
-            .get("turn_urls")
-            .and_then(Value::as_array)
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(Value::as_str)
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string)
-                    .collect()
-            })
-            .unwrap_or_default();
-        return make_wdtt_node(
-            full_uri,
-            &frag_tag,
-            jmap.get("name")
-                .or_else(|| jmap.get("ps"))
-                .and_then(Value::as_str)
-                .unwrap_or(""),
-            "wdtt",
-            &WdttParams {
-                server: &server,
-                server_port,
-                password: &password,
-                mode: &mode,
-                obfs: jmap.get("obfs").and_then(Value::as_str).unwrap_or(""),
-                raw_port,
-                wg_port: 0,
-                local_port: 0,
-                hashes: &hashes,
-                vk_auth_mode: "",
-                vk_cookie: "",
-                vk_client_ids: &[],
-                turn_server: jmap
-                    .get("turn_server")
-                    .and_then(Value::as_str)
-                    .unwrap_or(""),
-                turn_urls: &turn_urls,
-                turn_username: jmap
-                    .get("turn_username")
-                    .and_then(Value::as_str)
-                    .unwrap_or(""),
-                turn_password: jmap
-                    .get("turn_password")
-                    .and_then(Value::as_str)
-                    .unwrap_or(""),
-                turn_transport: jmap
-                    .get("turn_transport")
-                    .and_then(Value::as_str)
-                    .unwrap_or(""),
-                workers,
-                device_id: jmap
-                    .get("did")
-                    .or_else(|| jmap.get("device_id"))
-                    .and_then(Value::as_str)
-                    .unwrap_or(""),
-                mtu,
-                chunk1: jmap.get("chunk1").and_then(Value::as_bool).unwrap_or(false),
-                wg_private_key: "",
-                wg_peer_public_key: "",
-                wg_address: "",
-            },
-        );
-    }
-
-    // 3. Colon format: wdtt://host:dtls_port:wg_port:local_port:pass:hash1,hash2#remark
-    if !body.contains('?') && !body.contains('@') {
-        let split_host = if let Some(rest_br) = body.strip_prefix('[') {
-            rest_br
-                .split_once("]:")
-                .map(|(h, t)| (h.trim().to_string(), t))
-        } else {
-            body.split_once(':').map(|(h, t)| (h.trim().to_string(), t))
-        };
-        if let Some((host_part, tail)) = split_host
-            && !host_part.is_empty()
-            && !tail.is_empty()
-        {
-            let parts: Vec<&str> = tail.splitn(5, ':').collect();
-            if parts.len() == 5
-                && let Some(dtls_port) = parse_wdtt_port_val(parts[0])
-            {
-                let pass = url_decode_percent(parts[3].trim());
-                if !pass.is_empty() {
-                    let wg_port = parse_wdtt_port_val(parts[1]).unwrap_or(0);
-                    let local_port = parse_wdtt_port_val(parts[2]).unwrap_or(0);
-                    let hashes_raw = url_decode_percent(parts[4].trim());
-                    let hashes = parse_csqtt_hashes_tokens([hashes_raw.as_str()]);
-                    let mode = if scheme_lower == "csqtt" {
-                        "csqtt"
-                    } else {
-                        "wg"
-                    };
-                    return make_wdtt_node(
-                        full_uri,
-                        &frag_tag,
-                        "",
-                        "wdtt",
-                        &WdttParams {
-                            server: &host_part,
-                            server_port: dtls_port,
-                            password: &pass,
-                            mode,
-                            obfs: "",
-                            raw_port: 0,
-                            wg_port,
-                            local_port,
-                            hashes: &hashes,
-                            vk_auth_mode: "",
-                            vk_cookie: "",
-                            vk_client_ids: &[],
-                            turn_server: "",
-                            turn_urls: &[],
-                            turn_username: "",
-                            turn_password: "",
-                            turn_transport: "",
-                            workers: 0,
-                            device_id: "",
-                            mtu: 0,
-                            chunk1: false,
-                            wg_private_key: "",
-                            wg_peer_public_key: "",
-                            wg_address: "",
-                        },
-                    );
-                }
-            }
-        }
-    }
-
-    // 4. Standard query URI: wdtt://[pass@]host[:port]?pass=...&hashes=...&mode=...#remark
-    let (before_q, q_str) = body.split_once('?').unwrap_or((body, ""));
-    let (userinfo, hp) = match before_q.split_once('@') {
-        Some((u, h)) => (url_decode_percent(u), h),
-        None => (String::new(), before_q),
-    };
-    let default_port = if scheme_lower == "csqtt" {
-        46000
-    } else {
-        56000
-    };
-    let (server, port) = split_host_port(hp.trim_end_matches('/'), default_port)?;
-    if server.is_empty() || port == 0 {
-        return None;
-    }
-    let mut query: HashMap<String, String> = HashMap::new();
-    for pair in q_str.split('&') {
-        if pair.is_empty() {
-            continue;
-        }
-        let (k_raw, v_raw) = pair.split_once('=').unwrap_or((pair, ""));
-        let k = k_raw.trim().to_ascii_lowercase();
-        if k.is_empty() {
-            continue;
-        }
-        let v = if k == "hashes" || k == "hash" {
-            url_decode_percent(v_raw)
-        } else {
-            url_decode(v_raw)
-        };
-        query.insert(k, v);
-    }
-    let password = if !userinfo.is_empty() {
-        userinfo
-    } else {
-        query
-            .get("pass")
-            .or_else(|| query.get("password"))
-            .or_else(|| query.get("id"))
-            .cloned()
-            .unwrap_or_default()
-    };
-    if password.is_empty() {
-        return None;
-    }
-    let raw_mode = query
-        .get("mode")
-        .or_else(|| query.get("vpn"))
-        .map(|s| s.trim().to_ascii_lowercase())
-        .unwrap_or_default();
-    let mode = if scheme_lower == "csqtt" {
-        if raw_mode == "csqtt_v1" {
-            "csqtt_v1".to_string()
-        } else {
-            "csqtt".to_string()
-        }
-    } else if matches!(raw_mode.as_str(), "raw" | "csqtt" | "csqtt_v1") {
-        raw_mode
-    } else {
-        "wg".to_string()
-    };
-    let hashes = query
-        .get("hashes")
-        .or_else(|| query.get("hash"))
-        .map(|raw| parse_csqtt_hashes_tokens([raw.as_str()]))
-        .unwrap_or_default();
-    let workers = query
-        .get("workers")
-        .or_else(|| query.get("streams"))
-        .and_then(|s| s.trim().parse::<u16>().ok())
-        .filter(|&w| (1..=126).contains(&w))
-        .unwrap_or(0);
-    let mtu = query
-        .get("mtu")
-        .and_then(|s| s.trim().parse::<u16>().ok())
-        .filter(|&m| (576..=1500).contains(&m))
-        .unwrap_or(0);
-    let raw_port = query
-        .get("raw_port")
-        .or_else(|| query.get("raw"))
-        .and_then(|s| parse_wdtt_port_val(s))
-        .unwrap_or(0);
-    let chunk1 = query
-        .get("chunk1")
-        .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"));
-    make_wdtt_node(
-        full_uri,
-        &frag_tag,
-        query
-            .get("name")
-            .or_else(|| query.get("ps"))
-            .map_or("", String::as_str),
-        "wdtt",
-        &WdttParams {
-            server: &server,
-            server_port: port,
-            password: &password,
-            mode: &mode,
-            obfs: query.get("obfs").map_or("", String::as_str),
-            raw_port,
-            wg_port: 0,
-            local_port: 0,
-            hashes: &hashes,
-            vk_auth_mode: "",
-            vk_cookie: "",
-            vk_client_ids: &[],
-            turn_server: query.get("turn_server").map_or("", String::as_str),
-            turn_urls: &[],
-            turn_username: query.get("turn_username").map_or("", String::as_str),
-            turn_password: query.get("turn_password").map_or("", String::as_str),
-            turn_transport: query.get("turn_transport").map_or("", String::as_str),
-            workers,
-            device_id: query
-                .get("did")
-                .or_else(|| query.get("device_id"))
-                .map_or("", String::as_str),
-            mtu,
-            chunk1,
-            wg_private_key: "",
-            wg_peer_public_key: "",
-            wg_address: "",
-        },
-    )
-}
-
 fn parse_vmess_uri(full_uri: &str, b64_part: &str, idx: usize) -> Option<ParsedProxyNode> {
     let (body, raw_frag) = match b64_part.split_once('#') {
         Some((b, f)) => (b.trim(), url_decode_percent(f)),
@@ -2169,10 +182,11 @@ fn parse_vmess_uri(full_uri: &str, b64_part: &str, idx: usize) -> Option<ParsedP
     let decoded = decode_b64_flex(body)?;
     let v: Value = serde_json::from_slice(&decoded).ok()?;
     let host = v.get("add")?.as_str()?.to_string();
-    let port = v.get("port").and_then(|p| {
+    let port_u64 = v.get("port").and_then(|p| {
         p.as_u64()
             .or_else(|| p.as_str().and_then(|s| s.parse::<u64>().ok()))
-    })? as u16;
+    })?;
+    let port = u16::try_from(port_u64).ok().filter(|&p| p >= 1)?;
     let uuid = v.get("id")?.as_str()?.to_string();
     let ps = v.get("ps").and_then(Value::as_str).unwrap_or("");
     let tag = if !ps.trim().is_empty() {
@@ -2744,397 +758,6 @@ pub fn compact_vpn_uri(raw: &str) -> String {
         }
         None => trimmed.chars().filter(|c| !c.is_whitespace()).collect(),
     }
-}
-
-fn is_zlib_cmf_flg(cmf: u8, flg: u8) -> bool {
-    (cmf & 0x0f) == 8
-        && (cmf >> 4) <= 7
-        && (flg & 0x20) == 0
-        && ((u16::from(cmf) << 8) | u16::from(flg)).is_multiple_of(31)
-}
-
-fn looks_like_zlib_or_qt(data: &[u8]) -> bool {
-    if data.len() < 6 {
-        return false;
-    }
-    if data[0] == 0 {
-        return data.len() >= 10 && is_zlib_cmf_flg(data[4], data[5]);
-    }
-    is_zlib_cmf_flg(data[0], data[1])
-}
-
-fn compute_adler32(bytes: &[u8]) -> u32 {
-    const MOD_ADLER: u32 = 65521;
-    let mut s1: u32 = 1;
-    let mut s2: u32 = 0;
-    for chunk in bytes.chunks(5552) {
-        for &b in chunk {
-            s1 += u32::from(b);
-            s2 += s1;
-        }
-        s1 %= MOD_ADLER;
-        s2 %= MOD_ADLER;
-    }
-    (s2 << 16) | s1
-}
-
-struct DeflateReader<'a> {
-    bytes: &'a [u8],
-    pos: usize,
-    bit_buf: u32,
-    bit_cnt: u8,
-}
-
-impl<'a> DeflateReader<'a> {
-    fn new(bytes: &'a [u8]) -> Self {
-        Self {
-            bytes,
-            pos: 0,
-            bit_buf: 0,
-            bit_cnt: 0,
-        }
-    }
-
-    #[inline]
-    fn ensure(&mut self, n: u8) -> Option<()> {
-        while self.bit_cnt < n {
-            if self.pos >= self.bytes.len() {
-                return None;
-            }
-            self.bit_buf |= u32::from(self.bytes[self.pos]) << self.bit_cnt;
-            self.pos += 1;
-            self.bit_cnt += 8;
-        }
-        Some(())
-    }
-
-    #[inline]
-    fn read_bits(&mut self, n: u8) -> Option<u32> {
-        if n == 0 {
-            return Some(0);
-        }
-        self.ensure(n)?;
-        let mask = (1u32 << n) - 1;
-        let val = self.bit_buf & mask;
-        self.bit_buf >>= n;
-        self.bit_cnt -= n;
-        Some(val)
-    }
-
-    /// Discard partial bits from the current byte and rewind any full unread bytes
-    /// already pulled into `bit_buf`.
-    fn align_byte(&mut self) {
-        let discard = self.bit_cnt & 7;
-        if discard > 0 {
-            self.bit_buf >>= discard;
-            self.bit_cnt -= discard;
-        }
-        let whole_bytes = (self.bit_cnt / 8) as usize;
-        self.pos = self.pos.saturating_sub(whole_bytes);
-        self.bit_buf = 0;
-        self.bit_cnt = 0;
-    }
-}
-
-struct HuffTable {
-    max_bits: u8,
-    counts: [u16; 16],
-    offsets: [u16; 16],
-    symbols: Vec<u16>,
-}
-
-impl HuffTable {
-    fn build(lengths: &[u8]) -> Option<Self> {
-        const MAX_BITS: usize = 15;
-        let mut counts = [0u16; 16];
-        let mut max_bits = 0u8;
-        for &len in lengths {
-            if len as usize > MAX_BITS {
-                return None;
-            }
-            if len > 0 {
-                counts[len as usize] = counts[len as usize].checked_add(1)?;
-                if len > max_bits {
-                    max_bits = len;
-                }
-            }
-        }
-        if max_bits == 0 {
-            return Some(Self {
-                max_bits: 0,
-                counts,
-                offsets: [0u16; 16],
-                symbols: Vec::new(),
-            });
-        }
-        let mut left: i32 = 1;
-        for &cnt in &counts[1..=usize::from(max_bits)] {
-            left <<= 1;
-            left -= i32::from(cnt);
-            if left < 0 {
-                return None;
-            }
-        }
-        let mut offsets = [0u16; 16];
-        let mut total = 0u16;
-        for bits in 1..=MAX_BITS {
-            offsets[bits] = total;
-            total = total.checked_add(counts[bits])?;
-        }
-        let mut next_slot = offsets;
-        let mut symbols = vec![0u16; total as usize];
-        for (sym, &len) in lengths.iter().enumerate() {
-            if len > 0 {
-                let l = len as usize;
-                let slot = next_slot[l] as usize;
-                symbols[slot] = sym as u16;
-                next_slot[l] += 1;
-            }
-        }
-        Some(Self {
-            max_bits,
-            counts,
-            offsets,
-            symbols,
-        })
-    }
-
-    fn decode(&self, reader: &mut DeflateReader<'_>) -> Option<u16> {
-        if self.max_bits == 0 {
-            return None;
-        }
-        let mut code: i32 = 0;
-        let mut first: i32 = 0;
-        for len in 1..=self.max_bits as usize {
-            let bit = reader.read_bits(1)? as i32;
-            code = (code << 1) | bit;
-            let count = i32::from(self.counts[len]);
-            if code - count < first {
-                let idx = usize::from(self.offsets[len]) + (code - first) as usize;
-                return self.symbols.get(idx).copied();
-            }
-            first = (first + count) << 1;
-        }
-        None
-    }
-}
-
-/// Pure-Rust RFC 1950 zlib + RFC 1951 DEFLATE (stored/fixed/dynamic) + Qt `qCompress`
-/// decompressor with strict uncompressed upper-bound enforcement (`max_size`).
-pub fn inflate_zlib_bounded(data: &[u8], max_size: usize) -> Option<Vec<u8>> {
-    if max_size == 0 || data.len() < 8 {
-        return None;
-    }
-
-    let (has_qt_header, expected_exact_len, zlib_slice) = if data[0] == 0 {
-        if data.len() < 12 {
-            return None;
-        }
-        let declared = u32::from_be_bytes([data[0], data[1], data[2], data[3]]) as usize;
-        if declared == 0xFF {
-            (true, None, &data[4..])
-        } else if declared == 0 || declared > max_size {
-            return None;
-        } else {
-            (true, Some(declared), &data[4..])
-        }
-    } else {
-        (false, None, data)
-    };
-
-    if zlib_slice.len() < 8 {
-        return None;
-    }
-    let cmf = zlib_slice[0];
-    let flg = zlib_slice[1];
-    if !is_zlib_cmf_flg(cmf, flg) {
-        return None;
-    }
-    let window_size = 1usize << (usize::from(cmf >> 4) + 8);
-    let out_limit = expected_exact_len.unwrap_or(max_size);
-    let expected_adler = u32::from_be_bytes([
-        zlib_slice[zlib_slice.len() - 4],
-        zlib_slice[zlib_slice.len() - 3],
-        zlib_slice[zlib_slice.len() - 2],
-        zlib_slice[zlib_slice.len() - 1],
-    ]);
-    let deflate_bytes = &zlib_slice[2..zlib_slice.len() - 4];
-
-    const CL_ORDER: [usize; 19] = [
-        16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
-    ];
-    const LENGTH_BASE: [u16; 29] = [
-        3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115,
-        131, 163, 195, 227, 258,
-    ];
-    const LENGTH_EXTRA: [u8; 29] = [
-        0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0,
-    ];
-    const DIST_BASE: [u16; 30] = [
-        1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537,
-        2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577,
-    ];
-    const DIST_EXTRA: [u8; 30] = [
-        0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12,
-        13, 13,
-    ];
-
-    let mut reader = DeflateReader::new(deflate_bytes);
-    let mut out = Vec::with_capacity(expected_exact_len.unwrap_or_else(|| out_limit.min(4096)));
-
-    loop {
-        let bfinal = reader.read_bits(1)?;
-        let btype = reader.read_bits(2)?;
-        match btype {
-            0 => {
-                reader.align_byte();
-                if reader.pos.checked_add(4)? > deflate_bytes.len() {
-                    return None;
-                }
-                let len =
-                    u16::from_le_bytes([deflate_bytes[reader.pos], deflate_bytes[reader.pos + 1]]);
-                let nlen = u16::from_le_bytes([
-                    deflate_bytes[reader.pos + 2],
-                    deflate_bytes[reader.pos + 3],
-                ]);
-                reader.pos += 4;
-                if (len ^ nlen) != 0xFFFF {
-                    return None;
-                }
-                let n = usize::from(len);
-                if out.len().checked_add(n)? > out_limit {
-                    return None;
-                }
-                if reader.pos.checked_add(n)? > deflate_bytes.len() {
-                    return None;
-                }
-                out.extend_from_slice(&deflate_bytes[reader.pos..reader.pos + n]);
-                reader.pos += n;
-            }
-            1 | 2 => {
-                let (lit_table, dist_table) = if btype == 1 {
-                    let mut lit_lens = [0u8; 288];
-                    lit_lens[..144].fill(8);
-                    lit_lens[144..256].fill(9);
-                    lit_lens[256..280].fill(7);
-                    lit_lens[280..288].fill(8);
-                    let dist_lens = [5u8; 32];
-                    (HuffTable::build(&lit_lens)?, HuffTable::build(&dist_lens)?)
-                } else {
-                    let hlit = (reader.read_bits(5)? as usize) + 257;
-                    if hlit > 286 {
-                        return None;
-                    }
-                    let hdist = (reader.read_bits(5)? as usize) + 1;
-                    if hdist > 32 {
-                        return None;
-                    }
-                    let hclen = (reader.read_bits(4)? as usize) + 4;
-                    let mut cl_lens = [0u8; 19];
-                    for &slot in CL_ORDER.iter().take(hclen) {
-                        cl_lens[slot] = reader.read_bits(3)? as u8;
-                    }
-                    let cl_table = HuffTable::build(&cl_lens)?;
-                    let total = hlit + hdist;
-                    let mut all_lens = Vec::with_capacity(total);
-                    while all_lens.len() < total {
-                        let sym = cl_table.decode(&mut reader)?;
-                        match sym {
-                            0..=15 => all_lens.push(sym as u8),
-                            16 => {
-                                let &prev = all_lens.last()?;
-                                let rep = (reader.read_bits(2)? as usize) + 3;
-                                if all_lens.len() + rep > total {
-                                    return None;
-                                }
-                                all_lens.resize(all_lens.len() + rep, prev);
-                            }
-                            17 => {
-                                let rep = (reader.read_bits(3)? as usize) + 3;
-                                if all_lens.len() + rep > total {
-                                    return None;
-                                }
-                                all_lens.resize(all_lens.len() + rep, 0);
-                            }
-                            18 => {
-                                let rep = (reader.read_bits(7)? as usize) + 11;
-                                if all_lens.len() + rep > total {
-                                    return None;
-                                }
-                                all_lens.resize(all_lens.len() + rep, 0);
-                            }
-                            _ => return None,
-                        }
-                    }
-                    if all_lens.get(256).copied().unwrap_or(0) == 0 {
-                        return None;
-                    }
-                    (
-                        HuffTable::build(&all_lens[..hlit])?,
-                        HuffTable::build(&all_lens[hlit..])?,
-                    )
-                };
-
-                loop {
-                    let sym = lit_table.decode(&mut reader)?;
-                    if sym < 256 {
-                        if out.len() >= out_limit {
-                            return None;
-                        }
-                        out.push(sym as u8);
-                    } else if sym == 256 {
-                        break;
-                    } else if sym <= 285 {
-                        let idx = usize::from(sym - 257);
-                        let copy_len = usize::from(LENGTH_BASE[idx])
-                            + (reader.read_bits(LENGTH_EXTRA[idx])? as usize);
-                        let dist_sym = dist_table.decode(&mut reader)?;
-                        if dist_sym >= 30 {
-                            return None;
-                        }
-                        let didx = usize::from(dist_sym);
-                        let distance = usize::from(DIST_BASE[didx])
-                            + (reader.read_bits(DIST_EXTRA[didx])? as usize);
-                        if distance == 0 || distance > out.len() || distance > window_size {
-                            return None;
-                        }
-                        if out.len().checked_add(copy_len)? > out_limit {
-                            return None;
-                        }
-                        for _ in 0..copy_len {
-                            let b = out[out.len() - distance];
-                            out.push(b);
-                        }
-                    } else {
-                        return None;
-                    }
-                }
-            }
-            _ => return None,
-        }
-        if bfinal == 1 {
-            break;
-        }
-    }
-
-    reader.align_byte();
-    if reader.pos != deflate_bytes.len() {
-        return None;
-    }
-    if let Some(exact) = expected_exact_len {
-        if out.len() != exact {
-            return None;
-        }
-    } else if has_qt_header && out.is_empty() {
-        return None;
-    }
-    if out.len() > max_size {
-        return None;
-    }
-    if compute_adler32(&out) != expected_adler {
-        return None;
-    }
-    Some(out)
 }
 
 fn sanitize_amnezia_label(raw: &str) -> String {
@@ -5444,240 +3067,14 @@ fn build_transport_object(params: &HashMap<String, String>) -> Option<Value> {
     }
 }
 
-fn parse_first_port_str(raw: &str) -> Option<u16> {
-    raw.split([',', '-'])
-        .next()
-        .map(str::trim)
-        .and_then(|s| s.parse::<u16>().ok())
-        .filter(|&p| p >= 1)
-}
-
-fn split_host_port(hp: &str, default_port: u16) -> Option<(String, u16)> {
-    if let Some(rest) = hp.strip_prefix('[') {
-        let (ipv6, after) = rest.split_once(']')?;
-        let port = after
-            .strip_prefix(':')
-            .and_then(parse_first_port_str)
-            .unwrap_or(default_port);
-        return Some((ipv6.to_string(), port));
-    }
-    if let Some((h, p)) = hp.rsplit_once(':')
-        && !h.contains(':')
-        && let Some(port) = parse_first_port_str(p)
-    {
-        return Some((h.to_string(), port));
-    }
-    if hp.is_empty() {
-        return None;
-    }
-    Some((hp.to_string(), default_port))
-}
-
-fn parse_query_params(q: &str) -> HashMap<String, String> {
-    let normalized = if q.contains("&amp;") {
-        std::borrow::Cow::Owned(q.replace("&amp;", "&"))
-    } else {
-        std::borrow::Cow::Borrowed(q)
-    };
-    let mut map = HashMap::new();
-    for pair in normalized.split('&') {
-        if pair.is_empty() {
-            continue;
-        }
-        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
-        let key_orig = url_decode_percent(k);
-        let val = url_decode_percent(v);
-        let key_lc = key_orig.to_ascii_lowercase();
-        if !key_orig.is_empty() && key_orig != key_lc {
-            map.insert(key_orig, val.clone());
-        }
-        map.insert(key_lc, val);
-    }
-    map
-}
-
-fn url_decode(s: &str) -> String {
-    let mut bytes = Vec::with_capacity(s.len());
-    let raw = s.as_bytes();
-    let mut i = 0;
-    while i < raw.len() {
-        if raw[i] == b'%' && i + 2 < raw.len() {
-            if let Ok(hex_str) = std::str::from_utf8(&raw[i + 1..i + 3])
-                && let Ok(b) = u8::from_str_radix(hex_str, 16)
-            {
-                bytes.push(b);
-                i += 3;
-                continue;
-            }
-        } else if raw[i] == b'+' {
-            bytes.push(b' ');
-            i += 1;
-            continue;
-        }
-        bytes.push(raw[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&bytes).into_owned()
-}
-
-fn extract_flag_emoji_country_code(label: &str) -> String {
-    let chars: Vec<char> = label.chars().collect();
-    for pair in chars.windows(2) {
-        let c0 = pair[0] as u32;
-        let c1 = pair[1] as u32;
-        if (0x1F1E6..=0x1F1FF).contains(&c0) && (0x1F1E6..=0x1F1FF).contains(&c1) {
-            let a = (b'A' + (c0 - 0x1F1E6) as u8) as char;
-            let b = (b'A' + (c1 - 0x1F1E6) as u8) as char;
-            return format!("{a}{b}");
-        }
-    }
-    String::new()
-}
-
-/// Detect 2-letter ISO country code from Unicode flag emojis (`🇳🇱`, `🇫🇮`, `🇩🇪`, etc.),
-/// Russian/English country names (`Нидерланды`, `Финляндия`, `Germany`, etc.), or ISO codes.
-pub fn detect_country_code(label: &str) -> String {
-    // 1. Decode any Unicode regional indicator symbol pair (U+1F1E6..=U+1F1FF)
-    let flag_cc = extract_flag_emoji_country_code(label);
-    if !flag_cc.is_empty() {
-        return flag_cc;
-    }
-
-    // 2. Check Russian & English country names
-    let lower = label.to_lowercase();
-    for (kw, cc) in [
-        ("нидерланды", "NL"),
-        ("netherlands", "NL"),
-        ("holland", "NL"),
-        ("германия", "DE"),
-        ("germany", "DE"),
-        ("frankfurt", "DE"),
-        ("финляндия", "FI"),
-        ("finland", "FI"),
-        ("helsinki", "FI"),
-        ("швеция", "SE"),
-        ("sweden", "SE"),
-        ("stockholm", "SE"),
-        ("эстония", "EE"),
-        ("estonia", "EE"),
-        ("латвия", "LV"),
-        ("latvia", "LV"),
-        ("литва", "LT"),
-        ("lithuania", "LT"),
-        ("польша", "PL"),
-        ("poland", "PL"),
-        ("warsaw", "PL"),
-        ("франция", "FR"),
-        ("france", "FR"),
-        ("paris", "FR"),
-        ("великобритания", "GB"),
-        ("англия", "GB"),
-        ("united kingdom", "GB"),
-        ("london", "GB"),
-        ("сша", "US"),
-        ("usa", "US"),
-        ("united states", "US"),
-        ("турция", "TR"),
-        ("turkey", "TR"),
-        ("istanbul", "TR"),
-        ("казахстан", "KZ"),
-        ("kazakhstan", "KZ"),
-        ("россия", "RU"),
-        ("russia", "RU"),
-        ("moscow", "RU"),
-        ("австрия", "AT"),
-        ("austria", "AT"),
-        ("vienna", "AT"),
-        ("швейцария", "CH"),
-        ("switzerland", "CH"),
-        ("zurich", "CH"),
-        ("сингапур", "SG"),
-        ("singapore", "SG"),
-        ("япония", "JP"),
-        ("japan", "JP"),
-        ("tokyo", "JP"),
-        ("корея", "KR"),
-        ("korea", "KR"),
-        ("seoul", "KR"),
-        ("гонконг", "HK"),
-        ("hong kong", "HK"),
-        ("канада", "CA"),
-        ("canada", "CA"),
-        ("италия", "IT"),
-        ("italy", "IT"),
-        ("испания", "ES"),
-        ("spain", "ES"),
-        ("чехия", "CZ"),
-        ("czech", "CZ"),
-        ("оаэ", "AE"),
-        ("uae", "AE"),
-        ("dubai", "AE"),
-    ] {
-        if lower.contains(kw) {
-            return cc.to_string();
-        }
-    }
-
-    // 3. Check standalone uppercase 2-letter ISO codes
-    for token in label.split(|c: char| !c.is_ascii_alphabetic()) {
-        let up = token.to_ascii_uppercase();
-        if matches!(
-            up.as_str(),
-            "NL" | "DE"
-                | "FI"
-                | "US"
-                | "GB"
-                | "UK"
-                | "FR"
-                | "SE"
-                | "PL"
-                | "TR"
-                | "SG"
-                | "JP"
-                | "KR"
-                | "HK"
-                | "KZ"
-                | "RU"
-                | "AT"
-                | "CH"
-                | "EE"
-                | "LV"
-                | "LT"
-                | "IE"
-                | "BE"
-                | "NO"
-                | "DK"
-                | "IT"
-                | "ES"
-                | "CZ"
-                | "AE"
-                | "CA"
-                | "BR"
-                | "IN"
-                | "AU"
-                | "UA"
-                | "MD"
-                | "RO"
-                | "BG"
-                | "GR"
-                | "PT"
-                | "HU"
-                | "SK"
-                | "SI"
-                | "HR"
-                | "RS"
-                | "IL"
-        ) {
-            return if up == "UK" { "GB".to_string() } else { up };
-        }
-    }
-    String::new()
-}
+pub use crate::geo::detect_country_code;
+pub(crate) use crate::geo::extract_flag_emoji_country_code;
 
 struct DesyncParams<'a> {
     opts: &'a str,
     preset: &'a str,
     mode: &'a str,
+    auto_tune: bool,
     fooling: &'a str,
     split_pos: &'a str,
     fake_ttl: u8,
@@ -5715,18 +3112,295 @@ fn gt_udp_desync_profile(preset: &str) -> Option<(u8, &'static str)> {
     }
 }
 
+fn normalize_split_pos_token(token: &str) -> String {
+    let trimmed = token.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if let Some(rest) = lower
+        .strip_prefix("sniext+")
+        .or_else(|| lower.strip_prefix("sni+"))
+        && let Ok(n) = rest.parse::<usize>()
+        && n >= 1
+    {
+        return "sniext+1".to_string();
+    }
+    trimmed.to_string()
+}
+
+fn parse_split_pos_value(raw: &str) -> Value {
+    let trimmed = raw.trim();
+    if trimmed.contains(',') {
+        let parts: Vec<Value> = trimmed
+            .split(',')
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .map(|p| {
+                let norm = normalize_split_pos_token(p);
+                if let Ok(n) = norm.parse::<i64>() {
+                    json!(n)
+                } else {
+                    json!(norm)
+                }
+            })
+            .collect();
+        Value::Array(parts)
+    } else {
+        let norm = normalize_split_pos_token(trimmed);
+        if let Ok(n) = norm.parse::<i64>() {
+            json!(n)
+        } else {
+            json!(norm)
+        }
+    }
+}
+
+pub(crate) fn insert_desync_udp_fake_payload(obj: &mut Map<String, Value>, raw: &str) {
+    let trimmed = raw.trim();
+    if !trimmed.is_empty() {
+        obj.insert("udp_fake_payload".into(), json!(trimmed));
+    }
+}
+
+pub(crate) fn insert_desync_udp_out_range(obj: &mut Map<String, Value>, raw: &str) {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    if (1..=3).contains(&trimmed.len())
+        && trimmed.bytes().all(|b| b.is_ascii_digit())
+        && let Ok(n) = trimmed.parse::<u16>()
+    {
+        obj.insert("udp_out_range".into(), json!(n));
+        return;
+    }
+    obj.insert("udp_out_range".into(), json!(trimmed));
+}
+
+pub(crate) fn insert_desync_udp_keep_socket(obj: &mut Map<String, Value>, raw: &str) {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    match trimmed.to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" | "on" => {
+            obj.insert("udp_keep_socket".into(), json!(true));
+        }
+        "0" | "false" | "no" | "off" => {
+            obj.insert("udp_keep_socket".into(), json!(false));
+        }
+        _ => {
+            obj.insert("udp_keep_socket".into(), json!(trimmed));
+        }
+    }
+}
+
+fn normalize_desync_arg_key(raw: &str) -> String {
+    let stripped = raw.trim().strip_prefix("--").unwrap_or(raw.trim());
+    let underscored = stripped.replace('-', "_").to_ascii_lowercase();
+    underscored
+        .strip_prefix("dpi_desync_")
+        .unwrap_or(&underscored)
+        .to_string()
+}
+
+pub fn parse_desync_args_to_outbound(args_str: &str, tag: &str, sandbox_mark: bool) -> Value {
+    let mut obj = Map::new();
+    obj.insert("type".into(), json!("desync"));
+    obj.insert("tag".into(), json!(tag));
+
+    let mut has_preset_or_mode = false;
+    let mut is_auto_preset = false;
+    let mut explicit_auto_tune = false;
+    let mut is_hostfakesplit = false;
+    let mut explicit_host_fake = false;
+
+    for tok in args_str.split_whitespace() {
+        let Some((k, v)) = tok.split_once('=') else {
+            continue;
+        };
+        let key = k.trim();
+        let val = v.trim();
+        if key.is_empty() || val.is_empty() {
+            continue;
+        }
+        match key {
+            "preset" => {
+                let p = if val == "adaptive" { "auto" } else { val };
+                if p.eq_ignore_ascii_case("auto") {
+                    is_auto_preset = true;
+                }
+                obj.insert("preset".into(), json!(p));
+                has_preset_or_mode = true;
+            }
+            "mode" => {
+                if val == "hostfakesplit" {
+                    is_hostfakesplit = true;
+                }
+                obj.insert("mode".into(), json!(val));
+                has_preset_or_mode = true;
+            }
+            "split_pos" => {
+                obj.insert("split_pos".into(), parse_split_pos_value(val));
+            }
+            "fooling" => {
+                obj.insert("fooling".into(), json!(val));
+            }
+            "fake_ttl" | "ttl" => {
+                if let Ok(n) = val.parse::<u8>() {
+                    obj.insert("fake_ttl".into(), json!(n.clamp(1, 128)));
+                }
+            }
+            "fake_sni" => {
+                obj.insert("fake_sni".into(), json!(val));
+            }
+            "repeats" => {
+                if let Ok(n) = val.parse::<u8>() {
+                    obj.insert("repeats".into(), json!(n.clamp(1, 16)));
+                }
+            }
+            "split_delay_ms" => {
+                if let Ok(n) = val.parse::<u32>() {
+                    obj.insert("split_delay_ms".into(), json!(n.min(500)));
+                }
+            }
+            "udp_fake" | "quic_fake" => {
+                obj.insert("udp_fake".into(), json!(val == "true" || val == "1"));
+            }
+            "udp_repeats" => {
+                if let Ok(n) = val.parse::<u8>() {
+                    obj.insert("udp_repeats".into(), json!(n.clamp(1, 16)));
+                }
+            }
+            "udp_fake_ttl" => {
+                if let Ok(n) = val.parse::<u8>() {
+                    obj.insert("udp_fake_ttl".into(), json!(n.clamp(1, 128)));
+                }
+            }
+            "seqovl" => {
+                if let Ok(n) = val.parse::<u16>() {
+                    obj.insert("seqovl".into(), json!(n));
+                }
+            }
+            "syndata" => {
+                obj.insert("syndata".into(), json!(val == "true" || val == "1"));
+            }
+            "wsize" | "wssize" => {
+                if let Some((win_s, scale_s)) = val.split_once(':') {
+                    if let Ok(n) = win_s.trim().parse::<u32>() {
+                        obj.insert("wsize".into(), json!(n));
+                    }
+                    if let Ok(sc) = scale_s.trim().parse::<u8>() {
+                        obj.entry("wscale".to_string())
+                            .or_insert_with(|| json!(sc.clamp(0, 14)));
+                    }
+                } else if let Ok(n) = val.parse::<u32>() {
+                    obj.insert("wsize".into(), json!(n));
+                }
+            }
+            "wscale" | "scale" => {
+                if let Ok(n) = val.parse::<u8>() {
+                    obj.insert("wscale".into(), json!(n.clamp(0, 14)));
+                }
+            }
+            "badseq_increment" | "badseq" | "tcp_seq" => {
+                if let Ok(n) = val.parse::<i32>() {
+                    obj.insert("badseq_increment".into(), json!(n));
+                }
+            }
+            "badack_increment" | "badack" | "tcp_ack" => {
+                if let Ok(n) = val.parse::<i32>() {
+                    obj.insert("badack_increment".into(), json!(n));
+                }
+            }
+            "ipfrag" => {
+                obj.insert("ipfrag".into(), json!(val == "true" || val == "1"));
+            }
+            "udplen" => {
+                if let Ok(n) = val.parse::<u16>() {
+                    obj.insert("udplen".into(), json!(n));
+                }
+            }
+            "tlsrec_first" => {
+                obj.insert("tlsrec_first".into(), json!(val == "true" || val == "1"));
+            }
+            "auto_tune" => {
+                explicit_auto_tune = true;
+                obj.insert("auto_tune".into(), json!(val == "true" || val == "1"));
+            }
+            "host_fake" => {
+                explicit_host_fake = true;
+                obj.insert("host_fake".into(), json!(val == "true" || val == "1"));
+            }
+            "sni_pool" => {
+                let pool: Vec<Value> = val
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(|s| json!(s))
+                    .collect();
+                if !pool.is_empty() {
+                    obj.insert("sni_pool".into(), Value::Array(pool));
+                }
+            }
+            "fake_payload" => {
+                obj.insert("fake_payload".into(), json!(val));
+            }
+            "fake_tls" => {
+                obj.insert("fake_tls".into(), json!(val));
+            }
+            _ => match normalize_desync_arg_key(key).as_str() {
+                "udp_fake_payload" => insert_desync_udp_fake_payload(&mut obj, val),
+                "udp_out_range" => insert_desync_udp_out_range(&mut obj, val),
+                "udp_keep_socket" => insert_desync_udp_keep_socket(&mut obj, val),
+                _ => {}
+            },
+        }
+    }
+
+    if is_hostfakesplit && !explicit_host_fake {
+        obj.insert("host_fake".into(), json!(true));
+    }
+    if !has_preset_or_mode {
+        obj.insert("preset".into(), json!("auto"));
+    } else if sandbox_mark && !explicit_auto_tune && !is_auto_preset {
+        obj.insert("auto_tune".into(), json!(false));
+    }
+    if sandbox_mark {
+        obj.insert(
+            "routing_mark".into(),
+            json!(crate::net_stack::BYPASS_FWMARK_U32),
+        );
+    }
+
+    Value::Object(obj)
+}
+
 fn build_desync_outbound_json(tag: &str, p: &DesyncParams<'_>, with_defaults: bool) -> Value {
     if !p.opts.trim().is_empty() {
-        let mut parsed = crate::fuzzer::parse_desync_args_to_outbound(p.opts, tag, false);
+        let mut parsed = parse_desync_args_to_outbound(p.opts, tag, false);
         if let Some(obj) = parsed.as_object_mut() {
+            if p.auto_tune && !obj.contains_key("auto_tune") {
+                obj.insert("auto_tune".into(), json!(true));
+            }
+            if p.udp_fake && !obj.contains_key("udp_fake") {
+                obj.insert("udp_fake".into(), json!(true));
+            }
+            if p.udp_repeats > 0 && !obj.contains_key("udp_repeats") {
+                obj.insert("udp_repeats".into(), json!(p.udp_repeats));
+            }
+            if p.udp_fake_ttl > 0 && !obj.contains_key("udp_fake_ttl") {
+                obj.insert("udp_fake_ttl".into(), json!(p.udp_fake_ttl.min(128)));
+            }
+            if p.udplen > 0 && !obj.contains_key("udplen") {
+                obj.insert("udplen".into(), json!(p.udplen));
+            }
             if !obj.contains_key("udp_fake_payload") {
-                crate::fuzzer::insert_desync_udp_fake_payload(obj, p.udp_fake_payload);
+                insert_desync_udp_fake_payload(obj, p.udp_fake_payload);
             }
             if !obj.contains_key("udp_out_range") {
-                crate::fuzzer::insert_desync_udp_out_range(obj, p.udp_out_range);
+                insert_desync_udp_out_range(obj, p.udp_out_range);
             }
             if !obj.contains_key("udp_keep_socket") {
-                crate::fuzzer::insert_desync_udp_keep_socket(obj, p.udp_keep_socket);
+                insert_desync_udp_keep_socket(obj, p.udp_keep_socket);
             }
         }
         return parsed;
@@ -5894,6 +3568,9 @@ fn build_desync_outbound_json(tag: &str, p: &DesyncParams<'_>, with_defaults: bo
         if p.ipfrag {
             obj.insert("ipfrag".into(), json!(true));
         }
+        if p.auto_tune {
+            obj.insert("auto_tune".into(), json!(true));
+        }
     }
     if let Some((default_repeats, default_range)) = gt_profile {
         obj.insert("udp_fake".into(), json!(true));
@@ -5909,17 +3586,17 @@ fn build_desync_outbound_json(tag: &str, p: &DesyncParams<'_>, with_defaults: bo
             obj.insert("udp_fake_ttl".into(), json!(p.udp_fake_ttl.min(128)));
         }
         if !p.udp_fake_payload.trim().is_empty() {
-            crate::fuzzer::insert_desync_udp_fake_payload(&mut obj, p.udp_fake_payload);
+            insert_desync_udp_fake_payload(&mut obj, p.udp_fake_payload);
         } else {
             obj.insert("udp_fake_payload".into(), json!(CS2_STUN_UDP_FAKE_PAYLOAD));
         }
         if !p.udp_out_range.trim().is_empty() {
-            crate::fuzzer::insert_desync_udp_out_range(&mut obj, p.udp_out_range);
+            insert_desync_udp_out_range(&mut obj, p.udp_out_range);
         } else {
             obj.insert("udp_out_range".into(), json!(default_range));
         }
         if !p.udp_keep_socket.trim().is_empty() {
-            crate::fuzzer::insert_desync_udp_keep_socket(&mut obj, p.udp_keep_socket);
+            insert_desync_udp_keep_socket(&mut obj, p.udp_keep_socket);
         } else {
             obj.insert("udp_keep_socket".into(), json!(true));
         }
@@ -5933,9 +3610,9 @@ fn build_desync_outbound_json(tag: &str, p: &DesyncParams<'_>, with_defaults: bo
         if p.udp_fake_ttl > 0 {
             obj.insert("udp_fake_ttl".into(), json!(p.udp_fake_ttl.min(128)));
         }
-        crate::fuzzer::insert_desync_udp_fake_payload(&mut obj, p.udp_fake_payload);
-        crate::fuzzer::insert_desync_udp_out_range(&mut obj, p.udp_out_range);
-        crate::fuzzer::insert_desync_udp_keep_socket(&mut obj, p.udp_keep_socket);
+        insert_desync_udp_fake_payload(&mut obj, p.udp_fake_payload);
+        insert_desync_udp_out_range(&mut obj, p.udp_out_range);
+        insert_desync_udp_keep_socket(&mut obj, p.udp_keep_socket);
     }
     if p.udplen > 0 {
         obj.insert("udplen".into(), json!(p.udplen));
@@ -5943,8 +3620,86 @@ fn build_desync_outbound_json(tag: &str, p: &DesyncParams<'_>, with_defaults: bo
     Value::Object(obj)
 }
 
+fn apply_desync_settings_to_outbounds(
+    outbounds: &mut [Value],
+    settings: &crate::store::GlobalSettings,
+) {
+    let extra_map = {
+        let raw = settings.desync_extra.trim();
+        if raw.is_empty() {
+            None
+        } else {
+            serde_json::from_str::<Map<String, Value>>(raw).ok()
+        }
+    };
+    for ob in outbounds {
+        let Some(obj) = ob.as_object_mut() else {
+            continue;
+        };
+        if obj.get("type").and_then(Value::as_str) != Some("desync") {
+            continue;
+        }
+        if settings.desync_addr_health && !obj.contains_key("address_health") {
+            obj.insert(
+                "address_health".into(),
+                json!({
+                    "enabled": true,
+                    "fail_threshold": settings.desync_addr_fail_threshold.clamp(1, 10),
+                    "quarantine_secs": settings.desync_addr_quarantine_secs.clamp(60, 7200),
+                    "probe_attribution": settings.desync_addr_probe_attribution,
+                }),
+            );
+        }
+        if let Some(ref extra) = extra_map {
+            for (k, v) in extra {
+                if k == "type" || k == "tag" {
+                    continue;
+                }
+                obj.insert(k.clone(), v.clone());
+            }
+        }
+    }
+}
+
+/// Service and display-metadata keys that parsers keep on `cached_nodes`
+/// entries (subscription JSON passthrough keeps the raw object) but the
+/// tachyon-core outbound schema rejects as unknown fields. Legacy pool files
+/// additionally carry `__tachyon_*` internal markers, matched by prefix below.
+const OUTBOUND_SERVICE_FIELDS: &[&str] =
+    &["share_link", "remark", "remarks", "ps", "extra", "link"];
+
+/// `name` / `id` are display metadata on regular outbounds but valid fields of
+/// the tachyon-core endpoint schema, so endpoint-bound types keep them.
+const ENDPOINT_BOUND_OUTBOUND_TYPES: &[&str] = &["wireguard", "awg", "tailscale", "openvpn-client"];
+
+/// Drop service/metadata fields the core schema does not know so the compiled
+/// config always passes `tachyon-core check`.
+fn strip_outbound_service_fields(v: &mut Value) {
+    let Some(obj) = v.as_object_mut() else {
+        return;
+    };
+    obj.retain(|key, _| {
+        !key.starts_with("__tachyon_") && !OUTBOUND_SERVICE_FIELDS.contains(&key.as_str())
+    });
+    let ty = obj.get("type").and_then(Value::as_str).unwrap_or("");
+    if !ENDPOINT_BOUND_OUTBOUND_TYPES.contains(&ty) {
+        obj.remove("name");
+        obj.remove("id");
+    }
+}
+
 /// Build outbound JSON objects for an `OutboundSource` and return `(tag, json, visible_in_selector)` tuples.
 pub(crate) fn build_source_outbounds(src: &OutboundSource) -> Vec<(String, Value, bool)> {
+    build_source_outbounds_inner(src)
+        .into_iter()
+        .map(|(tag, mut val, visible)| {
+            strip_outbound_service_fields(&mut val);
+            (tag, val, visible)
+        })
+        .collect()
+}
+
+fn build_source_outbounds_inner(src: &OutboundSource) -> Vec<(String, Value, bool)> {
     let mut raw_out: Vec<(String, Value)> = Vec::new();
     if !src.enabled {
         return Vec::new();
@@ -5959,6 +3714,7 @@ pub(crate) fn build_source_outbounds(src: &OutboundSource) -> Vec<(String, Value
                     opts: &src.desync_opts,
                     preset: &src.desync_preset,
                     mode: &src.desync_mode,
+                    auto_tune: src.desync_auto_tune,
                     fooling: &src.desync_fooling,
                     split_pos: &src.desync_split_pos,
                     fake_ttl: src.desync_ttl,
@@ -6693,6 +4449,24 @@ pub(crate) fn build_source_outbounds(src: &OutboundSource) -> Vec<(String, Value
                 }),
             ));
         }
+        "masque" if !src.masque_configs.is_empty() => {
+            let mut used_tags: HashSet<String> = HashSet::new();
+            for (idx, raw) in src.masque_configs.iter().enumerate() {
+                let trimmed = raw.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                if let Some((base_tag, mut val)) =
+                    build_masque_config_entry_outbound(src, trimmed, idx)
+                {
+                    let tag = make_unique_tag(&base_tag, &mut used_tags);
+                    if let Some(obj) = val.as_object_mut() {
+                        obj.insert("tag".into(), json!(tag));
+                    }
+                    out.push((tag, val));
+                }
+            }
+        }
         "anytls" | "naive" | "mieru" | "snell" | "sudoku" | "masque" | "openconnect"
         | "shadowtls" | "trusttunnel" | "tewfai" | "openvpn"
             if !src.server.trim().is_empty() =>
@@ -7198,12 +4972,56 @@ pub(crate) fn build_source_outbounds(src: &OutboundSource) -> Vec<(String, Value
 pub(crate) fn build_all_source_outbounds(
     store: &RouterStoreData,
 ) -> HashMap<String, Vec<(String, Value, bool)>> {
+    build_all_source_outbounds_from_sources(&store.outbound_sources)
+}
+
+/// Build outbound JSON objects from the minimal source snapshot required by node status views.
+pub(crate) fn build_all_source_outbounds_from_sources(
+    sources: &[OutboundSource],
+) -> HashMap<String, Vec<(String, Value, bool)>> {
     let mut global_taken: HashSet<String> = HashSet::new();
     let mut out: HashMap<String, Vec<(String, Value, bool)>> =
-        HashMap::with_capacity(store.outbound_sources.len());
+        HashMap::with_capacity(sources.len());
+    let mut src_map: Option<HashMap<&str, &OutboundSource>> = None;
 
-    for src in &store.outbound_sources {
-        let mut pairs = build_source_outbounds(src);
+    for src in sources {
+        let mut pairs =
+            if src.source_type == "subscription" && !src.merged_subscription_ids.is_empty() {
+                let src_map = src_map
+                    .get_or_insert_with(|| sources.iter().map(|s| (s.id.as_str(), s)).collect());
+                let mut merged = src.clone();
+                let mut seen_ids = HashSet::from([src.id.as_str()]);
+                let mut seen_node_keys: HashSet<String> = merged
+                    .cached_nodes
+                    .iter()
+                    .map(outbound_dedup_key_pub)
+                    .filter(|k| !k.is_empty())
+                    .collect();
+                let mut stack = Vec::new();
+                for dep_id in &src.merged_subscription_ids {
+                    stack.push(dep_id.as_str());
+                    while let Some(cur_id) = stack.pop() {
+                        if !seen_ids.insert(cur_id) {
+                            continue;
+                        }
+                        let Some(dep_src) = src_map.get(cur_id) else {
+                            continue;
+                        };
+                        for child_id in &dep_src.merged_subscription_ids {
+                            stack.push(child_id.as_str());
+                        }
+                        for n in &dep_src.cached_nodes {
+                            let k = outbound_dedup_key_pub(n);
+                            if k.is_empty() || seen_node_keys.insert(k) {
+                                merged.cached_nodes.push(n.clone());
+                            }
+                        }
+                    }
+                }
+                build_source_outbounds(&merged)
+            } else {
+                build_source_outbounds(src)
+            };
         if pairs.is_empty() {
             out.insert(src.id.clone(), pairs);
             continue;
@@ -7212,8 +5030,8 @@ pub(crate) fn build_all_source_outbounds(
         for (tag, val, _) in &mut pairs {
             let unique_tag = make_unique_tag(tag, &mut global_taken);
             if unique_tag != *tag {
-                rename_map.insert(tag.clone(), unique_tag.clone());
-                *tag = unique_tag.clone();
+                let previous_tag = std::mem::replace(tag, unique_tag.clone());
+                rename_map.insert(previous_tag, unique_tag.clone());
                 if let Some(obj) = val.as_object_mut() {
                     obj.insert("tag".into(), json!(unique_tag));
                 }
@@ -7351,6 +5169,7 @@ impl<'a> TailscaleEndpointParams<'a> {
         }
     }
 
+    #[cfg(feature = "server-inbounds")]
     fn from_server(srv: &'a InboundServer) -> Self {
         Self {
             auth_key: &srv.tailscale_auth_key,
@@ -8151,7 +5970,7 @@ fn convert_xray_outbound_to_singbox(outbound: &Value, tag: &str) -> Option<Value
             obj.insert("method".into(), json!(method));
             obj.insert("password".into(), json!(password));
         }
-        "socks" | "http" => {
+        "socks" | "socks5" | "http" => {
             let srv = settings
                 .get("servers")
                 .and_then(Value::as_array)
@@ -8169,7 +5988,12 @@ fn convert_xray_outbound_to_singbox(outbound: &Value, tag: &str) -> Option<Value
                 outbound.get("server_port"),
                 outbound.get("port"),
             ])?;
-            obj.insert("type".into(), json!(proto));
+            let mapped_proto = if proto == "socks5" {
+                "socks"
+            } else {
+                proto.as_str()
+            };
+            obj.insert("type".into(), json!(mapped_proto));
             obj.insert("server".into(), json!(server));
             obj.insert("server_port".into(), json!(port));
             if let Some(u) = json_str_at(user, &["user", "username"]) {
@@ -8298,6 +6122,49 @@ fn convert_xray_outbound_to_singbox(outbound: &Value, tag: &str) -> Option<Value
                 obj.insert("obfs".into(), Value::Object(obfs));
             }
         }
+        "wireguard" => {
+            let peer = settings
+                .get("peers")
+                .and_then(Value::as_array)
+                .and_then(|a| a.first())
+                .unwrap_or(&Value::Null);
+            let ep = json_str_at(peer, &["endpoint"]).unwrap_or("");
+            let (server, port) = split_host_port(ep, 51820)?;
+            let priv_key = json_str_at(settings, &["secretKey", "privateKey", "private_key"])?;
+            let pub_key = json_str_at(peer, &["publicKey", "public_key"])?;
+            let addrs: Vec<String> = settings
+                .get("address")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(String::from)
+                        .collect()
+                })
+                .filter(|v: &Vec<String>| !v.is_empty())
+                .unwrap_or_else(|| vec!["10.0.0.2/32".to_string()]);
+            obj.insert("type".into(), json!("wireguard"));
+            obj.insert("server".into(), json!(server));
+            obj.insert("server_port".into(), json!(port));
+            obj.insert("private_key".into(), json!(priv_key));
+            obj.insert("peer_public_key".into(), json!(pub_key));
+            obj.insert("local_address".into(), json!(addrs));
+            if let Some(mtu) = settings
+                .get("mtu")
+                .and_then(Value::as_u64)
+                .filter(|&m| m >= 576)
+            {
+                obj.insert("mtu".into(), json!(mtu));
+            }
+            if let Some(psk) = json_str_at(peer, &["preSharedKey", "pre_shared_key"]) {
+                obj.insert("pre_shared_key".into(), json!(psk));
+            }
+            if let Some(res) = settings.get("reserved") {
+                obj.insert("reserved".into(), res.clone());
+            }
+        }
         _ => return None,
     }
     Some(Value::Object(obj))
@@ -8337,10 +6204,12 @@ fn normalize_xray_json_configs(configs: &[Value]) -> Vec<ParsedProxyNode> {
                     | "shadowsocks"
                     | "ss"
                     | "socks"
+                    | "socks5"
                     | "http"
                     | "hysteria"
                     | "hysteria2"
                     | "hy2"
+                    | "wireguard"
             ) {
                 continue;
             }
@@ -9781,9 +7650,14 @@ fn normalize_clash_proxy(
             }
             ("naive".to_string(), Value::Object(obj))
         }
-        "socks5" | "socks" | "http" => {
+        "socks5" | "socks" | "http" | "https" | "trusttunnel" | "openconnect" | "anyconnect" => {
             let mut obj = Map::new();
-            let mapped = if ptype == "http" { "http" } else { "socks" };
+            let mapped = match ptype.as_str() {
+                "http" | "https" => "http",
+                "trusttunnel" => "trusttunnel",
+                "openconnect" | "anyconnect" => "openconnect",
+                _ => "socks",
+            };
             obj.insert("type".into(), json!(mapped));
             obj.insert("tag".into(), json!(tag));
             obj.insert("server".into(), json!(host));
@@ -9792,12 +7666,156 @@ fn normalize_clash_proxy(
             let p = clash_first_scalar(fields, &["password", "pass"]);
             if !u.is_empty() {
                 obj.insert("username".into(), json!(u));
+                if !p.is_empty() {
+                    obj.insert("password".into(), json!(p));
+                }
+            } else if !p.is_empty() {
                 obj.insert("password".into(), json!(p));
             }
-            if let Some(tls) = build_clash_tls(fields, &host, false) {
+            if mapped == "openconnect" {
+                let flavor = clash_first_scalar(fields, &["flavor"]);
+                obj.insert(
+                    "flavor".into(),
+                    json!(if flavor.is_empty() {
+                        "anyconnect"
+                    } else {
+                        flavor.as_str()
+                    }),
+                );
+                let cookie = clash_first_scalar(fields, &["cookie"]);
+                if !cookie.is_empty() {
+                    obj.insert("cookie".into(), json!(cookie));
+                }
+            }
+            let force_tls = matches!(
+                ptype.as_str(),
+                "https" | "trusttunnel" | "openconnect" | "anyconnect"
+            );
+            if let Some(tls) = build_clash_tls(fields, &host, force_tls) {
                 obj.insert("tls".into(), tls);
             }
             (mapped.to_string(), Value::Object(obj))
+        }
+        "shadow-tls" | "shadowtls" => {
+            let pw = clash_first_scalar(fields, &["password"]);
+            if pw.is_empty() {
+                return None;
+            }
+            let ver = clash_first_scalar(fields, &["version"])
+                .parse::<u64>()
+                .ok()
+                .unwrap_or(3);
+            let mut obj = Map::new();
+            obj.insert("type".into(), json!("shadowtls"));
+            obj.insert("tag".into(), json!(tag));
+            obj.insert("server".into(), json!(host));
+            obj.insert("server_port".into(), json!(port));
+            obj.insert("version".into(), json!(ver));
+            obj.insert("password".into(), json!(pw));
+            if let Some(tls) = build_clash_tls(fields, &host, true) {
+                obj.insert("tls".into(), tls);
+            }
+            ("shadowtls".to_string(), Value::Object(obj))
+        }
+        "mieru" => {
+            let username = clash_first_scalar(fields, &["username", "user"]);
+            let password = clash_first_scalar(fields, &["password", "pass"]);
+            if username.is_empty() || password.is_empty() {
+                return None;
+            }
+            let tr = clash_first_scalar(fields, &["transport"]);
+            let mut obj = Map::new();
+            obj.insert("type".into(), json!("mieru"));
+            obj.insert("tag".into(), json!(tag));
+            obj.insert("server".into(), json!(host));
+            obj.insert("server_port".into(), json!(port));
+            obj.insert("username".into(), json!(username));
+            obj.insert("password".into(), json!(password));
+            obj.insert(
+                "transport".into(),
+                json!(if tr.is_empty() { "TCP" } else { tr.as_str() }),
+            );
+            let mux = clash_first_scalar(fields, &["multiplexing"]);
+            if !mux.is_empty() {
+                obj.insert("multiplexing".into(), json!(mux));
+            }
+            ("mieru".to_string(), Value::Object(obj))
+        }
+        "tg" | "mtproto" | "telegram" => {
+            let secret = clash_first_scalar(fields, &["secret"]);
+            if secret.is_empty() {
+                return None;
+            }
+            let mut obj = Map::new();
+            obj.insert("type".into(), json!("mtproto"));
+            obj.insert("tag".into(), json!(tag));
+            obj.insert("server".into(), json!(host));
+            obj.insert("server_port".into(), json!(port));
+            obj.insert("secret".into(), json!(secret));
+            ("mtproto".to_string(), Value::Object(obj))
+        }
+        "tewfai" => {
+            let uuid = clash_first_scalar(fields, &["uuid"]);
+            if uuid.is_empty() {
+                return None;
+            }
+            let mut obj = Map::new();
+            obj.insert("type".into(), json!("tewfai"));
+            obj.insert("tag".into(), json!(tag));
+            obj.insert("server".into(), json!(host));
+            obj.insert("server_port".into(), json!(port));
+            obj.insert("uuid".into(), json!(uuid));
+            let pw = clash_first_scalar(fields, &["password", "pass"]);
+            if !pw.is_empty() {
+                obj.insert("password".into(), json!(pw));
+            }
+            if let Some(tls) = build_clash_tls(fields, &host, true) {
+                obj.insert("tls".into(), tls);
+            }
+            ("tewfai".to_string(), Value::Object(obj))
+        }
+        "masque" => {
+            let mut obj = Map::new();
+            obj.insert("type".into(), json!("masque"));
+            obj.insert("tag".into(), json!(tag));
+            obj.insert("server".into(), json!(host));
+            obj.insert("server_port".into(), json!(port));
+            for (k_src, k_dst) in [
+                ("profile", "profile"),
+                ("vhttp", "vhttp"),
+                ("private-key", "private_key"),
+                ("private_key", "private_key"),
+                ("public-key", "public_key"),
+                ("public_key", "public_key"),
+                ("ip", "ip"),
+                ("ipv6", "ipv6"),
+            ] {
+                let v = clash_first_scalar(fields, &[k_src]);
+                if !v.is_empty() {
+                    obj.insert(k_dst.into(), json!(v));
+                }
+            }
+            if let Some(tls) = build_clash_tls(fields, &host, true) {
+                obj.insert("tls".into(), tls);
+            }
+            ("masque".to_string(), Value::Object(obj))
+        }
+        "sudoku" => {
+            let key = clash_first_scalar(fields, &["key", "uuid", "password"]);
+            if key.is_empty() {
+                return None;
+            }
+            let mut obj = Map::new();
+            obj.insert("type".into(), json!("sudoku"));
+            obj.insert("tag".into(), json!(tag));
+            obj.insert("server".into(), json!(host));
+            obj.insert("server_port".into(), json!(port));
+            obj.insert("key".into(), json!(key));
+            let tt = clash_first_scalar(fields, &["table-type", "table_type"]);
+            if !tt.is_empty() {
+                obj.insert("table_type".into(), json!(tt));
+            }
+            ("sudoku".to_string(), Value::Object(obj))
         }
         _ => return None,
     };
@@ -9898,7 +7916,10 @@ pub(crate) fn parse_clash_yaml_subscription_payload(decoded: &str) -> Option<Vec
             pending_parent = None;
             current_list_key = None;
             let mut fields: HashMap<String, Vec<String>> = HashMap::new();
-            let after_dash = strip_yaml_trailing_comment(trimmed.strip_prefix('-').unwrap_or(""));
+            let dash_rest = trimmed.strip_prefix('-').unwrap_or("");
+            let dash_ws = dash_rest.len() - dash_rest.trim_start().len();
+            let key_indent = indent + 1 + dash_ws;
+            let after_dash = strip_yaml_trailing_comment(dash_rest);
             if after_dash.starts_with('{') && after_dash.ends_with('}') {
                 let inner = &after_dash[1..after_dash.len() - 1];
                 for pair in split_yaml_top_level(inner, ',') {
@@ -9911,7 +7932,7 @@ pub(crate) fn parse_clash_yaml_subscription_payload(decoded: &str) -> Option<Vec
                 && let Some(list_k) = insert_clash_yaml_kv(&mut fields, "", &k, &v)
             {
                 current_list_key = Some(list_k.clone());
-                pending_parent = Some((indent + 2, list_k));
+                pending_parent = Some((key_indent, list_k));
             }
             current = Some(fields);
             continue;
@@ -9968,33 +7989,65 @@ pub(crate) fn parse_clash_yaml_subscription_payload(decoded: &str) -> Option<Vec
     if nodes.is_empty() { None } else { Some(nodes) }
 }
 
+fn compact_dedup_json(val: Option<&Value>) -> String {
+    match val {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(s)) => s.trim().to_string(),
+        Some(Value::Bool(b)) => b.to_string(),
+        Some(Value::Number(n)) => n.to_string(),
+        Some(v) => v.to_string(),
+    }
+}
+
 fn outbound_dedup_key(node: &ParsedProxyNode) -> String {
     let host = node.server.trim().to_ascii_lowercase();
     if host.is_empty() {
         return String::new();
     }
     let ob = &node.outbound_json;
-    let sni = ob
-        .get("tls")
+    let tls = ob.get("tls");
+    let tls_enabled = tls
+        .and_then(|t| t.get("enabled"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let sni = tls
         .and_then(|t| t.get("server_name"))
         .and_then(Value::as_str)
         .unwrap_or("")
         .trim()
         .to_ascii_lowercase();
-    let pbk = ob
-        .get("tls")
+    let pbk = tls
         .and_then(|t| t.get("reality"))
         .and_then(|r| r.get("public_key"))
         .and_then(Value::as_str)
         .unwrap_or("")
         .trim();
-    let sid = ob
-        .get("tls")
+    let sid = tls
         .and_then(|t| t.get("reality"))
         .and_then(|r| r.get("short_id"))
         .and_then(Value::as_str)
         .unwrap_or("")
         .trim();
+    let pq_reality = tls
+        .and_then(|t| t.get("reality"))
+        .and_then(|r| r.get("support_x25519mlkem768"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let alpn = compact_dedup_json(tls.and_then(|t| t.get("alpn")));
+    let utls_fp = tls
+        .and_then(|t| t.get("utls"))
+        .and_then(|u| u.get("fingerprint"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let tls_insecure = tls
+        .and_then(|t| t.get("insecure"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let cert_sha = compact_dedup_json(tls.and_then(|t| t.get("certificate_sha256")));
+    let tls_frag = compact_dedup_json(tls.and_then(|t| t.get("fragment")));
+
     let tr = ob.get("transport");
     let tr_type = tr
         .and_then(|t| t.get("type"))
@@ -10035,25 +8088,171 @@ fn outbound_dedup_key(node: &ParsedProxyNode) -> String {
         .and_then(Value::as_str)
         .unwrap_or("")
         .trim();
+    let tr_xpad = compact_dedup_json(tr.and_then(|t| t.get("x_padding_bytes")));
+    let tr_spl = compact_dedup_json(tr.and_then(|t| t.get("session_placement")));
+    let tr_uhm = compact_dedup_json(tr.and_then(|t| t.get("uplink_http_method")));
+    let tr_post = compact_dedup_json(tr.and_then(|t| t.get("sc_max_each_post_bytes")));
+    let tr_extra = compact_dedup_json(tr.and_then(|t| t.get("extra")));
+
     let flow = ob
         .get("flow")
         .and_then(Value::as_str)
         .unwrap_or("")
         .trim()
         .to_ascii_lowercase();
-    let cred = ob
-        .get("uuid")
-        .or_else(|| ob.get("password"))
+    let enc = ob
+        .get("encryption")
         .and_then(Value::as_str)
         .unwrap_or("")
         .trim();
+    let detour = ob
+        .get("detour")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let cred = ob
+        .get("uuid")
+        .or_else(|| ob.get("password"))
+        .or_else(|| ob.get("secret"))
+        .or_else(|| ob.get("psk"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let user = ob
+        .get("username")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let method = ob
+        .get("method")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let plugin = ob
+        .get("plugin")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let plugin_opts = compact_dedup_json(ob.get("plugin_opts"));
+    let sec = ob
+        .get("security")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let aid = compact_dedup_json(ob.get("alter_id"));
+    let cc = ob
+        .get("congestion_control")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let urm = ob
+        .get("udp_relay_mode")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let ver = compact_dedup_json(ob.get("version"));
+    let srv_ports = compact_dedup_json(ob.get("server_ports"));
+    let obfs = compact_dedup_json(ob.get("obfs"));
+    let finalmask = compact_dedup_json(ob.get("finalmask"));
+    let frag = compact_dedup_json(ob.get("fragment"));
+
+    let wg_priv = ob
+        .get("private_key")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let wg_pub = ob
+        .get("peer_public_key")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let wg_psk = ob
+        .get("pre_shared_key")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let wg_addr = compact_dedup_json(ob.get("local_address").or_else(|| ob.get("address")));
+    let wg_peers = compact_dedup_json(ob.get("peers"));
+    let awg_params = [
+        "jc", "jmin", "jmax", "s1", "s2", "s3", "s4", "h1", "h2", "h3", "h4",
+    ]
+    .iter()
+    .map(|k| compact_dedup_json(ob.get(*k)))
+    .collect::<Vec<_>>()
+    .join(",");
 
     format!(
-        "{}|{}|{}|{sni}|{pbk}|{sid}|{tr_type}|{tr_path}|{tr_host}|{tr_mode}|{tr_svc}|{flow}|{cred}",
+        "{}|{}|{}|{detour}|{enc}|{tls_enabled}|{sni}|{pbk}|{sid}|{pq_reality}|{alpn}|{utls_fp}|{tls_insecure}|{cert_sha}|{tls_frag}|{tr_type}|{tr_path}|{tr_host}|{tr_mode}|{tr_svc}|{tr_xpad}|{tr_spl}|{tr_uhm}|{tr_post}|{tr_extra}|{flow}|{user}|{cred}|{method}|{plugin}|{plugin_opts}|{sec}|{aid}|{cc}|{urm}|{ver}|{srv_ports}|{obfs}|{finalmask}|{frag}|{wg_priv}|{wg_pub}|{wg_psk}|{wg_addr}|{wg_peers}|{awg_params}",
         node.protocol.to_ascii_lowercase(),
         host,
         node.server_port
     )
+}
+
+pub(crate) fn outbound_dedup_key_pub(node: &ParsedProxyNode) -> String {
+    outbound_dedup_key(node)
+}
+
+pub(crate) fn is_usable_sub_node(node: &ParsedProxyNode) -> bool {
+    let srv = node.server.trim();
+    if srv.is_empty() || matches!(node.protocol.as_str(), "urltest" | "selector" | "tailscale") {
+        return true;
+    }
+    let bare = extract_host_only(srv).to_ascii_lowercase();
+    let is_loopback = matches!(bare.as_str(), "127.0.0.1" | "::1" | "localhost")
+        || bare.ends_with(".localhost")
+        || bare
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback());
+    if !is_loopback {
+        return is_usable_external_sub_host(srv);
+    }
+    if node.server_port == 0 || node.server_port == 1 {
+        return false;
+    }
+    let uuid = node
+        .outbound_json
+        .get("uuid")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    if uuid == "00000000-0000-0000-0000-000000000000" {
+        return false;
+    }
+    let tag_lc = node.tag.to_lowercase();
+    let is_info_banner = [
+        "⚠️",
+        "❗",
+        "❌",
+        "📊",
+        "📈",
+        "📉",
+        "📅",
+        "⏳",
+        "⏰",
+        "traffic",
+        "трафик",
+        "expire",
+        "истекает",
+        "осталось",
+        "warning",
+        "error",
+        "внимание",
+        "ошибка",
+        "days",
+        "дней",
+        "gb",
+        "гб",
+        "tb",
+        "тб",
+    ]
+    .iter()
+    .any(|m| tag_lc.contains(m));
+    !is_info_banner
 }
 
 fn is_specific_country_group(label: &str) -> bool {
@@ -10069,7 +8268,7 @@ fn build_filtered_source_nodes(src: &OutboundSource) -> Vec<(String, Value, bool
     nodes.retain(|n| {
         n.server.trim().is_empty()
             || matches!(n.protocol.as_str(), "urltest" | "selector")
-            || is_usable_external_sub_host(&n.server)
+            || is_usable_sub_node(n)
     });
     let mut taken_tags: HashSet<String> = HashSet::new();
     let mut seen_raw_uris: HashSet<String> = HashSet::new();
@@ -10347,7 +8546,8 @@ fn build_filtered_source_nodes(src: &OutboundSource) -> Vec<(String, Value, bool
         let visible_in_selector = !(aux_balancer_members.contains(&n.tag)
             || (src.include_urltest_groups
                 && src.hide_urltest_group_outbounds
-                && (urltest_member_tags.contains(&n.tag) || is_hidden_sub))
+                && ((urltest_member_tags.contains(&n.tag) && n.raw_uri != "json:exposed")
+                    || is_hidden_sub))
             || (src.hide_detour_outbounds
                 && (is_hidden_detour || detour_targets.contains(&n.tag))));
         staged.push((final_tag, val, visible_in_selector, false));
@@ -10485,6 +8685,29 @@ fn apply_outbound_common_opts(src: &OutboundSource, v: &mut Value) {
     if let Some(tls_obj) = obj.get_mut("tls").and_then(Value::as_object_mut)
         && tls_obj.get("enabled").and_then(Value::as_bool) == Some(true)
     {
+        let pin_without_sni = !tls_obj.contains_key("insecure")
+            && (tls_obj.get("certificate_sha256").is_some_and(|v| match v {
+                Value::String(s) => !s.trim().is_empty(),
+                Value::Array(arr) => arr
+                    .iter()
+                    .any(|item| item.as_str().is_some_and(|s| !s.trim().is_empty())),
+                _ => false,
+            }) || tls_obj
+                .get("certificate_public_key_sha256")
+                .is_some_and(|v| match v {
+                    Value::String(s) => !s.trim().is_empty(),
+                    Value::Array(arr) => arr
+                        .iter()
+                        .any(|item| item.as_str().is_some_and(|s| !s.trim().is_empty())),
+                    _ => false,
+                }))
+            && tls_obj
+                .get("server_name")
+                .and_then(Value::as_str)
+                .is_none_or(|s| s.trim().is_empty());
+        if src.tls_insecure || src.insecure || pin_without_sni {
+            tls_obj.insert("insecure".into(), json!(true));
+        }
         if quic_no_utls {
             tls_obj.remove("utls");
         } else if !skip_frag && !src.tls_fingerprint.trim().is_empty() {
@@ -11852,7 +10075,15 @@ pub(crate) fn subscription_keyword_passes(
     include: &[String],
     exclude: &[String],
 ) -> bool {
-    let name_lc = name.to_lowercase();
+    // Share-link fragments keep node names percent-encoded until the link is
+    // decoded; keywords must match the readable name in either form.
+    let decoded;
+    let name_lc = if name.contains('%') {
+        decoded = url_decode_percent(name);
+        decoded.to_lowercase()
+    } else {
+        name.to_lowercase()
+    };
     for kw in exclude {
         let k = kw.trim();
         if !k.is_empty() && name_lc.contains(&k.to_lowercase()) {
@@ -12421,11 +10652,70 @@ fn detect_lan_interface_cidrs(lan_iface: &str, ipv6_active: bool) -> Vec<String>
     }
 }
 
+#[cfg(feature = "server-inbounds")]
 fn server_effective_inbound_tag(srv: &InboundServer) -> String {
     if srv.protocol == "shadowtls" {
         format!("srv-{}-inner", srv.id)
     } else {
         format!("srv-{}", srv.id)
+    }
+}
+
+fn normalize_anycast_domain_token(raw: &str) -> Option<String> {
+    let clean = raw
+        .trim()
+        .trim_start_matches('.')
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    if clean.is_empty()
+        || clean.len() > 253
+        || !clean.contains('.')
+        || clean.parse::<std::net::IpAddr>().is_ok()
+    {
+        return None;
+    }
+    if clean
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+    {
+        Some(clean)
+    } else {
+        None
+    }
+}
+
+pub(crate) fn parse_anycast_ip_override(raw: &str) -> Option<(String, String)> {
+    let trimmed = raw.split('#').next().unwrap_or("").trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let (left, right) = if let Some((a, b)) = trimmed.split_once('=') {
+        (a.trim(), b.trim())
+    } else {
+        let mut parts = trimmed.split_whitespace();
+        let a = parts.next()?;
+        let b = parts.next()?;
+        if parts.next().is_some() {
+            return None;
+        }
+        (a, b)
+    };
+    if let Ok(ip) = right.parse::<std::net::IpAddr>() {
+        let dom = normalize_anycast_domain_token(left)?;
+        return Some((dom, ip.to_string()));
+    }
+    if let Ok(ip) = left.parse::<std::net::IpAddr>() {
+        let dom = normalize_anycast_domain_token(right)?;
+        return Some((dom, ip.to_string()));
+    }
+    None
+}
+
+fn format_single_host_cidr(ip: &str) -> String {
+    if ip.contains(':') {
+        format!("{ip}/128")
+    } else {
+        format!("{ip}/32")
     }
 }
 
@@ -12453,6 +10743,125 @@ fn build_excluded_protocol_subrules(excluded: &[String]) -> Vec<Value> {
         subs.push(json!({ "invert": true, "protocol": l7_protos }));
     }
     subs
+}
+
+fn punycode_encode_label(label: &str) -> Option<String> {
+    const BASE: u32 = 36;
+    const TMIN: u32 = 1;
+    const TMAX: u32 = 26;
+    const SKEW: u32 = 38;
+    const DAMP: u32 = 700;
+    const INITIAL_BIAS: u32 = 72;
+    const INITIAL_N: u32 = 128;
+
+    fn encode_digit(d: u32) -> char {
+        if d < 26 {
+            (b'a' + d as u8) as char
+        } else {
+            (b'0' + (d - 26) as u8) as char
+        }
+    }
+
+    fn adapt(mut delta: u32, numpoints: u32, firsttime: bool) -> u32 {
+        delta = if firsttime { delta / DAMP } else { delta / 2 };
+        delta += delta / numpoints;
+        let mut k = 0;
+        while delta > ((BASE - TMIN) * TMAX) / 2 {
+            delta /= BASE - TMIN;
+            k += BASE;
+        }
+        k + (((BASE - TMIN + 1) * delta) / (delta + SKEW))
+    }
+
+    let lowered: Vec<u32> = label.to_lowercase().chars().map(|c| c as u32).collect();
+    if lowered.is_empty() || lowered.iter().all(|&cp| cp < 128) {
+        return None;
+    }
+
+    let mut out = String::from("xn--");
+    let mut basic_count: u32 = 0;
+    for &cp in &lowered {
+        if cp < 128 {
+            out.push(char::from(cp as u8));
+            basic_count += 1;
+        }
+    }
+    if basic_count > 0 {
+        out.push('-');
+    }
+
+    let total = lowered.len() as u32;
+    let mut handled = basic_count;
+    let mut n = INITIAL_N;
+    let mut delta: u32 = 0;
+    let mut bias = INITIAL_BIAS;
+
+    while handled < total {
+        let Some(m) = lowered.iter().copied().filter(|&cp| cp >= n).min() else {
+            break;
+        };
+        delta = delta.checked_add((m - n).checked_mul(handled + 1)?)?;
+        n = m;
+        for &cp in &lowered {
+            if cp < n {
+                delta = delta.checked_add(1)?;
+            } else if cp == n {
+                let mut q = delta;
+                let mut k = BASE;
+                loop {
+                    let t = if k <= bias {
+                        TMIN
+                    } else if k >= bias + TMAX {
+                        TMAX
+                    } else {
+                        k - bias
+                    };
+                    if q < t {
+                        break;
+                    }
+                    let digit = t + (q - t) % (BASE - t);
+                    out.push(encode_digit(digit));
+                    q = (q - t) / (BASE - t);
+                    k += BASE;
+                }
+                out.push(encode_digit(q));
+                bias = adapt(delta, handled + 1, handled == basic_count);
+                delta = 0;
+                handled += 1;
+            }
+        }
+        delta = delta.checked_add(1)?;
+        n = n.checked_add(1)?;
+    }
+    Some(out)
+}
+
+pub(crate) fn normalize_domain_ascii(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.parse::<std::net::IpAddr>().is_ok() {
+        return trimmed.to_string();
+    }
+    let (prefix, host) = if let Some(rest) = trimmed.strip_prefix("*.") {
+        ("*.", rest)
+    } else if let Some(rest) = trimmed.strip_prefix('.') {
+        (".", rest)
+    } else {
+        ("", trimmed)
+    };
+    if host.is_ascii() {
+        return trimmed.to_ascii_lowercase();
+    }
+    let converted: Vec<String> = host
+        .split('.')
+        .map(|lbl| {
+            if lbl.is_ascii() {
+                lbl.to_ascii_lowercase()
+            } else {
+                punycode_encode_label(lbl).unwrap_or_else(|| lbl.to_lowercase())
+            }
+        })
+        .collect();
+    format!("{prefix}{}", converted.join("."))
 }
 
 fn build_excluded_domain_subrules(excluded: &[String]) -> Vec<Value> {
@@ -12488,11 +10897,14 @@ fn build_excluded_domain_subrules(excluded: &[String]) -> Vec<Value> {
                 }
                 let lower = t.to_ascii_lowercase();
                 if lower.starts_with("full:") {
-                    push_uniq(&mut exact, &t[5..], true);
+                    let norm = normalize_domain_ascii(&t[5..]);
+                    push_uniq(&mut exact, &norm, true);
                 } else if lower.starts_with("domain:") {
-                    push_uniq(&mut suffix, &t[7..], true);
+                    let norm = normalize_domain_ascii(&t[7..]);
+                    push_uniq(&mut suffix, &norm, true);
                 } else if lower.starts_with("domain_suffix:") {
-                    push_uniq(&mut suffix, &t[14..], true);
+                    let norm = normalize_domain_ascii(&t[14..]);
+                    push_uniq(&mut suffix, &norm, true);
                 } else if lower.starts_with("keyword:") {
                     push_uniq(&mut keyword, &t[8..], true);
                 } else if lower.starts_with("domain_keyword:") {
@@ -12502,11 +10914,14 @@ fn build_excluded_domain_subrules(excluded: &[String]) -> Vec<Value> {
                 } else if lower.starts_with("domain_regex:") {
                     push_uniq(&mut regex, &t[13..], false);
                 } else if let Some(rest) = t.strip_prefix("*.") {
-                    push_uniq(&mut suffix, rest, true);
+                    let norm = normalize_domain_ascii(rest);
+                    push_uniq(&mut suffix, &norm, true);
                 } else if let Some(rest) = t.strip_prefix('.') {
-                    push_uniq(&mut suffix, rest, true);
+                    let norm = normalize_domain_ascii(rest);
+                    push_uniq(&mut suffix, &norm, true);
                 } else {
-                    push_uniq(&mut suffix, t, true);
+                    let norm = normalize_domain_ascii(t);
+                    push_uniq(&mut suffix, &norm, true);
                 }
             }
         }
@@ -12598,6 +11013,187 @@ const RULE_ACTION_KEYS: &[&str] = &[
     "answer",
     "ns",
 ];
+
+fn extract_fail_closed_subrules_from_rule(rule: Value, out: &mut Vec<Value>) {
+    let Some(mut obj) = rule.as_object().cloned() else {
+        return;
+    };
+    if obj.get("action").and_then(Value::as_str) == Some("resolve") {
+        return;
+    }
+    obj.remove("outbound");
+    obj.remove("action");
+    if obj.get("type").and_then(Value::as_str) == Some("logical") {
+        obj.insert("invert".into(), json!(true));
+        if obj.len() > 1 {
+            out.push(Value::Object(obj));
+        }
+        return;
+    }
+    let mut qualifiers = Map::new();
+    for qk in [
+        "source_ip_cidr",
+        "port",
+        "port_range",
+        "source_port",
+        "source_port_range",
+        "protocol",
+        "network",
+        "ip_version",
+        "time_window",
+        "interface_address",
+        "ipv4_interface_address",
+        "ipv6_interface_address",
+        "dscp",
+    ] {
+        if let Some(v) = obj.remove(qk) {
+            qualifiers.insert(qk.to_string(), v);
+        }
+    }
+    let push_class = |out: &mut Vec<Value>, extra: Map<String, Value>| {
+        let mut sub = Map::new();
+        sub.insert("invert".into(), json!(true));
+        for (k, v) in &qualifiers {
+            sub.insert(k.clone(), v.clone());
+        }
+        for (k, v) in extra {
+            sub.insert(k, v);
+        }
+        if sub.len() > 1 {
+            out.push(Value::Object(sub));
+        }
+    };
+    let mut dom_extra = Map::new();
+    for dk in ["domain", "domain_suffix", "domain_keyword", "domain_regex"] {
+        if let Some(v) = obj.remove(dk) {
+            dom_extra.insert(dk.to_string(), v);
+        }
+    }
+    let had_dom = !dom_extra.is_empty();
+    if had_dom {
+        push_class(out, dom_extra);
+    }
+    let mut rs_extra = Map::new();
+    if let Some(v) = obj.remove("rule_set") {
+        rs_extra.insert("rule_set".into(), v);
+    }
+    let had_rs = !rs_extra.is_empty();
+    if had_rs {
+        push_class(out, rs_extra);
+    }
+    let mut ip_extra = Map::new();
+    if let Some(v) = obj.remove("ip_cidr") {
+        ip_extra.insert("ip_cidr".into(), v);
+    }
+    let had_ip = !ip_extra.is_empty();
+    if had_ip {
+        push_class(out, ip_extra);
+    }
+    if !had_dom && !had_rs && !had_ip && !qualifiers.is_empty() {
+        push_class(out, Map::new());
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_fail_closed_dns_exclusion_subrules(
+    store: &RouterStoreData,
+    skip_section_id: &str,
+    cond_map: &HashMap<&str, &TrafficCondition>,
+    rule_sets: &mut Vec<Value>,
+    seen_rule_sets: &mut HashMap<String, bool>,
+    ipv6_active: bool,
+    resolve_dns_server: &str,
+    outbounds: &mut [Value],
+) -> Vec<Value> {
+    let mut subs = Vec::new();
+    for other in store.sections.iter().filter(|s| s.enabled) {
+        if other.id == skip_section_id
+            || !crate::store::is_fail_closed_section(other)
+            || is_section_bypass_or_direct(other)
+            || matches!(
+                other.action.trim().to_ascii_lowercase().as_str(),
+                "dns" | "block" | "reject" | "hosts"
+            )
+            || matches!(
+                other.connection_type.trim().to_ascii_lowercase().as_str(),
+                "dns" | "block" | "reject" | "hosts"
+            )
+        {
+            continue;
+        }
+        if !other.fully_routed_ips.is_empty() {
+            let mut cidrs = resolve_device_targets_to_cidrs(&other.fully_routed_ips);
+            if !ipv6_active {
+                cidrs.retain(|s| !s.contains(':'));
+            }
+            if !cidrs.is_empty() {
+                subs.push(json!({ "source_ip_cidr": cidrs, "invert": true }));
+            }
+        }
+        for cref in &other.condition_refs {
+            if let Some(cond) = cond_map.get(cref.as_str()).copied()
+                && cond.enabled
+            {
+                for r in build_condition_rules(
+                    cond,
+                    cond_map,
+                    "fc-tmp",
+                    &store.settings.rulesets_dir,
+                    &store.settings.github_mirror,
+                    rule_sets,
+                    seen_rule_sets,
+                    ipv6_active,
+                    false,
+                    resolve_dns_server,
+                    false,
+                    outbounds,
+                ) {
+                    extract_fail_closed_subrules_from_rule(r, &mut subs);
+                }
+            }
+        }
+        let synthetic = TrafficCondition {
+            id: format!("fc-inline-{}", other.id),
+            enabled: true,
+            name: other.label.clone(),
+            condition_type: "atomic".to_string(),
+            community_lists: other.community_lists.clone(),
+            community_subnets: other.community_subnets,
+            rule_set: other.rule_set_urls.clone(),
+            rule_set_with_subnets: other.rule_set_with_subnets.clone(),
+            domain_ip_lists: other.domain_ip_lists.clone(),
+            domains: other.domains.clone(),
+            user_domains: other.user_domains.clone(),
+            user_subnets: other.user_subnets.clone(),
+            geoip_codes: other.geoip_codes.clone(),
+            geoip_mode: other.geoip_mode.clone(),
+            geosite_codes: other.geosite_codes.clone(),
+            client_ips: other.source_ip_cidr.clone(),
+            ports: other.ports.clone(),
+            source_ports: other.source_ports.clone(),
+            protocol: other.protocol.clone(),
+            dscp: other.dscp.clone(),
+            ..Default::default()
+        };
+        for r in build_condition_rules(
+            &synthetic,
+            cond_map,
+            "fc-tmp",
+            &store.settings.rulesets_dir,
+            &store.settings.github_mirror,
+            rule_sets,
+            seen_rule_sets,
+            ipv6_active,
+            false,
+            resolve_dns_server,
+            false,
+            outbounds,
+        ) {
+            extract_fail_closed_subrules_from_rule(r, &mut subs);
+        }
+    }
+    subs
+}
 
 fn wrap_rule_with_inverted_subrules(
     mut rule: Value,
@@ -13694,29 +12290,168 @@ pub(crate) fn is_usable_external_sub_host(raw: &str) -> bool {
     true
 }
 
-pub fn resolve_outbound_group_member_tags(store: &RouterStoreData) -> HashMap<String, Vec<String>> {
-    let mut all_built = build_all_source_outbounds(store);
-    let mut source_tag_map: HashMap<String, Vec<String>> = HashMap::new();
-    let mut outbounds: Vec<Value> = Vec::new();
-    for src in &store.outbound_sources {
-        let pairs = all_built.remove(&src.id).unwrap_or_default();
-        let mut tags = Vec::new();
-        for (tag, obj, visible) in pairs {
-            if visible {
-                tags.push(tag.clone());
-                outbounds.push(obj);
-            }
-        }
-        source_tag_map.insert(src.id.clone(), tags);
-    }
-    build_outbound_group_map_with_outbounds(
-        &store.outbound_groups,
-        &store.outbound_sources,
-        &source_tag_map,
-        &outbounds,
-    )
+/// Precomputed per-call snapshot of expanded source outbounds and raw selector/group tag maps.
+///
+/// Built once per planning or cache-sync pass (`PreparedSources::build`) so callers avoid
+/// repeatedly rebuilding `build_all_source_outbounds` across sections, filters, and balancers.
+pub(crate) struct PreparedSources {
+    pub(crate) all_built: HashMap<String, Vec<(String, Value, bool)>>,
+    pub(crate) raw_source_tag_map: HashMap<String, Vec<String>>,
+    pub(crate) raw_group_tag_map: HashMap<String, Vec<String>>,
 }
 
+impl PreparedSources {
+    pub(crate) fn build(store: &RouterStoreData) -> Self {
+        let all_built = build_all_source_outbounds(store);
+        let mut raw_source_tag_map: HashMap<String, Vec<String>> =
+            HashMap::with_capacity(store.outbound_sources.len());
+        let mut raw_outbounds: Vec<&Value> = Vec::new();
+        let mut seen_source_ids: HashSet<&str> =
+            HashSet::with_capacity(store.outbound_sources.len());
+        for src in &store.outbound_sources {
+            if !seen_source_ids.insert(src.id.as_str()) {
+                continue;
+            }
+            let pairs = all_built.get(&src.id).map(Vec::as_slice).unwrap_or(&[]);
+            let mut tags = Vec::new();
+            for (tag, obj, visible) in pairs {
+                if *visible {
+                    tags.push(tag.clone());
+                    raw_outbounds.push(obj);
+                }
+            }
+            raw_source_tag_map.insert(src.id.clone(), tags);
+        }
+        let raw_group_tag_map = build_outbound_group_map_with_outbounds(
+            &store.outbound_groups,
+            &store.outbound_sources,
+            &raw_source_tag_map,
+            &raw_outbounds,
+        );
+        Self {
+            all_built,
+            raw_source_tag_map,
+            raw_group_tag_map,
+        }
+    }
+
+    pub(crate) fn visible_outbound_refs(&self, store: &RouterStoreData) -> Vec<&Value> {
+        let mut out: Vec<&Value> = Vec::new();
+        let mut seen_source_ids: HashSet<&str> =
+            HashSet::with_capacity(store.outbound_sources.len());
+        for src in &store.outbound_sources {
+            if !seen_source_ids.insert(src.id.as_str()) {
+                continue;
+            }
+            if let Some(pairs) = self.all_built.get(&src.id) {
+                for (_, obj, visible) in pairs {
+                    if *visible {
+                        out.push(obj);
+                    }
+                }
+            }
+        }
+        out
+    }
+}
+
+pub(crate) fn collect_section_direct_candidate_tags(
+    sec: &RoutingSection,
+    source_tag_map: &HashMap<String, Vec<String>>,
+    group_tag_map: &HashMap<String, Vec<String>>,
+    out: &mut Vec<String>,
+) {
+    let mut push_list = |tags: Option<&Vec<String>>| {
+        if let Some(tags) = tags {
+            for t in tags {
+                if !out.contains(t) {
+                    out.push(t.clone());
+                }
+            }
+        }
+    };
+    for sref in &sec.outbound_source_refs {
+        push_list(source_tag_map.get(sref));
+    }
+    if !sec.outbound_group_ref.is_empty() {
+        push_list(group_tag_map.get(&sec.outbound_group_ref));
+    }
+    for gref in &sec.outbound_group_refs {
+        push_list(group_tag_map.get(gref));
+    }
+}
+
+#[cfg(test)]
+pub fn resolve_outbound_group_member_tags(store: &RouterStoreData) -> HashMap<String, Vec<String>> {
+    PreparedSources::build(store).raw_group_tag_map
+}
+
+pub(crate) fn resolve_section_allowed_member_tags_with_prepared(
+    store: &RouterStoreData,
+    sec: &RoutingSection,
+    prepared: &PreparedSources,
+) -> Option<std::collections::HashSet<String>> {
+    let sec_filter = matches!(
+        sec.section_filter_mode.trim().to_ascii_lowercase().as_str(),
+        "include" | "exclude" | "mixed"
+    );
+    let dash_filter = matches!(
+        sec.dashboard_filter_mode
+            .trim()
+            .to_ascii_lowercase()
+            .as_str(),
+        "include" | "exclude" | "mixed"
+    );
+    if sec.outbound_group_ref.trim().is_empty()
+        && sec.outbound_group_refs.is_empty()
+        && !sec_filter
+        && !dash_filter
+    {
+        return None;
+    }
+
+    let mut candidate_tags: Vec<String> = Vec::new();
+    collect_section_direct_candidate_tags(
+        sec,
+        &prepared.raw_source_tag_map,
+        &prepared.raw_group_tag_map,
+        &mut candidate_tags,
+    );
+
+    let raw_outbounds = prepared.visible_outbound_refs(store);
+    candidate_tags = filter_section_subscription_keywords(
+        candidate_tags,
+        sec,
+        &store.outbound_sources,
+        &prepared.raw_source_tag_map,
+        &raw_outbounds,
+    );
+    if let Some(sec_spec) = resolve_section_filter_spec(sec) {
+        candidate_tags = apply_server_filter_spec(
+            &candidate_tags,
+            &sec_spec,
+            &store.outbound_sources,
+            &prepared.raw_source_tag_map,
+            &raw_outbounds,
+        );
+    }
+    if let Some(dash_spec) = resolve_section_dashboard_filter_spec(sec) {
+        let narrowed = apply_server_filter_spec(
+            &candidate_tags,
+            &dash_spec,
+            &store.outbound_sources,
+            &prepared.raw_source_tag_map,
+            &raw_outbounds,
+        );
+        if !narrowed.is_empty() {
+            candidate_tags = narrowed;
+        }
+    }
+
+    Some(candidate_tags.into_iter().collect())
+}
+
+#[allow(dead_code)]
 pub fn resolve_section_allowed_member_tags(
     store: &RouterStoreData,
     sec: &RoutingSection,
@@ -13739,87 +12474,8 @@ pub fn resolve_section_allowed_member_tags(
     {
         return None;
     }
-
-    let mut all_built = build_all_source_outbounds(store);
-    let mut source_tag_map: HashMap<String, Vec<String>> = HashMap::new();
-    let mut outbounds: Vec<Value> = Vec::new();
-    for src in &store.outbound_sources {
-        let pairs = all_built.remove(&src.id).unwrap_or_default();
-        let mut tags = Vec::new();
-        for (tag, obj, visible) in pairs {
-            if visible {
-                tags.push(tag.clone());
-                outbounds.push(obj);
-            }
-        }
-        source_tag_map.insert(src.id.clone(), tags);
-    }
-    let group_tag_map = build_outbound_group_map_with_outbounds(
-        &store.outbound_groups,
-        &store.outbound_sources,
-        &source_tag_map,
-        &outbounds,
-    );
-
-    let mut candidate_tags: Vec<String> = Vec::new();
-    for sref in &sec.outbound_source_refs {
-        if let Some(tags) = source_tag_map.get(sref) {
-            for t in tags {
-                if !candidate_tags.contains(t) {
-                    candidate_tags.push(t.clone());
-                }
-            }
-        }
-    }
-    if !sec.outbound_group_ref.is_empty()
-        && let Some(tags) = group_tag_map.get(&sec.outbound_group_ref)
-    {
-        for t in tags {
-            if !candidate_tags.contains(t) {
-                candidate_tags.push(t.clone());
-            }
-        }
-    }
-    for gref in &sec.outbound_group_refs {
-        if let Some(tags) = group_tag_map.get(gref) {
-            for t in tags {
-                if !candidate_tags.contains(t) {
-                    candidate_tags.push(t.clone());
-                }
-            }
-        }
-    }
-
-    candidate_tags = filter_section_subscription_keywords(
-        candidate_tags,
-        sec,
-        &store.outbound_sources,
-        &source_tag_map,
-        &outbounds,
-    );
-    if let Some(sec_spec) = resolve_section_filter_spec(sec) {
-        candidate_tags = apply_server_filter_spec(
-            &candidate_tags,
-            &sec_spec,
-            &store.outbound_sources,
-            &source_tag_map,
-            &outbounds,
-        );
-    }
-    if let Some(dash_spec) = resolve_section_dashboard_filter_spec(sec) {
-        let narrowed = apply_server_filter_spec(
-            &candidate_tags,
-            &dash_spec,
-            &store.outbound_sources,
-            &source_tag_map,
-            &outbounds,
-        );
-        if !narrowed.is_empty() {
-            candidate_tags = narrowed;
-        }
-    }
-
-    Some(candidate_tags.into_iter().collect())
+    let prepared = PreparedSources::build(store);
+    resolve_section_allowed_member_tags_with_prepared(store, sec, &prepared)
 }
 
 pub fn compile_core_config(store: &RouterStoreData) -> anyhow::Result<Value> {
@@ -13851,7 +12507,7 @@ fn compile_core_config_inner(
     compile_core_config_with_rt_dir(store, wan6_available, None, section_tags_out, None)
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(all(test, feature = "adguard-hosts"))]
 pub(crate) fn compile_core_config_with_adguard_dir(
     store: &RouterStoreData,
     wan6_available: bool,
@@ -13860,7 +12516,7 @@ pub(crate) fn compile_core_config_with_adguard_dir(
     compile_core_config_with_rt_dir(store, wan6_available, None, None, Some(rt_dir))
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(all(test, feature = "server-inbounds"))]
 fn compile_core_config_with_lan_env(
     store: &RouterStoreData,
     wan6_available: bool,
@@ -14100,6 +12756,7 @@ fn compile_core_config_with_rt_dir(
             .contains("sing-box");
     let mut ts_dns_metas: Vec<TailscaleEndpointDnsMeta> = Vec::new();
     let mut endpoints: Vec<Value> = Vec::new();
+    #[cfg(feature = "server-inbounds")]
     for srv in store.servers.iter().filter(|s| s.enabled) {
         if matches!(srv.protocol.as_str(), "awg" | "wireguard" | "tailscale") {
             if let Some(ep) = build_endpoint_server(srv) {
@@ -14175,6 +12832,17 @@ fn compile_core_config_with_rt_dir(
         let pairs = all_built.remove(&src.id).unwrap_or_default();
         let mut tags = Vec::new();
         for (tag, obj, visible_in_selector) in pairs {
+            if obj.get("type").and_then(Value::as_str) == Some("openvpn-client") {
+                if visible_in_selector {
+                    tags.push(tag.clone());
+                }
+                if let std::collections::hash_map::Entry::Vacant(e) = seen_outbound_tags.entry(tag)
+                {
+                    e.insert(true);
+                    endpoints.push(obj);
+                }
+                continue;
+            }
             if obj.get("type").and_then(Value::as_str) == Some("tailscale") {
                 let dns_overrides = if src.source_type == "tailscale" {
                     Some((
@@ -14210,11 +12878,12 @@ fn compile_core_config_with_rt_dir(
         source_tag_map.insert(src.id.clone(), tags);
     }
 
-    // Always ensure a default `adaptive-desync-default` outbound exists when any section uses `desync`
-    if store
-        .sections
-        .iter()
-        .any(|s| s.enabled && s.connection_type == "desync")
+    // Always ensure a default `adaptive-desync-default` outbound exists when any section uses `desync` or `dns_desync_doh_dot` is enabled
+    if (store.settings.dns_desync_doh_dot
+        || store
+            .sections
+            .iter()
+            .any(|s| s.enabled && s.connection_type == "desync"))
         && !seen_outbound_tags.contains_key("adaptive-desync-default")
     {
         seen_outbound_tags.insert("adaptive-desync-default".to_string(), true);
@@ -14306,45 +12975,48 @@ fn compile_core_config_with_rt_dir(
     }
 
     // Optional dedicated loopback inbound + top-priority route rule for Telegram bot section override
-    let tg_sec_ref = store.telegram.bot_proxy_section.trim();
-    if !tg_sec_ref.is_empty() {
-        let tg_out = if tg_sec_ref.eq_ignore_ascii_case("direct") {
-            Some("direct".to_string())
-        } else if let Some(sec) = store.sections.iter().find(|s| {
-            s.enabled
-                && s.action != "dns"
-                && s.connection_type != "dns"
-                && (s.id == tg_sec_ref || s.label.eq_ignore_ascii_case(tg_sec_ref))
-        }) {
-            let mut visited_secs = Vec::new();
-            Some(resolve_section_outbound(
-                sec,
-                &store.outbound_sources,
-                &source_tag_map,
-                &group_tag_map,
-                &sec_map,
-                &bal_map,
-                &mut outbounds,
-                &mut endpoints,
-                &mut ts_dns_metas,
-                &mut seen_outbound_tags,
-                &mut visited_secs,
-            ))
-        } else {
-            None
-        };
-        if let Some(tg_out) = tg_out {
-            let tg_bot_port = allocate_loopback_port(4535, &mut used_ports);
-            inbounds.push(json!({
-                "type": "mixed",
-                "tag": "tg-bot-in",
-                "listen": "127.0.0.1",
-                "listen_port": tg_bot_port
-            }));
-            rules.push(json!({
-                "inbound": ["tg-bot-in"],
-                "outbound": tg_out
-            }));
+    #[cfg(feature = "tg-bot")]
+    {
+        let tg_sec_ref = store.telegram.bot_proxy_section.trim();
+        if !tg_sec_ref.is_empty() {
+            let tg_out = if tg_sec_ref.eq_ignore_ascii_case("direct") {
+                Some("direct".to_string())
+            } else if let Some(sec) = store.sections.iter().find(|s| {
+                s.enabled
+                    && s.action != "dns"
+                    && s.connection_type != "dns"
+                    && (s.id == tg_sec_ref || s.label.eq_ignore_ascii_case(tg_sec_ref))
+            }) {
+                let mut visited_secs = Vec::new();
+                Some(resolve_section_outbound(
+                    sec,
+                    &store.outbound_sources,
+                    &source_tag_map,
+                    &group_tag_map,
+                    &sec_map,
+                    &bal_map,
+                    &mut outbounds,
+                    &mut endpoints,
+                    &mut ts_dns_metas,
+                    &mut seen_outbound_tags,
+                    &mut visited_secs,
+                ))
+            } else {
+                None
+            };
+            if let Some(tg_out) = tg_out {
+                let tg_bot_port = allocate_loopback_port(4535, &mut used_ports);
+                inbounds.push(json!({
+                    "type": "mixed",
+                    "tag": "tg-bot-in",
+                    "listen": "127.0.0.1",
+                    "listen_port": tg_bot_port
+                }));
+                rules.push(json!({
+                    "inbound": ["tg-bot-in"],
+                    "outbound": tg_out
+                }));
+            }
         }
     }
 
@@ -14398,123 +13070,130 @@ fn compile_core_config_with_rt_dir(
     }
 
     // Parental control (7 categories, SafeSearch, pause/quota, DoH block) & Schedule rules
-    let now_unix = unix_now_secs();
-    let mut safe_search_ips: Vec<String> = Vec::new();
-    for prof in store.profiles.iter().filter(|p| p.enabled) {
-        let dev_ips = resolve_device_targets_to_cidrs(&prof.device_ips);
-        if dev_ips.is_empty() {
-            continue;
-        }
-        if prof.safe_search {
-            for ip in &dev_ips {
-                if !safe_search_ips.contains(ip) {
-                    safe_search_ips.push(ip.clone());
-                }
+    #[cfg(feature = "parental")]
+    #[cfg(feature = "parental")]
+    let safe_search_ips: Vec<String> = {
+        let now_unix = unix_now_secs();
+        let mut safe_search_ips: Vec<String> = Vec::new();
+        for prof in store.profiles.iter().filter(|p| p.enabled) {
+            let dev_ips = resolve_device_targets_to_cidrs(&prof.device_ips);
+            if dev_ips.is_empty() {
+                continue;
             }
-        }
-        let quota_exhausted =
-            prof.daily_quota_minutes > 0 && prof.used_minutes_today >= prof.daily_quota_minutes;
-        if prof.paused_until_unix > now_unix || quota_exhausted {
-            rules.push(json!({
-                "source_ip_cidr": dev_ips,
-                "outbound": "block"
-            }));
-            continue;
-        }
-        if prof.block_doh {
-            let mut doh_cidrs = vec![
-                "1.1.1.1/32",
-                "1.0.0.1/32",
-                "8.8.8.8/32",
-                "8.8.4.4/32",
-                "9.9.9.9/32",
-            ];
-            if ipv6_active {
-                doh_cidrs.extend([
-                    "2606:4700:4700::1111/128",
-                    "2606:4700:4700::1001/128",
-                    "2001:4860:4860::8888/128",
-                    "2001:4860:4860::8844/128",
-                    "2620:fe::fe/128",
-                    "2620:fe::9/128",
-                ]);
-            }
-            rules.push(json!({
-                "source_ip_cidr": dev_ips,
-                "ip_cidr": doh_cidrs,
-                "port": [443, 853],
-                "outbound": "block"
-            }));
-        }
-        let mut blocked_doms = prof.blocked_domains.clone();
-        for cat in &prof.blocked_categories {
-            for dom in parental_category_domains(cat) {
-                if !blocked_doms.iter().any(|d| d == dom) {
-                    blocked_doms.push((*dom).to_string());
-                }
-            }
-        }
-        if !blocked_doms.is_empty() {
-            rules.push(json!({
-                "source_ip_cidr": dev_ips,
-                "domain_suffix": blocked_doms,
-                "outbound": "block"
-            }));
-        }
-    }
-
-    for sched in store.schedules.iter().filter(|s| s.enabled) {
-        if sched.start_time.trim().is_empty() || sched.end_time.trim().is_empty() {
-            continue;
-        }
-        let tw = format_schedule_time_window(&sched.days, &sched.start_time, &sched.end_time);
-        if tw.is_empty() || tw == "-" {
-            continue;
-        }
-        let mut raw_device_targets: Vec<String> = sched.device_ips.clone();
-        for pref in &sched.profile_refs {
-            if let Some(p) = store.profiles.iter().find(|p| &p.id == pref) {
-                for target in &p.device_ips {
-                    if !raw_device_targets.contains(target) {
-                        raw_device_targets.push(target.clone());
+            if prof.safe_search {
+                for ip in &dev_ips {
+                    if !safe_search_ips.contains(ip) {
+                        safe_search_ips.push(ip.clone());
                     }
                 }
             }
-        }
-        let has_device_targets = raw_device_targets.iter().any(|s| !s.trim().is_empty());
-        let ips = resolve_device_targets_to_cidrs(&raw_device_targets);
-        if has_device_targets && ips.is_empty() {
-            continue;
-        }
-        let mut sched_doms = sched.blocked_domains.clone();
-        for cat in &sched.blocked_categories {
-            for dom in parental_category_domains(cat) {
-                if !sched_doms.iter().any(|d| d == dom) {
-                    sched_doms.push((*dom).to_string());
+            let quota_exhausted =
+                prof.daily_quota_minutes > 0 && prof.used_minutes_today >= prof.daily_quota_minutes;
+            if prof.paused_until_unix > now_unix || quota_exhausted {
+                rules.push(json!({
+                    "source_ip_cidr": dev_ips,
+                    "outbound": "block"
+                }));
+                continue;
+            }
+            if prof.block_doh {
+                let mut doh_cidrs = vec![
+                    "1.1.1.1/32",
+                    "1.0.0.1/32",
+                    "8.8.8.8/32",
+                    "8.8.4.4/32",
+                    "9.9.9.9/32",
+                ];
+                if ipv6_active {
+                    doh_cidrs.extend([
+                        "2606:4700:4700::1111/128",
+                        "2606:4700:4700::1001/128",
+                        "2001:4860:4860::8888/128",
+                        "2001:4860:4860::8844/128",
+                        "2620:fe::fe/128",
+                        "2620:fe::9/128",
+                    ]);
+                }
+                rules.push(json!({
+                    "source_ip_cidr": dev_ips,
+                    "ip_cidr": doh_cidrs,
+                    "port": [443, 853],
+                    "outbound": "block"
+                }));
+            }
+            let mut blocked_doms = prof.blocked_domains.clone();
+            for cat in &prof.blocked_categories {
+                for dom in parental_category_domains(cat) {
+                    if !blocked_doms.iter().any(|d| d == dom) {
+                        blocked_doms.push((*dom).to_string());
+                    }
                 }
             }
+            if !blocked_doms.is_empty() {
+                rules.push(json!({
+                    "source_ip_cidr": dev_ips,
+                    "domain_suffix": blocked_doms,
+                    "outbound": "block"
+                }));
+            }
         }
-        if ips.is_empty() && sched_doms.is_empty() {
-            continue;
+
+        for sched in store.schedules.iter().filter(|s| s.enabled) {
+            if sched.start_time.trim().is_empty() || sched.end_time.trim().is_empty() {
+                continue;
+            }
+            let tw = format_schedule_time_window(&sched.days, &sched.start_time, &sched.end_time);
+            if tw.is_empty() || tw == "-" {
+                continue;
+            }
+            let mut raw_device_targets: Vec<String> = sched.device_ips.clone();
+            for pref in &sched.profile_refs {
+                if let Some(p) = store.profiles.iter().find(|p| &p.id == pref) {
+                    for target in &p.device_ips {
+                        if !raw_device_targets.contains(target) {
+                            raw_device_targets.push(target.clone());
+                        }
+                    }
+                }
+            }
+            let has_device_targets = raw_device_targets.iter().any(|s| !s.trim().is_empty());
+            let ips = resolve_device_targets_to_cidrs(&raw_device_targets);
+            if has_device_targets && ips.is_empty() {
+                continue;
+            }
+            let mut sched_doms = sched.blocked_domains.clone();
+            for cat in &sched.blocked_categories {
+                for dom in parental_category_domains(cat) {
+                    if !sched_doms.iter().any(|d| d == dom) {
+                        sched_doms.push((*dom).to_string());
+                    }
+                }
+            }
+            if ips.is_empty() && sched_doms.is_empty() {
+                continue;
+            }
+            let mut r = Map::new();
+            r.insert("time_window".into(), json!(tw));
+            if !ips.is_empty() {
+                r.insert("source_ip_cidr".into(), json!(ips));
+            }
+            if !sched_doms.is_empty() {
+                r.insert("domain_suffix".into(), json!(sched_doms));
+            }
+            r.insert(
+                "outbound".into(),
+                json!(if sched.action == "direct" {
+                    "direct"
+                } else {
+                    "block"
+                }),
+            );
+            rules.push(Value::Object(r));
         }
-        let mut r = Map::new();
-        r.insert("time_window".into(), json!(tw));
-        if !ips.is_empty() {
-            r.insert("source_ip_cidr".into(), json!(ips));
-        }
-        if !sched_doms.is_empty() {
-            r.insert("domain_suffix".into(), json!(sched_doms));
-        }
-        r.insert(
-            "outbound".into(),
-            json!(if sched.action == "direct" {
-                "direct"
-            } else {
-                "block"
-            }),
-        );
-        rules.push(Value::Object(r));
-    }
+        safe_search_ips
+    };
+    #[cfg(not(feature = "parental"))]
+    let safe_search_ips: Vec<String> = Vec::new();
 
     let mut base_policy_emitted = false;
     let emit_base_policy = |rules: &mut Vec<Value>, emitted: &mut bool| {
@@ -14531,6 +13210,42 @@ fn compile_core_config_with_rt_dir(
             rules.push(json!({
                 "domain_suffix": ["pub.3gppnetwork.org"],
                 "domain_keyword": ["epdg.epc."],
+                "outbound": "direct"
+            }));
+        }
+        if store.settings.corporate_vpn_direct {
+            if !store.settings.corporate_vpn_gateways.is_empty() {
+                let mut gw_cidrs = Vec::new();
+                let mut gw_domains = Vec::new();
+                for raw in &store.settings.corporate_vpn_gateways {
+                    let tok = raw.trim();
+                    if tok.is_empty() {
+                        continue;
+                    }
+                    let parsed_cidrs = parse_valid_cidr_list(tok);
+                    if !parsed_cidrs.is_empty() {
+                        for c in parsed_cidrs {
+                            if (ipv6_active || !c.contains(':')) && !gw_cidrs.contains(&c) {
+                                gw_cidrs.push(c);
+                            }
+                        }
+                    } else {
+                        let norm = normalize_domain_ascii(tok);
+                        if !norm.is_empty() && !gw_domains.contains(&norm) {
+                            gw_domains.push(norm);
+                        }
+                    }
+                }
+                if !gw_cidrs.is_empty() {
+                    rules.push(json!({ "ip_cidr": gw_cidrs, "outbound": "direct" }));
+                }
+                if !gw_domains.is_empty() {
+                    rules.push(json!({ "domain_suffix": gw_domains, "outbound": "direct" }));
+                }
+            }
+            rules.push(json!({
+                "network": "udp",
+                "port": [500, 4500],
                 "outbound": "direct"
             }));
         }
@@ -14691,6 +13406,83 @@ fn compile_core_config_with_rt_dir(
                     && later.match_all
             });
         if sec.action == "dns" || sec.connection_type == "dns" {
+            // DNS sections only override the DNS resolver for their domains; they do not create
+            // routing rules, so their domains remain unmatched in the route table. If a later
+            // catch-all proxy section uses an IP-based rule-set (e.g. geo-block), the resolved
+            // real IPs of these domains may hit that rule and be tunnelled unexpectedly.
+            // Fix: emit domain-only `direct` routing rules for every domain/condition in this
+            // DNS section so they are matched before any IP-based proxy catch-all.
+            {
+                // Collect inline user_domains and condition-ref domains into a deduplicated list.
+                let mut dns_sec_domains: Vec<String> = Vec::new();
+                let mut seen_dns_domains: std::collections::HashSet<String> =
+                    std::collections::HashSet::new();
+                // Inline domains on the section itself.
+                for d in sec.user_domains.iter().chain(sec.domains.iter()) {
+                    let t = d.trim().to_string();
+                    if !t.is_empty() && seen_dns_domains.insert(t.to_ascii_lowercase()) {
+                        dns_sec_domains.push(d.trim().to_string());
+                    }
+                }
+                // Domains from active condition_refs (atomic, non-inverted only).
+                for cref in &sec.condition_refs {
+                    if let Some(cond) = cond_map.get(cref.as_str()).copied() {
+                        if !cond.enabled || cond.invert {
+                            continue;
+                        }
+                        for d in cond.user_domains.iter().chain(cond.domains.iter()) {
+                            let t = d.trim().to_string();
+                            if !t.is_empty() && seen_dns_domains.insert(t.to_ascii_lowercase()) {
+                                dns_sec_domains.push(d.trim().to_string());
+                            }
+                        }
+                    }
+                }
+                if !dns_sec_domains.is_empty() {
+                    // Split into exact domains (full: prefix or no dot-less) vs suffix matches.
+                    let mut exact_domains: Vec<String> = Vec::new();
+                    let mut suffix_domains: Vec<String> = Vec::new();
+                    for d in &dns_sec_domains {
+                        let raw = d.trim_start_matches("full:");
+                        let norm = normalize_domain_ascii(raw.trim_start_matches('.'));
+                        if norm.is_empty() {
+                            continue;
+                        }
+                        if d.starts_with("full:") || (!raw.contains('.') && !raw.starts_with('.')) {
+                            if !exact_domains.contains(&norm) {
+                                exact_domains.push(norm);
+                            }
+                        } else if !suffix_domains.contains(&norm) {
+                            suffix_domains.push(norm);
+                        }
+                    }
+                    let mut rule = serde_json::Map::new();
+                    if !exact_domains.is_empty() {
+                        rule.insert("domain".into(), json!(exact_domains));
+                    }
+                    if !suffix_domains.is_empty() {
+                        rule.insert("domain_suffix".into(), json!(suffix_domains));
+                    }
+                    if !rule.is_empty() {
+                        rule.insert("outbound".into(), json!("direct"));
+                        let fc_subs = build_fail_closed_dns_exclusion_subrules(
+                            store,
+                            &sec.id,
+                            &cond_map,
+                            &mut rule_sets,
+                            &mut seen_rule_sets,
+                            ipv6_active,
+                            "dns-remote",
+                            &mut outbounds,
+                        );
+                        rules.push(wrap_rule_with_inverted_subrules(
+                            Value::Object(rule),
+                            &fc_subs,
+                            &[],
+                        ));
+                    }
+                }
+            }
             section_dns_plans.push(SectionDnsPlan::CustomDns(sec));
             continue;
         }
@@ -14962,6 +13754,45 @@ fn compile_core_config_with_rt_dir(
         let resolve_dns_server = sec_routed_dns_tag.as_deref().unwrap_or("dns-remote");
 
         let mut section_matched_any = false;
+        if !sec.anycast_ip_overrides.is_empty() {
+            let mut override_domains: Vec<String> = Vec::new();
+            let mut override_cidrs: Vec<String> = Vec::new();
+            for raw in &sec.anycast_ip_overrides {
+                if let Some((dom, ip)) = parse_anycast_ip_override(raw) {
+                    if !ipv6_active && ip.contains(':') {
+                        continue;
+                    }
+                    push_unique_str(&mut override_domains, &dom);
+                    push_unique_str(&mut override_cidrs, &format_single_host_cidr(&ip));
+                }
+            }
+            if !override_domains.is_empty() {
+                if pre_resolve_ip {
+                    rules.push(json!({
+                        "domain": override_domains,
+                        "action": "resolve",
+                        "server": "dns-custom-hosts",
+                    }));
+                }
+                rules.push(wrap_rule_with_inverted_subrules(
+                    json!({
+                        "domain": override_domains,
+                        "outbound": target_outbound_tag,
+                    }),
+                    &sec_exc_dom_and_src_subs,
+                    &sec_exc_route_only_subs,
+                ));
+                rules.push(wrap_rule_with_inverted_subrules(
+                    json!({
+                        "ip_cidr": override_cidrs,
+                        "outbound": target_outbound_tag,
+                    }),
+                    &sec_exc_dom_and_src_subs,
+                    &sec_exc_route_only_subs,
+                ));
+                section_matched_any = true;
+            }
+        }
         let mut section_emitted_rules: Vec<Value> = Vec::new();
         if !sec.geoip_codes.is_empty()
             && sec_eff_geoip_mode
@@ -15179,37 +14010,166 @@ fn compile_core_config_with_rt_dir(
         }
 
         // Also compile inline section lists/domains/subnets/ports/protocols
-        if !sec.community_lists.is_empty()
-            || !sec.rule_set_urls.is_empty()
-            || !sec.rule_set_with_subnets.is_empty()
-            || !sec.domain_ip_lists.is_empty()
-            || !sec.domains.is_empty()
-            || !sec.user_domains.is_empty()
-            || !sec.user_subnets.is_empty()
-            || !sec.geoip_codes.is_empty()
-            || !sec.geosite_codes.is_empty()
-            || !sec.ports.is_empty()
-            || !sec.source_ip_cidr.is_empty()
-            || !sec.source_ports.is_empty()
-            || !sec.protocol.is_empty()
-            || !sec.dscp.is_empty()
+        // Exclude criteria already covered by active standalone atomic (non-inverted, non-AND)
+        // condition_refs so UI-mirrored section fields never emit duplicate unscoped rules.
+        let mut covered_comm_lists: HashSet<String> = HashSet::new();
+        let mut covered_rule_set: HashSet<String> = HashSet::new();
+        let mut covered_rule_set_sub: HashSet<String> = HashSet::new();
+        let mut covered_domain_ip: HashSet<String> = HashSet::new();
+        let mut covered_domains: HashSet<String> = HashSet::new();
+        let mut covered_subnets: HashSet<String> = HashSet::new();
+        let mut covered_geoip: HashSet<String> = HashSet::new();
+        let mut covered_geosite: HashSet<String> = HashSet::new();
+        let mut has_active_cond_ref = false;
+        for cref in &sec.condition_refs {
+            if let Some(c) = cond_map.get(cref.as_str()).copied()
+                && c.enabled
+            {
+                has_active_cond_ref = true;
+                let ctype = c.condition_type.trim().to_ascii_lowercase();
+                let is_standalone_atomic = !combine_and_conditions
+                    && !c.invert
+                    && !matches!(ctype.as_str(), "all" | "not")
+                    && (c.children.is_empty() || !matches!(ctype.as_str(), "any"));
+                if is_standalone_atomic {
+                    for v in &c.community_lists {
+                        let t = v.trim().to_ascii_lowercase();
+                        if !t.is_empty() {
+                            covered_comm_lists.insert(t);
+                        }
+                    }
+                    for v in c.rule_set.iter().chain(c.remote_domain_lists.iter()) {
+                        let t = v.trim();
+                        if !t.is_empty() {
+                            covered_rule_set.insert(t.to_string());
+                        }
+                    }
+                    for v in &c.rule_set_with_subnets {
+                        let t = v.trim();
+                        if !t.is_empty() {
+                            covered_rule_set_sub.insert(t.to_string());
+                        }
+                    }
+                    for v in c.domain_ip_lists.iter().chain(c.remote_subnet_lists.iter()) {
+                        let t = v.trim();
+                        if !t.is_empty() {
+                            covered_domain_ip.insert(t.to_string());
+                        }
+                    }
+                    for v in c.domains.iter().chain(c.user_domains.iter()) {
+                        let t = v.trim().to_ascii_lowercase();
+                        if !t.is_empty() {
+                            covered_domains.insert(t);
+                        }
+                    }
+                    for v in &c.user_subnets {
+                        let t = v.trim();
+                        if !t.is_empty() {
+                            covered_subnets.insert(t.to_string());
+                        }
+                    }
+                    for v in &c.geoip_codes {
+                        let t = v.trim().to_ascii_lowercase();
+                        if !t.is_empty() {
+                            covered_geoip.insert(t);
+                        }
+                    }
+                    for v in &c.geosite_codes {
+                        let t = v.trim().to_ascii_lowercase();
+                        if !t.is_empty() {
+                            covered_geosite.insert(t);
+                        }
+                    }
+                }
+            }
+        }
+        let eff_comm_lists: Vec<String> = sec
+            .community_lists
+            .iter()
+            .filter(|v| !covered_comm_lists.contains(&v.trim().to_ascii_lowercase()))
+            .cloned()
+            .collect();
+        let eff_rule_set_urls: Vec<String> = sec
+            .rule_set_urls
+            .iter()
+            .filter(|v| !covered_rule_set.contains(v.trim()))
+            .cloned()
+            .collect();
+        let eff_rule_set_sub: Vec<String> = sec
+            .rule_set_with_subnets
+            .iter()
+            .filter(|v| !covered_rule_set_sub.contains(v.trim()))
+            .cloned()
+            .collect();
+        let eff_domain_ip_lists: Vec<String> = sec
+            .domain_ip_lists
+            .iter()
+            .filter(|v| !covered_domain_ip.contains(v.trim()))
+            .cloned()
+            .collect();
+        let eff_domains: Vec<String> = sec
+            .domains
+            .iter()
+            .filter(|v| !covered_domains.contains(&v.trim().to_ascii_lowercase()))
+            .cloned()
+            .collect();
+        let eff_user_domains: Vec<String> = sec
+            .user_domains
+            .iter()
+            .filter(|v| !covered_domains.contains(&v.trim().to_ascii_lowercase()))
+            .cloned()
+            .collect();
+        let eff_user_subnets: Vec<String> = sec
+            .user_subnets
+            .iter()
+            .filter(|v| !covered_subnets.contains(v.trim()))
+            .cloned()
+            .collect();
+        let eff_geoip_codes: Vec<String> = sec
+            .geoip_codes
+            .iter()
+            .filter(|v| !covered_geoip.contains(&v.trim().to_ascii_lowercase()))
+            .cloned()
+            .collect();
+        let eff_geosite_codes: Vec<String> = sec
+            .geosite_codes
+            .iter()
+            .filter(|v| !covered_geosite.contains(&v.trim().to_ascii_lowercase()))
+            .cloned()
+            .collect();
+        let has_uncovered_inline_targets = !eff_comm_lists.is_empty()
+            || !eff_rule_set_urls.is_empty()
+            || !eff_rule_set_sub.is_empty()
+            || !eff_domain_ip_lists.is_empty()
+            || !eff_domains.is_empty()
+            || !eff_user_domains.is_empty()
+            || !eff_user_subnets.is_empty()
+            || !eff_geoip_codes.is_empty()
+            || !eff_geosite_codes.is_empty();
+        if has_uncovered_inline_targets
+            || (!has_active_cond_ref
+                && (!sec.ports.is_empty()
+                    || !sec.source_ip_cidr.is_empty()
+                    || !sec.source_ports.is_empty()
+                    || !sec.protocol.is_empty()
+                    || !sec.dscp.is_empty()))
         {
             let synthetic = TrafficCondition {
                 id: format!("inline-{}", sec.id),
                 enabled: true,
                 name: sec.label.clone(),
                 condition_type: "atomic".to_string(),
-                community_lists: sec.community_lists.clone(),
+                community_lists: eff_comm_lists,
                 community_subnets: sec.community_subnets,
-                rule_set: sec.rule_set_urls.clone(),
-                rule_set_with_subnets: sec.rule_set_with_subnets.clone(),
-                domain_ip_lists: sec.domain_ip_lists.clone(),
-                domains: sec.domains.clone(),
-                user_domains: sec.user_domains.clone(),
-                user_subnets: sec.user_subnets.clone(),
-                geoip_codes: sec.geoip_codes.clone(),
+                rule_set: eff_rule_set_urls,
+                rule_set_with_subnets: eff_rule_set_sub,
+                domain_ip_lists: eff_domain_ip_lists,
+                domains: eff_domains,
+                user_domains: eff_user_domains,
+                user_subnets: eff_user_subnets,
+                geoip_codes: eff_geoip_codes,
                 geoip_mode: sec_eff_geoip_mode.clone(),
-                geosite_codes: sec.geosite_codes.clone(),
+                geosite_codes: eff_geosite_codes,
                 client_ips: sec.source_ip_cidr.clone(),
                 ports: sec.ports.clone(),
                 source_ports: sec.source_ports.clone(),
@@ -15314,6 +14274,15 @@ fn compile_core_config_with_rt_dir(
             && sec.connection_type != "block"
             && target_outbound_tag != "block"
             && sec_exc_proto_subs.is_empty()
+            // Skip sections that will be re-processed via section_dns_plans
+            // (BypassRealIp / RoutedDns) — collect_custom_dns_section_rules
+            // calls collect_section_aaaa_noerror_dns_rules internally, so
+            // adding them here too would produce byte-identical duplicate rules.
+            && !section_dns_plans.last().is_some_and(|plan| matches!(
+                plan,
+                SectionDnsPlan::BypassRealIp { sec: ps, .. } | SectionDnsPlan::RoutedDns { sec: ps, .. }
+                if ps.id == sec.id
+            ))
         {
             let prev_aaaa_len = per_sec_aaaa_dns_rules.len();
             collect_section_aaaa_noerror_dns_rules(
@@ -15345,14 +14314,19 @@ fn compile_core_config_with_rt_dir(
             (iface, cidrs)
         }
     };
+    #[cfg_attr(not(feature = "server-inbounds"), allow(unused_variables))]
     let emitted_server_tags: HashSet<String> = inbounds
         .iter()
         .chain(endpoints.iter())
         .filter_map(|v| v.get("tag").and_then(Value::as_str).map(String::from))
         .collect();
+    #[cfg_attr(not(feature = "server-inbounds"), allow(unused_mut))]
     let mut all_server_inbounds: Vec<String> = Vec::new();
+    #[cfg_attr(not(feature = "server-inbounds"), allow(unused_mut))]
     let mut lan_accessible_inbounds: Vec<String> = Vec::new();
+    #[cfg_attr(not(feature = "server-inbounds"), allow(unused_mut))]
     let mut server_isolate_rules: Vec<Value> = Vec::new();
+    #[cfg(feature = "server-inbounds")]
     for srv in store.servers.iter().filter(|s| s.enabled) {
         let inb_tag = server_effective_inbound_tag(srv);
         if !emitted_server_tags.contains(&inb_tag) {
@@ -15398,6 +14372,7 @@ fn compile_core_config_with_rt_dir(
     }
 
     let mut ts_route_rules: Vec<Value> = Vec::new();
+    #[cfg_attr(not(feature = "server-inbounds"), allow(unused_mut))]
     let mut has_cgnat_rule = rules.iter().any(|r| {
         let Some(cidr) = r.get("ip_cidr") else {
             return false;
@@ -15410,6 +14385,7 @@ fn compile_core_config_with_rt_dir(
                     .any(|s| s == "100.64.0.0/10" || s == "fd7a:115c:a1e0::/48")
             })
     });
+    #[cfg(feature = "server-inbounds")]
     for srv in store
         .servers
         .iter()
@@ -15471,7 +14447,9 @@ fn compile_core_config_with_rt_dir(
         }
     }
 
+    #[cfg_attr(not(feature = "server-inbounds"), allow(unused_mut))]
     let mut server_mode_rules: Vec<Value> = Vec::new();
+    #[cfg(feature = "server-inbounds")]
     for srv in store.servers.iter().filter(|s| s.enabled) {
         let inb_tag = server_effective_inbound_tag(srv);
         match srv.routing_mode.trim().to_ascii_lowercase().as_str() {
@@ -15686,6 +14664,7 @@ fn compile_core_config_with_rt_dir(
     sanitize_dialer_fragments(&mut endpoints);
     sanitize_tewfai_outbounds(&mut outbounds);
     apply_settings_tcp_profile(&mut outbounds, &mut endpoints, &store.settings.tcp_profile);
+    apply_desync_settings_to_outbounds(&mut outbounds, &store.settings);
 
     if !lan_accessible_inbounds.is_empty() {
         outbounds.push(json!({
@@ -15881,6 +14860,17 @@ fn compile_core_config_with_rt_dir(
     } else {
         None
     };
+    let desync_dns_detour: Option<&str> =
+        if primary_detour.is_none() && store.settings.dns_desync_doh_dot {
+            outbounds
+                .iter()
+                .find(|o| o.get("type").and_then(Value::as_str) == Some("desync"))
+                .and_then(|o| o.get("tag").and_then(Value::as_str))
+                .filter(|t| !t.is_empty())
+                .or(Some("adaptive-desync-default"))
+        } else {
+            None
+        };
 
     let mut main_list = split_dns_tokens(&store.settings.dns_servers);
     if !ipv6_active {
@@ -15910,12 +14900,13 @@ fn compile_core_config_with_rt_dir(
             seen_non_loopback_primary = true;
         }
         let lower_dns = main_dns.trim().to_ascii_lowercase();
-        if lower_dns.starts_with("tdns://")
-            && let Some(tdns_obj) = parse_tdns_dns_server_entry(&tag, main_dns, primary_detour)
-        {
-            has_encrypted_primary = true;
-            dns_servers_vec.push(tdns_obj);
-            remote_group_members.push(tag);
+        if lower_dns.starts_with("tdns://") {
+            let tdns_detour = primary_detour.or(desync_dns_detour);
+            if let Some(tdns_obj) = parse_tdns_dns_server_entry(&tag, main_dns, tdns_detour) {
+                has_encrypted_primary = true;
+                dns_servers_vec.push(tdns_obj);
+                remote_group_members.push(tag);
+            }
             continue;
         }
         let has_explicit_scheme = lower_dns.contains("://");
@@ -15935,9 +14926,16 @@ fn compile_core_config_with_rt_dir(
                 "server_port": extract_url_port(main_dns, 784),
                 "tls": build_tls_obj_for_host(main_host, main_is_ip, store.settings.dns_doq_ech)
             })
-        } else if lower_dns.starts_with("udp://") || lower_dns.starts_with("tcp://") {
+        } else if lower_dns.starts_with("udp://") {
             json!({
                 "type": "udp",
+                "tag": tag,
+                "server": main_host,
+                "server_port": extract_url_port(main_dns, 53)
+            })
+        } else if lower_dns.starts_with("tcp://") {
+            json!({
+                "type": "tcp",
                 "tag": tag,
                 "server": main_host,
                 "server_port": extract_url_port(main_dns, 53)
@@ -15986,6 +14984,12 @@ fn compile_core_config_with_rt_dir(
         };
         if let Some(det) = primary_detour {
             obj["detour"] = json!(det);
+        } else if matches!(
+            obj.get("type").and_then(Value::as_str),
+            Some("https" | "tls" | "quic")
+        ) && let Some(desync_det) = desync_dns_detour
+        {
+            obj["detour"] = json!(desync_det);
         }
         if !main_is_ip {
             obj["domain_resolver"] = json!("dns-bootstrap");
@@ -16042,26 +15046,39 @@ fn compile_core_config_with_rt_dir(
             let mut fb_idx = 0usize;
             for raw_fb in &fallback_candidates {
                 let enc_type = infer_dns_entry_type(raw_fb, "");
-                if !matches!(enc_type, "doh" | "dot" | "doq") {
+                if !matches!(enc_type, "doh" | "dot" | "doq" | "tdns") {
                     continue;
                 }
-                let fb_host_owned = extract_host_only(raw_fb);
-                let fb_host = if fb_host_owned.is_empty() {
-                    raw_fb.trim()
+                let fb_tag = format!("dns-fallback-{}", fb_idx + 1);
+                let fb_obj = if enc_type == "tdns" {
+                    let Some(obj) = parse_tdns_dns_server_entry(&fb_tag, raw_fb, desync_dns_detour)
+                    else {
+                        continue;
+                    };
+                    if !ipv6_active && obj["server"].as_str().is_some_and(|h| h.contains(':')) {
+                        continue;
+                    }
+                    obj
                 } else {
-                    fb_host_owned.as_str()
+                    let fb_host_owned = extract_host_only(raw_fb);
+                    let fb_host = if fb_host_owned.is_empty() {
+                        raw_fb.trim()
+                    } else {
+                        fb_host_owned.as_str()
+                    };
+                    if fb_host.is_empty() || (!ipv6_active && fb_host.contains(':')) {
+                        continue;
+                    }
+                    let mut obj =
+                        build_dns_server_entry(&fb_tag, enc_type, raw_fb, desync_dns_detour);
+                    if store.settings.dns_doq_ech
+                        && let Some(tls_obj) = obj.get_mut("tls").and_then(Value::as_object_mut)
+                    {
+                        tls_obj.insert("ech".into(), json!({ "enabled": true }));
+                    }
+                    obj
                 };
-                if fb_host.is_empty() || (!ipv6_active && fb_host.contains(':')) {
-                    continue;
-                }
                 fb_idx += 1;
-                let fb_tag = format!("dns-fallback-{fb_idx}");
-                let mut fb_obj = build_dns_server_entry(&fb_tag, enc_type, raw_fb, None);
-                if store.settings.dns_doq_ech
-                    && let Some(tls_obj) = fb_obj.get_mut("tls").and_then(Value::as_object_mut)
-                {
-                    tls_obj.insert("ech".into(), json!({ "enabled": true }));
-                }
                 let enc_key = format!(
                     "{}|{}|{}|{}|{}",
                     fb_obj["type"].as_str().unwrap_or(""),
@@ -16184,14 +15201,17 @@ fn compile_core_config_with_rt_dir(
     if !ntp_domains.is_empty() {
         dns_rules_vec.push(json!({
             "domain": ntp_domains,
+            "action": "route",
             "server": "dns-bootstrap"
         }));
     }
-    dns_rules_vec.push(json!({
-        "query_type": ["HTTPS", "SVCB"],
-        "action": "predefined",
-        "rcode": "NOERROR"
-    }));
+    if store.settings.dns_strip_svcb_hints {
+        dns_rules_vec.push(json!({
+            "query_type": ["HTTPS", "SVCB"],
+            "action": "predefined",
+            "rcode": "NOERROR"
+        }));
+    }
     dns_rules_vec.push(json!({
         "domain": ["use-application-dns.net"],
         "domain_suffix": [".use-application-dns.net"],
@@ -16307,6 +15327,7 @@ fn compile_core_config_with_rt_dir(
         store,
         &effective_adguard_rt_dir,
         adguard_rt_dir_override.is_some(),
+        ipv6_active,
         &mut dns_servers_vec,
         &mut dns_rules_vec,
         &mut rule_sets,
@@ -16513,8 +15534,11 @@ fn compile_core_config_with_rt_dir(
                 local_domain_suffixes.push(dom);
             }
         }
-        let inline = crate::adguard_hosts::collect_inline_rules(store);
-        for dom in inline.static_hosts.keys() {
+        #[cfg(feature = "adguard-hosts")]
+        let inline_static_hosts = crate::adguard_hosts::collect_inline_rules(store).static_hosts;
+        #[cfg(not(feature = "adguard-hosts"))]
+        let inline_static_hosts = collect_inline_static_hosts_map(store);
+        for dom in inline_static_hosts.keys() {
             let clean = dom.trim().trim_start_matches('.').to_ascii_lowercase();
             if !clean.is_empty()
                 && !local_domain_suffixes
@@ -16631,7 +15655,9 @@ fn compile_core_config_with_rt_dir(
         }
     }
     if store.settings.fakeip_enabled {
+        #[cfg_attr(not(feature = "server-inbounds"), allow(unused_mut))]
         let mut server_dns_inbounds: Vec<String> = Vec::new();
+        #[cfg(feature = "server-inbounds")]
         for srv in store.servers.iter().filter(|s| s.enabled) {
             if srv.protocol == "tailscale" || srv.is_native_tailscale() {
                 continue;
@@ -16656,11 +15682,11 @@ fn compile_core_config_with_rt_dir(
                     || is_section_bypass_or_direct(sec)
                     || matches!(
                         sec.action.trim().to_ascii_lowercase().as_str(),
-                        "block" | "reject" | "hosts" | "dns"
+                        "hosts" | "dns"
                     )
                     || matches!(
                         sec.connection_type.trim().to_ascii_lowercase().as_str(),
-                        "block" | "reject" | "hosts" | "dns"
+                        "hosts" | "dns"
                     )
                 {
                     continue;
@@ -16692,6 +15718,7 @@ fn compile_core_config_with_rt_dir(
             }));
         } else {
             dns_rules_vec.push(json!({
+                "action": "route",
                 "query_type": if ipv6_active {
                     json!(["A", "AAAA"])
                 } else {
@@ -16717,6 +15744,17 @@ fn compile_core_config_with_rt_dir(
     dns_map.insert("final".into(), json!("dns-remote"));
     dns_map.insert("strategy".into(), json!(eff_dns_strategy));
     dns_map.insert("reverse_mapping".into(), json!(true));
+    if store.settings.dns_fastest_ip {
+        let tms = store.settings.dns_fastest_ip_timeout_ms.clamp(50, 5000);
+        dns_map.insert(
+            "fastest_ip".into(),
+            json!({
+                "enabled": true,
+                "timeout": format!("{tms}ms"),
+                "port": 443
+            }),
+        );
+    }
     // `dns_local_cache` toggles dnsmasq caching; keep tachyon-core's internal DNS cache
     // active so balancer health checks do not send uncached UDP bursts to `dns-bootstrap`.
     let dns_block = Value::Object(dns_map);
@@ -17354,6 +16392,7 @@ fn build_fakeip_exclude_dns_rules(entries: &[String]) -> Vec<Value> {
     build_fakeip_exclude_dns_rules_with_ttl(entries, None)
 }
 
+#[cfg(feature = "adguard-hosts")]
 fn push_adguard_rules_for_tier(
     rules: &[crate::adguard_hosts::CompiledDomainRule],
     kind: crate::adguard_hosts::RuleKind,
@@ -17430,37 +16469,142 @@ fn push_adguard_rules_for_tier(
     }
 }
 
+#[cfg(not(feature = "adguard-hosts"))]
+pub(crate) fn collect_inline_static_hosts_map(
+    store: &RouterStoreData,
+) -> std::collections::BTreeMap<String, Vec<String>> {
+    let mut map: std::collections::BTreeMap<String, Vec<String>> =
+        std::collections::BTreeMap::new();
+    let mut push_entry = |dom: &str, ip: &str| {
+        let clean_dom = dom.trim().trim_start_matches('.').to_ascii_lowercase();
+        let clean_ip = ip.trim();
+        let valid_ip = match clean_ip.parse::<std::net::IpAddr>() {
+            Ok(std::net::IpAddr::V4(v4)) => !v4.is_unspecified(),
+            Ok(std::net::IpAddr::V6(v6)) => !v6.is_unspecified(),
+            Err(_) => false,
+        };
+        if clean_dom.is_empty() || !valid_ip {
+            return;
+        }
+        let bucket = map.entry(clean_dom).or_default();
+        if !bucket.iter().any(|existing| existing == clean_ip) {
+            bucket.push(clean_ip.to_string());
+        }
+    };
+
+    let mut parse_line = |raw_line: &str| {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('!') {
+            return;
+        }
+        if let Some((rule_part, opts_part)) = trimmed.split_once('$') {
+            for opt in opts_part.split(',') {
+                let opt_t = opt.trim();
+                let Some(rw) = opt_t.strip_prefix("dnsrewrite=") else {
+                    continue;
+                };
+                let ip_tok = rw.rsplit(';').next().unwrap_or(rw).trim();
+                let dom_raw = rule_part
+                    .trim()
+                    .trim_start_matches("||")
+                    .trim_start_matches('|')
+                    .trim_end_matches('^');
+                push_entry(dom_raw, ip_tok);
+            }
+            return;
+        }
+        let no_comment = trimmed.split('#').next().unwrap_or(trimmed).trim();
+        let mut parts = no_comment.split_whitespace();
+        let Some(ip_tok) = parts.next() else {
+            return;
+        };
+        if ip_tok.parse::<std::net::IpAddr>().is_ok() {
+            for host in parts {
+                push_entry(host, ip_tok);
+            }
+        }
+    };
+
+    for entry in &store.settings.static_hosts {
+        for line in entry.lines() {
+            parse_line(line);
+        }
+    }
+    for sec in store.sections.iter().filter(|s| s.enabled) {
+        if !sec.dns_hosts.trim().is_empty() {
+            for line in sec.dns_hosts.lines() {
+                parse_line(line);
+            }
+        }
+    }
+    map
+}
+
+#[allow(clippy::too_many_arguments)]
 fn append_adguard_and_hosts_dns_rules(
     store: &RouterStoreData,
-    rt_dir: &std::path::Path,
-    use_rt_dir_always: bool,
+    #[cfg_attr(not(feature = "adguard-hosts"), allow(unused_variables))] rt_dir: &std::path::Path,
+    #[cfg_attr(not(feature = "adguard-hosts"), allow(unused_variables))] use_rt_dir_always: bool,
+    ipv6_active: bool,
     dns_servers_vec: &mut Vec<Value>,
     dns_rules_vec: &mut Vec<Value>,
+    #[cfg_attr(
+        not(feature = "adguard-hosts"),
+        allow(unused_variables, clippy::ptr_arg)
+    )]
     rule_sets: &mut Vec<Value>,
+    #[cfg_attr(not(feature = "adguard-hosts"), allow(unused_variables))]
     seen_rule_sets: &mut HashMap<String, bool>,
 ) {
-    use crate::adguard_hosts::{
-        RuleKind, TAG_ALLOW, TAG_ALLOW_IMPORTANT, TAG_BLOCK, TAG_BLOCK_IMPORTANT,
-        collect_active_hosts_list_urls, collect_inline_rules, load_compiled_index_in,
-        resolve_tier_ruleset_in,
-    };
+    #[cfg(not(feature = "adguard-hosts"))]
+    let mut merged_static = collect_inline_static_hosts_map(store);
+    #[cfg(feature = "adguard-hosts")]
+    let mut merged_static: std::collections::BTreeMap<String, Vec<String>> =
+        std::collections::BTreeMap::new();
 
-    let inline = collect_inline_rules(store);
-    let has_remote_urls = !collect_active_hosts_list_urls(store).is_empty();
-    let remote_index = if use_rt_dir_always || has_remote_urls {
-        load_compiled_index_in(rt_dir)
-    } else {
-        None
-    };
-
-    // 1. Static IP -> hostname entries (`192.168.1.50 nas.lan`, `$dnsrewrite=<ip>`).
-    let mut merged_static = inline.static_hosts;
-    if let Some(ref idx) = remote_index {
-        for (dom, ips) in &idx.static_hosts {
-            let bucket = merged_static.entry(dom.clone()).or_default();
+    #[cfg(feature = "adguard-hosts")]
+    let (inline_rules, has_remote_urls, remote_index) = {
+        use crate::adguard_hosts::{
+            collect_active_hosts_list_urls, collect_inline_rules, load_compiled_index_in,
+        };
+        let inline = collect_inline_rules(store);
+        let has_remote_urls = !collect_active_hosts_list_urls(store).is_empty();
+        let remote_index = if use_rt_dir_always || has_remote_urls {
+            load_compiled_index_in(rt_dir)
+        } else {
+            None
+        };
+        for (dom, ips) in inline.static_hosts {
+            let bucket = merged_static.entry(dom).or_default();
             for ip in ips {
-                if !bucket.contains(ip) {
-                    bucket.push(ip.clone());
+                if !bucket.contains(&ip) {
+                    bucket.push(ip);
+                }
+            }
+        }
+        if let Some(ref idx) = remote_index {
+            for (dom, ips) in &idx.static_hosts {
+                let bucket = merged_static.entry(dom.clone()).or_default();
+                for ip in ips {
+                    if !bucket.contains(ip) {
+                        bucket.push(ip.clone());
+                    }
+                }
+            }
+        }
+        (inline.rules, has_remote_urls, remote_index)
+    };
+
+    // Per-section `anycast_ip_overrides` (`media.discordapp.net=162.159.135.232`).
+    for sec in store.sections.iter().filter(|s| s.enabled) {
+        for raw in &sec.anycast_ip_overrides {
+            if let Some((dom, ip)) = parse_anycast_ip_override(raw) {
+                if !ipv6_active && ip.contains(':') {
+                    continue;
+                }
+                let bucket = merged_static.entry(dom).or_default();
+                if !bucket.contains(&ip) {
+                    bucket.push(ip);
                 }
             }
         }
@@ -17490,48 +16634,55 @@ fn append_adguard_and_hosts_dns_rules(
 
     // 2. Emit DNS exception & block tiers in strict precedence order:
     //    Tier 1: @@...$important -> Tier 2: ...$important -> Tier 3: @@... -> Tier 4: block.
-    let tiers = [
-        (RuleKind::Allow, true, TAG_ALLOW_IMPORTANT),
-        (RuleKind::Block, true, TAG_BLOCK_IMPORTANT),
-        (RuleKind::Allow, false, TAG_ALLOW),
-        (RuleKind::Block, false, TAG_BLOCK),
-    ];
-    let remote_mods = remote_index
-        .as_ref()
-        .map(|idx| idx.modifier_rules.as_slice())
-        .unwrap_or(&[]);
+    #[cfg(feature = "adguard-hosts")]
+    {
+        use crate::adguard_hosts::{
+            RuleKind, TAG_ALLOW, TAG_ALLOW_IMPORTANT, TAG_BLOCK, TAG_BLOCK_IMPORTANT,
+            resolve_tier_ruleset_in,
+        };
+        let tiers = [
+            (RuleKind::Allow, true, TAG_ALLOW_IMPORTANT),
+            (RuleKind::Block, true, TAG_BLOCK_IMPORTANT),
+            (RuleKind::Allow, false, TAG_ALLOW),
+            (RuleKind::Block, false, TAG_BLOCK),
+        ];
+        let remote_mods = remote_index
+            .as_ref()
+            .map(|idx| idx.modifier_rules.as_slice())
+            .unwrap_or(&[]);
 
-    for (kind, important, rs_tag) in tiers {
-        push_adguard_rules_for_tier(&inline.rules, kind, important, dns_rules_vec);
+        for (kind, important, rs_tag) in tiers {
+            push_adguard_rules_for_tier(&inline_rules, kind, important, dns_rules_vec);
 
-        if (use_rt_dir_always || has_remote_urls)
-            && let Some((rs_path, rs_fmt)) = resolve_tier_ruleset_in(rt_dir, rs_tag)
-        {
-            if !seen_rule_sets.contains_key(rs_tag) {
-                seen_rule_sets.insert(rs_tag.to_string(), true);
-                rule_sets.push(json!({
-                    "tag": rs_tag,
-                    "type": "local",
-                    "format": rs_fmt,
-                    "path": rs_path.to_string_lossy(),
-                }));
+            if (use_rt_dir_always || has_remote_urls)
+                && let Some((rs_path, rs_fmt)) = resolve_tier_ruleset_in(rt_dir, rs_tag)
+            {
+                if !seen_rule_sets.contains_key(rs_tag) {
+                    seen_rule_sets.insert(rs_tag.to_string(), true);
+                    rule_sets.push(json!({
+                        "tag": rs_tag,
+                        "type": "local",
+                        "format": rs_fmt,
+                        "path": rs_path.to_string_lossy(),
+                    }));
+                }
+                match kind {
+                    RuleKind::Allow => dns_rules_vec.push(json!({
+                        "rule_set": [rs_tag],
+                        "action": "route",
+                        "server": "dns-remote",
+                    })),
+                    RuleKind::Block => dns_rules_vec.push(json!({
+                        "rule_set": [rs_tag],
+                        "action": "predefined",
+                        "rcode": "NXDOMAIN",
+                    })),
+                }
             }
-            match kind {
-                RuleKind::Allow => dns_rules_vec.push(json!({
-                    "rule_set": [rs_tag],
-                    "action": "route",
-                    "server": "dns-remote",
-                })),
-                RuleKind::Block => dns_rules_vec.push(json!({
-                    "rule_set": [rs_tag],
-                    "action": "predefined",
-                    "rcode": "NXDOMAIN",
-                })),
-            }
-        }
 
-        if !remote_mods.is_empty() {
-            push_adguard_rules_for_tier(remote_mods, kind, important, dns_rules_vec);
+            if !remote_mods.is_empty() {
+                push_adguard_rules_for_tier(remote_mods, kind, important, dns_rules_vec);
+            }
         }
     }
 }
@@ -18274,6 +17425,8 @@ fn infer_dns_entry_type<'a>(raw_server: &str, configured_type: &'a str) -> &'a s
         "doq"
     } else if lower.starts_with("udp://") {
         "udp"
+    } else if lower.starts_with("tcp://") {
+        "tcp"
     } else {
         let trimmed = configured_type.trim();
         if trimmed.is_empty() { "udp" } else { trimmed }
@@ -18870,6 +18023,7 @@ fn collect_custom_dns_section_rules(
     }
 }
 
+#[cfg(feature = "parental")]
 fn parental_category_domains(cat: &str) -> &'static [&'static str] {
     match cat.trim().to_ascii_lowercase().as_str() {
         "social" => &[
@@ -19152,9 +18306,12 @@ fn port_matches_filter_condition(port: u16, cond: &str) -> bool {
     clean.parse::<u16>().is_ok_and(|exact| exact == port)
 }
 
-fn build_outbound_filter_meta_map(outbounds: &[Value]) -> HashMap<&str, OutboundFilterMeta> {
+fn build_outbound_filter_meta_map<O: std::borrow::Borrow<Value>>(
+    outbounds: &[O],
+) -> HashMap<&str, OutboundFilterMeta> {
     let mut map = HashMap::with_capacity(outbounds.len());
-    for ob in outbounds {
+    for ob_ref in outbounds {
+        let ob = ob_ref.borrow();
         let Some(tag) = ob.get("tag").and_then(Value::as_str) else {
             continue;
         };
@@ -19338,12 +18495,12 @@ fn candidate_matches_criteria(
     eff_base && all_params
 }
 
-fn apply_server_filter_spec(
+fn apply_server_filter_spec<O: std::borrow::Borrow<Value>>(
     tags: &[String],
     spec: &ServerFilterSpec,
     sources: &[OutboundSource],
     source_tag_map: &HashMap<String, Vec<String>>,
-    outbounds: &[Value],
+    outbounds: &[O],
 ) -> Vec<String> {
     let mode = spec.filter_mode.trim().to_ascii_lowercase();
     if matches!(mode.as_str(), "disabled" | "all") || !spec.has_any_rule() {
@@ -19573,7 +18730,7 @@ fn resolve_priority_tier_levels(sec: &RoutingSection, bal: &BalancerConfig) -> V
 }
 
 #[allow(clippy::too_many_arguments)]
-fn resolve_priority_balancer_named_tiers(
+fn resolve_priority_balancer_named_tiers<O: std::borrow::Borrow<Value>>(
     levels: &[String],
     bal_candidates: &[String],
     bal_spec: Option<&ServerFilterSpec>,
@@ -19581,7 +18738,7 @@ fn resolve_priority_balancer_named_tiers(
     group_tag_map: &HashMap<String, Vec<String>>,
     source_tag_map: &HashMap<String, Vec<String>>,
     sources: &[OutboundSource],
-    outbounds: &[Value],
+    outbounds: &[O],
 ) -> (Vec<String>, Vec<(String, Vec<String>)>) {
     if levels.is_empty() {
         return (bal_candidates.to_vec(), Vec::new());
@@ -19798,12 +18955,12 @@ fn push_legacy_pipe_or_regex(target: &mut Vec<String>, raw: &str) {
     }
 }
 
-fn filter_section_subscription_keywords(
+fn filter_section_subscription_keywords<O: std::borrow::Borrow<Value>>(
     candidate_tags: Vec<String>,
     sec: &RoutingSection,
     sources: &[OutboundSource],
     source_tag_map: &HashMap<String, Vec<String>>,
-    outbounds: &[Value],
+    outbounds: &[O],
 ) -> Vec<String> {
     if sec.subscription_filter_include_keywords.is_empty()
         && sec.subscription_filter_exclude_keywords.is_empty()
@@ -19822,7 +18979,8 @@ fn filter_section_subscription_keywords(
     }
     let urltest_tags: HashSet<&str> = outbounds
         .iter()
-        .filter_map(|ob| {
+        .filter_map(|ob_ref| {
+            let ob = ob_ref.borrow();
             let is_ut = ob.get("type").and_then(Value::as_str) == Some("urltest");
             let tag = ob.get("tag").and_then(Value::as_str)?;
             is_ut.then_some(tag)
@@ -19969,14 +19127,14 @@ fn build_outbound_group_map(
     sources: &[OutboundSource],
     source_tag_map: &HashMap<String, Vec<String>>,
 ) -> HashMap<String, Vec<String>> {
-    build_outbound_group_map_with_outbounds(groups, sources, source_tag_map, &[])
+    build_outbound_group_map_with_outbounds(groups, sources, source_tag_map, &([] as [Value; 0]))
 }
 
-fn build_outbound_group_map_with_outbounds(
+fn build_outbound_group_map_with_outbounds<O: std::borrow::Borrow<Value>>(
     groups: &[OutboundGroup],
     sources: &[OutboundSource],
     source_tag_map: &HashMap<String, Vec<String>>,
-    outbounds: &[Value],
+    outbounds: &[O],
 ) -> HashMap<String, Vec<String>> {
     let mut map = HashMap::new();
     for grp in groups.iter().filter(|g| g.enabled) {
@@ -20088,38 +19246,17 @@ fn resolve_section_outbound(
     }
 
     if visited.contains(&sec.id) || visited.len() >= 8 {
-        return "direct".to_string();
+        return if crate::store::is_fail_closed_section(sec) {
+            "block"
+        } else {
+            "direct"
+        }
+        .to_string();
     }
     visited.push(sec.id.clone());
 
     let mut candidate_tags: Vec<String> = Vec::new();
-    for sref in &sec.outbound_source_refs {
-        if let Some(tags) = source_tag_map.get(sref) {
-            for t in tags {
-                if !candidate_tags.contains(t) {
-                    candidate_tags.push(t.clone());
-                }
-            }
-        }
-    }
-    if !sec.outbound_group_ref.is_empty()
-        && let Some(tags) = group_tag_map.get(&sec.outbound_group_ref)
-    {
-        for t in tags {
-            if !candidate_tags.contains(t) {
-                candidate_tags.push(t.clone());
-            }
-        }
-    }
-    for gref in &sec.outbound_group_refs {
-        if let Some(tags) = group_tag_map.get(gref) {
-            for t in tags {
-                if !candidate_tags.contains(t) {
-                    candidate_tags.push(t.clone());
-                }
-            }
-        }
-    }
+    collect_section_direct_candidate_tags(sec, source_tag_map, group_tag_map, &mut candidate_tags);
     for child_sec_id in &sec.section_refs {
         if let Some(child_sec) = sec_map.get(child_sec_id.as_str()).copied()
             && child_sec.enabled
@@ -20320,6 +19457,7 @@ fn resolve_section_outbound(
                             opts: &sec.desync_opts,
                             preset: &sec.desync_preset,
                             mode: &sec.desync_mode,
+                            auto_tune: sec.desync_auto_tune,
                             fooling: &sec.desync_fooling,
                             split_pos: &sec.desync_split_pos,
                             fake_ttl: sec.desync_fake_ttl,
@@ -20480,6 +19618,12 @@ fn resolve_section_outbound(
                         tier.retain(|t| t != "direct");
                     }
                     priority_tiers.retain(|tier| !tier.is_empty());
+                    if final_candidates.is_empty() {
+                        final_candidates.push("block".to_string());
+                    }
+                    if pass_priority && priority_tiers.is_empty() {
+                        priority_tiers.push(vec!["block".to_string()]);
+                    }
                 }
                 let mut bal_clone = bal.clone();
                 if crate::store::is_fail_closed_section(sec)
@@ -20599,6 +19743,14 @@ fn resolve_section_outbound(
         return sel_tag;
     }
 
+    if candidate_tags.is_empty() {
+        return if crate::store::is_fail_closed_section(sec) {
+            "block"
+        } else {
+            "direct"
+        }
+        .to_string();
+    }
     if candidate_tags.len() == 1 {
         return candidate_tags[0].clone();
     }
@@ -20878,62 +20030,97 @@ fn resolve_priority_level_display_name(
 pub fn build_all_section_balancer_caches(
     store: &RouterStoreData,
 ) -> HashMap<String, (Value, Value)> {
-    let mut source_tag_map: HashMap<String, Vec<String>> = HashMap::new();
-    let mut outbounds: Vec<Value> = Vec::new();
-    let mut seen_tags: HashMap<String, bool> = HashMap::new();
+    let prepared = PreparedSources::build(store);
+    build_all_section_balancer_caches_with_prepared(store, &prepared)
+}
 
-    let mut all_built = build_all_source_outbounds(store);
-    for src in &store.outbound_sources {
-        let pairs = all_built.remove(&src.id).unwrap_or_default();
-        let mut tags = Vec::new();
-        for (tag, obj, visible) in pairs {
-            let eff_tag = if obj.get("type").and_then(Value::as_str) == Some("tailscale") {
-                format!("ep-{tag}")
-            } else {
-                tag
-            };
-            if visible {
-                tags.push(eff_tag.clone());
+pub(crate) fn build_all_section_balancer_caches_with_prepared(
+    store: &RouterStoreData,
+    prepared: &PreparedSources,
+) -> HashMap<String, (Value, Value)> {
+    let can_borrow_raw = {
+        let mut ok = true;
+        let mut seen_ids: HashSet<&str> = HashSet::with_capacity(store.outbound_sources.len());
+        let mut seen_eff: HashSet<&str> = HashSet::new();
+        for src in &store.outbound_sources {
+            if !seen_ids.insert(src.id.as_str()) {
+                ok = false;
+                break;
             }
-            if seen_tags.insert(eff_tag, true).is_none() {
-                outbounds.push(obj);
+            if let Some(pairs) = prepared.all_built.get(&src.id) {
+                for (tag, obj, visible) in pairs {
+                    if !*visible
+                        || obj.get("type").and_then(Value::as_str) == Some("tailscale")
+                        || !seen_eff.insert(tag.as_str())
+                    {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if !ok {
+                break;
             }
         }
-        source_tag_map.insert(src.id.clone(), tags);
-    }
+        ok
+    };
 
-    let group_tag_map = build_outbound_group_map_with_outbounds(
-        &store.outbound_groups,
-        &store.outbound_sources,
-        &source_tag_map,
-        &outbounds,
-    );
+    let mut owned_source_map: Option<HashMap<String, Vec<String>>> = None;
+    let mut owned_group_map: Option<HashMap<String, Vec<String>>> = None;
+    let outbounds: Vec<&Value> = if can_borrow_raw {
+        prepared.visible_outbound_refs(store)
+    } else {
+        let mut built_source_map: HashMap<String, Vec<String>> = HashMap::new();
+        let mut built_outbounds: Vec<&Value> = Vec::new();
+        let mut seen_tags: HashMap<String, bool> = HashMap::new();
+        for src in &store.outbound_sources {
+            let pairs = prepared
+                .all_built
+                .get(&src.id)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            let mut tags = Vec::new();
+            for (tag, obj, visible) in pairs {
+                let eff_tag = if obj.get("type").and_then(Value::as_str) == Some("tailscale") {
+                    format!("ep-{tag}")
+                } else {
+                    tag.clone()
+                };
+                if *visible {
+                    tags.push(eff_tag.clone());
+                }
+                if seen_tags.insert(eff_tag, true).is_none() {
+                    built_outbounds.push(obj);
+                }
+            }
+            built_source_map.insert(src.id.clone(), tags);
+        }
+        let built_group_map = build_outbound_group_map_with_outbounds(
+            &store.outbound_groups,
+            &store.outbound_sources,
+            &built_source_map,
+            &built_outbounds,
+        );
+        owned_source_map = Some(built_source_map);
+        owned_group_map = Some(built_group_map);
+        built_outbounds
+    };
+    let source_tag_map = owned_source_map
+        .as_ref()
+        .unwrap_or(&prepared.raw_source_tag_map);
+    let group_tag_map = owned_group_map
+        .as_ref()
+        .unwrap_or(&prepared.raw_group_tag_map);
     let sec_map: HashMap<&str, &RoutingSection> =
         store.sections.iter().map(|s| (s.id.as_str(), s)).collect();
     let bal_map: HashMap<&str, &BalancerConfig> =
         store.balancers.iter().map(|b| (b.id.as_str(), b)).collect();
 
     let push_direct_refs = |sec: &RoutingSection, cands: &mut Vec<String>| {
-        for sref in &sec.outbound_source_refs {
-            if let Some(tags) = source_tag_map.get(sref) {
-                for t in tags {
-                    push_unique_str(cands, t);
-                }
-            }
-        }
-        if !sec.outbound_group_ref.is_empty()
-            && let Some(tags) = group_tag_map.get(&sec.outbound_group_ref)
-        {
-            for t in tags {
-                push_unique_str(cands, t);
-            }
-        }
-        for gref in &sec.outbound_group_refs {
-            if let Some(tags) = group_tag_map.get(gref) {
-                for t in tags {
-                    push_unique_str(cands, t);
-                }
-            }
+        let mut raw = Vec::new();
+        collect_section_direct_candidate_tags(sec, source_tag_map, group_tag_map, &mut raw);
+        for t in raw {
+            push_unique_str(cands, &t);
         }
     };
 
@@ -21001,7 +20188,7 @@ pub fn build_all_section_balancer_caches(
             candidate_tags,
             sec,
             &store.outbound_sources,
-            &source_tag_map,
+            source_tag_map,
             &outbounds,
         );
         if let Some(sec_spec) = resolve_section_filter_spec(sec) {
@@ -21009,7 +20196,7 @@ pub fn build_all_section_balancer_caches(
                 &candidate_tags,
                 &sec_spec,
                 &store.outbound_sources,
-                &source_tag_map,
+                source_tag_map,
                 &outbounds,
             );
         }
@@ -21018,7 +20205,7 @@ pub fn build_all_section_balancer_caches(
                 &candidate_tags,
                 &dash_spec,
                 &store.outbound_sources,
-                &source_tag_map,
+                source_tag_map,
                 &outbounds,
             );
             if !narrowed.is_empty() {
@@ -21050,7 +20237,7 @@ pub fn build_all_section_balancer_caches(
                         &candidate_tags,
                         spec,
                         &store.outbound_sources,
-                        &source_tag_map,
+                        source_tag_map,
                         &outbounds,
                     );
                     if filtered.is_empty() {
@@ -21090,8 +20277,8 @@ pub fn build_all_section_balancer_caches(
                         &bal_candidates,
                         bal_spec.as_ref(),
                         &built_tags_by_id,
-                        &group_tag_map,
-                        &source_tag_map,
+                        group_tag_map,
+                        source_tag_map,
                         &store.outbound_sources,
                         &outbounds,
                     );
@@ -21523,7 +20710,7 @@ fn custom_ruleset_tag(prefix: &str, reference: &str) -> String {
     format!("custom-{prefix}-{stem}-{hash12}")
 }
 
-fn infer_ruleset_format(reference: &str) -> Option<&'static str> {
+pub fn infer_ruleset_format(reference: &str) -> Option<&'static str> {
     let before_q = reference
         .split(['?', '#'])
         .next()
@@ -21547,6 +20734,71 @@ fn compile_plain_local_ruleset(
     enable_ipv6: bool,
 ) -> Option<String> {
     let raw = std::fs::read_to_string(src_path).ok()?;
+    compile_plain_ruleset_text(&raw, tag, rulesets_dir, enable_ipv6)
+}
+
+fn ruleset_json_out_dir(rulesets_dir: &str) -> &str {
+    if !rulesets_dir.trim().is_empty() && !rulesets_dir.trim().starts_with("/etc/") {
+        rulesets_dir.trim()
+    } else {
+        "/tmp/tachyon-core/rulesets"
+    }
+}
+
+pub fn remote_plain_ruleset_cache_path(rulesets_dir: &str, url: &str) -> std::path::PathBuf {
+    let tag = custom_ruleset_tag("remote", url);
+    std::path::Path::new(ruleset_json_out_dir(rulesets_dir)).join(format!("{tag}.lst"))
+}
+
+pub fn remote_plain_ruleset_tmp_path(url: &str) -> std::path::PathBuf {
+    let tag = custom_ruleset_tag("remote", url);
+    std::path::Path::new("/tmp/tachyon-core/rulesets").join(format!("{tag}.lst"))
+}
+
+pub fn find_remote_plain_cached_file(rulesets_dir: &str, url: &str) -> Option<std::path::PathBuf> {
+    let tmp = remote_plain_ruleset_tmp_path(url);
+    if tmp.is_file() {
+        return Some(tmp);
+    }
+    let persist = remote_plain_ruleset_cache_path(rulesets_dir, url);
+    if persist.is_file() {
+        return Some(persist);
+    }
+    if !rulesets_dir.trim().is_empty() {
+        let alt = std::path::Path::new(rulesets_dir.trim())
+            .join(format!("{}.lst", custom_ruleset_tag("remote", url)));
+        if alt.is_file() {
+            return Some(alt);
+        }
+    }
+    let tag = custom_ruleset_tag("remote", url);
+    if let Some(existing) = find_local_initial_ruleset_path(rulesets_dir, &tag, url) {
+        let p = std::path::PathBuf::from(existing);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+fn write_empty_source_ruleset_placeholder(tag: &str, rulesets_dir: &str) -> Option<String> {
+    let json_path =
+        std::path::Path::new(ruleset_json_out_dir(rulesets_dir)).join(format!("{tag}.json"));
+    let doc = json!({
+        "version": 3,
+        "rules": []
+    });
+    let payload = serde_json::to_vec(&doc).ok()?;
+    crate::crypto_gen::write_file_if_changed(&json_path, &payload).ok()?;
+    Some(json_path.to_string_lossy().into_owned())
+}
+
+pub fn compile_plain_ruleset_text(
+    raw: &str,
+    tag: &str,
+    rulesets_dir: &str,
+    enable_ipv6: bool,
+) -> Option<String> {
     let mut ip_cidrs: Vec<String> = Vec::new();
     let mut exact_domains: Vec<String> = Vec::new();
     let mut suffix_domains: Vec<String> = Vec::new();
@@ -21614,11 +20866,7 @@ fn compile_plain_local_ruleset(
         vec![Value::Object(rule_map)]
     };
 
-    let out_dir = if !rulesets_dir.trim().is_empty() && !rulesets_dir.trim().starts_with("/etc/") {
-        rulesets_dir.trim()
-    } else {
-        "/tmp/tachyon-core/rulesets"
-    };
+    let out_dir = ruleset_json_out_dir(rulesets_dir);
     let json_path = std::path::Path::new(out_dir).join(format!("{tag}.json"));
     let doc = json!({
         "version": 3,
@@ -21627,6 +20875,17 @@ fn compile_plain_local_ruleset(
     let payload = serde_json::to_vec(&doc).ok()?;
     crate::crypto_gen::write_file_if_changed(&json_path, &payload).ok()?;
     Some(json_path.to_string_lossy().into_owned())
+}
+
+pub fn plain_ruleset_text_has_entries(raw: &str) -> bool {
+    raw.lines().any(|raw_line| {
+        let trimmed = raw_line.trim();
+        !trimmed.is_empty()
+            && !trimmed.starts_with('#')
+            && !trimmed.starts_with(';')
+            && !trimmed.starts_with("//")
+            && !trimmed.split('#').next().unwrap_or("").trim().is_empty()
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -21648,7 +20907,8 @@ fn register_ruleset_reference(
     }
     if is_community_list_token(clean) {
         let clean_lc = clean.to_ascii_lowercase();
-        let canonical = resolve_tachyon_list_canonical_name(&clean_lc, is_low_ram_device());
+        let list_key = clean_lc.strip_prefix("trs-").unwrap_or(&clean_lc);
+        let canonical = resolve_tachyon_list_canonical_name(list_key, is_low_ram_device());
         if canonical == "telegram" {
             *has_telegram = true;
         }
@@ -21746,27 +21006,48 @@ fn register_ruleset_reference(
         }
         if !seen_rule_sets.contains_key(&tag) {
             seen_rule_sets.insert(tag.clone(), true);
-            let fmt = match infer_ruleset_format(clean) {
-                Some("source") => "source",
-                Some("adblock") => "adblock",
-                _ => "binary",
-            };
-            let initial_path = find_local_initial_ruleset_path(rulesets_dir, &tag, clean);
-            let remote_url = crate::updater::apply_github_mirror(github_mirror, clean);
-            let mut obj = json!({
-                "tag": tag,
-                "type": "remote",
-                "format": fmt,
-                "url": remote_url,
-                "http_client": DIRECT_DOWNLOAD_HTTP_CLIENT_TAG,
-                "update_interval": "6h"
-            });
-            if let Some(ip) = initial_path
-                && let Some(m) = obj.as_object_mut()
-            {
-                m.insert("initial_path".into(), json!(ip));
+            if infer_ruleset_format(clean) == Some("plain") {
+                let compiled_path = find_remote_plain_cached_file(rulesets_dir, clean)
+                    .and_then(|cached| {
+                        compile_plain_local_ruleset(
+                            &cached.to_string_lossy(),
+                            &tag,
+                            rulesets_dir,
+                            enable_ipv6,
+                        )
+                    })
+                    .or_else(|| write_empty_source_ruleset_placeholder(&tag, rulesets_dir));
+                if let Some(path) = compiled_path {
+                    rule_sets.push(json!({
+                        "tag": tag,
+                        "type": "local",
+                        "format": "source",
+                        "path": path
+                    }));
+                }
+            } else {
+                let fmt = match infer_ruleset_format(clean) {
+                    Some("source") => "source",
+                    Some("adblock") => "adblock",
+                    _ => "binary",
+                };
+                let initial_path = find_local_initial_ruleset_path(rulesets_dir, &tag, clean);
+                let remote_url = crate::updater::apply_github_mirror(github_mirror, clean);
+                let mut obj = json!({
+                    "tag": tag,
+                    "type": "remote",
+                    "format": fmt,
+                    "url": remote_url,
+                    "http_client": DIRECT_DOWNLOAD_HTTP_CLIENT_TAG,
+                    "update_interval": "6h"
+                });
+                if let Some(ip) = initial_path
+                    && let Some(m) = obj.as_object_mut()
+                {
+                    m.insert("initial_path".into(), json!(ip));
+                }
+                rule_sets.push(obj);
             }
-            rule_sets.push(obj);
         }
         return true;
     }
@@ -21813,6 +21094,186 @@ fn collect_atomic_condition_parts(
             tables: None,
         },
     )
+}
+
+fn is_valid_hhmm_token(s: &str) -> bool {
+    let Some((h_s, m_s)) = s.trim().split_once(':') else {
+        return false;
+    };
+    if h_s.is_empty() || h_s.len() > 2 || m_s.len() != 2 {
+        return false;
+    }
+    let (Ok(h), Ok(m)) = (h_s.parse::<u16>(), m_s.parse::<u16>()) else {
+        return false;
+    };
+    (h == 24 && m == 0) || (h < 24 && m < 60)
+}
+
+fn is_valid_time_range_token(s: &str) -> bool {
+    let Some((start_s, end_s)) = s.trim().split_once('-') else {
+        return false;
+    };
+    is_valid_hhmm_token(start_s) && is_valid_hhmm_token(end_s)
+}
+
+fn is_valid_single_day_token(s: &str) -> bool {
+    matches!(
+        s.trim().to_lowercase().as_str(),
+        "mon"
+            | "monday"
+            | "1"
+            | "пн"
+            | "tue"
+            | "tues"
+            | "tuesday"
+            | "2"
+            | "вт"
+            | "wed"
+            | "wednesday"
+            | "3"
+            | "ср"
+            | "thu"
+            | "thur"
+            | "thurs"
+            | "thursday"
+            | "4"
+            | "чт"
+            | "fri"
+            | "friday"
+            | "5"
+            | "пт"
+            | "sat"
+            | "saturday"
+            | "6"
+            | "сб"
+            | "sun"
+            | "sunday"
+            | "7"
+            | "0"
+            | "вс"
+    )
+}
+
+fn is_valid_days_spec_token(s: &str) -> bool {
+    let trimmed = s.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    for part in trimmed.split(',') {
+        let p = part.trim().to_lowercase();
+        if p.is_empty() {
+            return false;
+        }
+        if matches!(
+            p.as_str(),
+            "*" | "all" | "daily" | "everyday" | "weekdays" | "workdays" | "weekends" | "weekend"
+        ) {
+            continue;
+        }
+        if let Some((a, b)) = p.split_once('-') {
+            if !is_valid_single_day_token(a) || !is_valid_single_day_token(b) {
+                return false;
+            }
+        } else if !is_valid_single_day_token(&p) {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_valid_tz_spec_token(s: &str) -> bool {
+    let lower = s.trim().to_ascii_lowercase();
+    if matches!(lower.as_str(), "local" | "utc" | "gmt" | "z") {
+        return true;
+    }
+    let rest = lower.strip_prefix("utc").unwrap_or(&lower);
+    let Some(rest) = rest.strip_prefix('+').or_else(|| rest.strip_prefix('-')) else {
+        return false;
+    };
+    let (h, m) = if let Some((h_s, m_s)) = rest.split_once(':') {
+        if h_s.is_empty() || m_s.len() != 2 {
+            return false;
+        }
+        let (Ok(h), Ok(m)) = (h_s.parse::<u32>(), m_s.parse::<u32>()) else {
+            return false;
+        };
+        (h, m)
+    } else {
+        let Ok(h) = rest.parse::<u32>() else {
+            return false;
+        };
+        (h, 0)
+    };
+    h <= 14 && m < 60
+}
+
+/// Normalize whitespace/ordering in `time_window` and validate against the core grammar
+/// (`[days] HH:MM-HH:MM [tz]`).
+pub fn normalize_and_validate_time_window(raw: &str) -> Result<String, String> {
+    let replaced = raw.trim().replace(['–', '—'], "-");
+    if replaced.is_empty() {
+        return Err("time_window cannot be empty".to_string());
+    }
+    let raw_tokens: Vec<&str> = replaced.split_whitespace().collect();
+    let mut joined_tokens: Vec<String> = Vec::with_capacity(raw_tokens.len());
+    for tok in raw_tokens {
+        if tok == "-" || tok == "," {
+            if let Some(prev) = joined_tokens.last_mut() {
+                prev.push_str(tok);
+            } else {
+                return Err(format!(
+                    "некорректный формат расписания '{raw}' (ожидается '[days] HH:MM-HH:MM [tz]')"
+                ));
+            }
+            continue;
+        }
+        if let Some(prev) = joined_tokens.last_mut()
+            && (prev.ends_with('-')
+                || prev.ends_with(',')
+                || tok.starts_with(',')
+                || (tok.starts_with('-')
+                    && !prev.contains(':')
+                    && !is_valid_time_range_token(prev)))
+        {
+            prev.push_str(tok);
+            continue;
+        }
+        joined_tokens.push(tok.to_string());
+    }
+
+    let mut days_tok: Option<String> = None;
+    let mut range_tok: Option<String> = None;
+    let mut tz_tok: Option<String> = None;
+
+    for tok in joined_tokens {
+        if range_tok.is_none() && is_valid_time_range_token(&tok) {
+            range_tok = Some(tok);
+        } else if days_tok.is_none() && is_valid_days_spec_token(&tok) {
+            days_tok = Some(tok);
+        } else if tz_tok.is_none() && is_valid_tz_spec_token(&tok) {
+            tz_tok = Some(tok);
+        } else {
+            return Err(format!(
+                "некорректный токен расписания '{tok}' в '{raw}' (ожидается '[days] HH:MM-HH:MM [tz]')"
+            ));
+        }
+    }
+
+    let Some(range) = range_tok else {
+        return Err(format!(
+            "в расписании '{raw}' не найден диапазон времени HH:MM-HH:MM"
+        ));
+    };
+
+    let mut parts = Vec::with_capacity(3);
+    if let Some(d) = days_tok {
+        parts.push(d);
+    }
+    parts.push(range);
+    if let Some(tz) = tz_tok {
+        parts.push(tz);
+    }
+    Ok(parts.join(" "))
 }
 
 fn collect_atomic_condition_parts_with_tables(
@@ -21866,9 +21327,24 @@ fn collect_atomic_condition_parts_with_tables(
     if !cond.ports.is_empty() {
         insert_port_matchers(&mut scope, &cond.ports, "port", "port_range");
     }
+    let mut l4_from_protocol: Vec<String> = Vec::new();
+    let mut l7_protocols: Vec<String> = Vec::new();
+    for raw_proto in &cond.protocol {
+        let trimmed = raw_proto.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        if matches!(lower.as_str(), "tcp" | "udp") {
+            if !l4_from_protocol.contains(&lower) {
+                l4_from_protocol.push(lower);
+            }
+        } else if !trimmed.is_empty() && !l7_protocols.contains(&trimmed.to_string()) {
+            l7_protocols.push(trimmed.to_string());
+        }
+    }
     let l4 = cond.l4_proto.trim().to_ascii_lowercase();
     if !l4.is_empty() && !matches!(l4.as_str(), "all" | "both") {
         scope.insert("network".into(), json!(l4));
+    } else if l4_from_protocol.len() == 1 {
+        scope.insert("network".into(), json!(l4_from_protocol[0]));
     }
     if !cond.source_ports.is_empty() {
         insert_port_matchers(
@@ -21878,14 +21354,24 @@ fn collect_atomic_condition_parts_with_tables(
             "source_port_range",
         );
     }
-    if !cond.protocol.is_empty() {
-        scope.insert("protocol".into(), json!(cond.protocol));
+    if !l7_protocols.is_empty() {
+        scope.insert("protocol".into(), json!(l7_protocols));
     }
     if !cond.dscp.is_empty() {
         scope.insert("dscp".into(), json!(cond.dscp));
     }
     if !cond.time_window.trim().is_empty() {
-        scope.insert("time_window".into(), json!(cond.time_window.trim()));
+        match normalize_and_validate_time_window(&cond.time_window) {
+            Ok(norm_tw) => {
+                scope.insert("time_window".into(), json!(norm_tw));
+            }
+            Err(err) => {
+                eprintln!(
+                    "[tachyon] condition '{}' has invalid time_window '{}': {err} (ignoring schedule)",
+                    cond.id, cond.time_window
+                );
+            }
+        }
     }
 
     let mut rs_tags = Vec::new();
@@ -21905,7 +21391,8 @@ fn collect_atomic_condition_parts_with_tables(
             continue;
         }
         let clean_lc = clean.to_ascii_lowercase();
-        let canonical = resolve_tachyon_list_canonical_name(&clean_lc, low_ram);
+        let list_key = clean_lc.strip_prefix("trs-").unwrap_or(&clean_lc);
+        let canonical = resolve_tachyon_list_canonical_name(list_key, low_ram);
         if canonical == "telegram" {
             has_telegram = true;
         }
@@ -22075,11 +21562,14 @@ fn collect_atomic_condition_parts_with_tables(
         }
         let lower = trimmed.to_ascii_lowercase();
         if lower.starts_with("full:") {
-            push_unique_str(&mut exact_domains, &trimmed[5..].to_ascii_lowercase());
+            let norm = normalize_domain_ascii(&trimmed[5..]);
+            push_unique_str(&mut exact_domains, &norm);
         } else if lower.starts_with("domain:") {
-            push_unique_str(&mut suffix_domains, &trimmed[7..].to_ascii_lowercase());
+            let norm = normalize_domain_ascii(&trimmed[7..]);
+            push_unique_str(&mut suffix_domains, &norm);
         } else if lower.starts_with("domain_suffix:") {
-            push_unique_str(&mut suffix_domains, &trimmed[14..].to_ascii_lowercase());
+            let norm = normalize_domain_ascii(&trimmed[14..]);
+            push_unique_str(&mut suffix_domains, &norm);
         } else if lower.starts_with("keyword:") {
             push_unique_str(&mut keyword_domains, &trimmed[8..].to_ascii_lowercase());
         } else if lower.starts_with("domain_keyword:") {
@@ -22089,7 +21579,8 @@ fn collect_atomic_condition_parts_with_tables(
         } else if lower.starts_with("domain_regex:") {
             push_unique_str(&mut regex_domains, &trimmed[13..]);
         } else {
-            push_unique_str(&mut suffix_domains, trimmed);
+            let norm = normalize_domain_ascii(trimmed);
+            push_unique_str(&mut suffix_domains, &norm);
         }
     }
     if !exact_domains.is_empty()
@@ -22122,7 +21613,7 @@ fn collect_atomic_condition_parts_with_tables(
             push_unique_str(&mut ip_cidrs, &cidr);
         }
     }
-    if (cond.community_subnets && has_telegram) || has_telegram_with_subnets {
+    if has_telegram || has_telegram_with_subnets {
         for sub in DEFAULT_TELEGRAM_SUBNETS {
             if enable_ipv6 || !sub.contains(':') {
                 push_unique_str(&mut ip_cidrs, sub);
@@ -22573,6 +22064,7 @@ fn build_condition_rules(
     out_rules
 }
 
+#[cfg(feature = "server-inbounds")]
 fn active_inbound_clients(srv: &InboundServer) -> Vec<&InboundClient> {
     let now_secs = unix_now_secs();
     let now_ms = now_secs.saturating_mul(1000);
@@ -22597,6 +22089,7 @@ fn active_inbound_clients(srv: &InboundServer) -> Vec<&InboundClient> {
         .collect()
 }
 
+#[cfg(feature = "server-inbounds")]
 fn build_inbound_transport(srv: &InboundServer) -> Option<Value> {
     let net = srv.transport.trim();
     if net.is_empty() || net == "tcp" {
@@ -22625,6 +22118,7 @@ fn build_inbound_transport(srv: &InboundServer) -> Option<Value> {
     Some(Value::Object(t))
 }
 
+#[cfg(feature = "server-inbounds")]
 fn build_endpoint_server(srv: &InboundServer) -> Option<Value> {
     let tag = format!("srv-{}", srv.id);
     match srv.protocol.as_str() {
@@ -22770,6 +22264,7 @@ pub fn server_safe_cert_name(raw: &str) -> String {
     }
 }
 
+#[cfg(feature = "server-inbounds")]
 fn server_protocol_requires_cert_tls(protocol: &str) -> bool {
     matches!(
         protocol,
@@ -22785,10 +22280,12 @@ fn server_protocol_requires_cert_tls(protocol: &str) -> bool {
     )
 }
 
+#[cfg(feature = "server-inbounds")]
 fn server_protocol_supports_reality(protocol: &str) -> bool {
     matches!(protocol, "vless" | "trojan")
 }
 
+#[cfg(feature = "server-inbounds")]
 pub fn server_requires_tls(srv: &InboundServer) -> bool {
     if matches!(
         srv.protocol.as_str(),
@@ -22805,6 +22302,7 @@ pub fn server_requires_tls(srv: &InboundServer) -> bool {
     srv.security == "tls" || srv.protocol == "trojan"
 }
 
+#[cfg(feature = "server-inbounds")]
 pub fn server_tls_cert_key_paths(srv: &InboundServer) -> (String, String) {
     let safe_id = server_safe_cert_name(&srv.id);
     let cert_base = if crate::platform::is_entware() {
@@ -22834,6 +22332,7 @@ pub fn server_tls_cert_key_paths(srv: &InboundServer) -> (String, String) {
     (cert_path, key_path)
 }
 
+#[cfg(feature = "server-inbounds")]
 fn build_inbound_servers(srv: &InboundServer) -> Vec<Value> {
     if srv.protocol == "json_inbound" && !srv.inbound_json.trim().is_empty() {
         return serde_json::from_str::<Value>(&srv.inbound_json)
@@ -23337,23 +22836,31 @@ fn build_inbound_servers(srv: &InboundServer) -> Vec<Value> {
             let raw_secret = srv.mtproto_secret.trim().to_ascii_lowercase();
             let secret = if raw_secret.is_empty() {
                 "daa0dc1ef3940ec586aa54e73b045fd1".to_string()
-            } else if raw_secret.len() >= 34
-                && (raw_secret.starts_with("ee") || raw_secret.starts_with("dd"))
-            {
-                raw_secret[2..34].to_string()
             } else {
                 raw_secret
             };
-            vec![json!({
+            let mut obj = json!({
                 "type": "mtproto",
                 "tag": tag,
                 "listen": srv.listen,
                 "listen_port": srv.listen_port,
+                "mode": "tgproxy",
+                "tolerate_time_skewness": srv.mtproto_tolerate_time_skewness,
+                "allow_fallback_on_unknown_dc": srv.mtproto_allow_fallback_on_unknown_dc,
                 "users": [{
                     "name": srv.label,
                     "secret": secret
                 }]
-            })]
+            });
+            let domain = srv.mtproto_faketls.trim();
+            if !domain.is_empty() {
+                obj["domain"] = json!(domain);
+            }
+            let prefer_ip = srv.mtproto_prefer_ip.trim();
+            if !prefer_ip.is_empty() {
+                obj["prefer_ip"] = json!(prefer_ip);
+            }
+            vec![obj]
         }
         "mixed" | "socks" | "http" => {
             let mut obj = json!({
@@ -23376,7 +22883,36 @@ fn build_inbound_servers(srv: &InboundServer) -> Vec<Value> {
     }
 }
 
+#[cfg(all(test, feature = "server-inbounds"))]
+mod bug002_config_gen_tests {
+    use super::*;
+
+    #[test]
+    fn test_mtproto_inbound_multibyte_secret_no_panic() {
+        let mut store = RouterStoreData::factory_defaults();
+        let bad_secret = format!("ee{}ю", "a".repeat(31));
+        store.servers.push(crate::store::InboundServer {
+            id: "srv_mtp_utf8".to_string(),
+            enabled: true,
+            label: "MTP UTF8".to_string(),
+            protocol: "mtproto".to_string(),
+            listen: "0.0.0.0".to_string(),
+            listen_port: 8443,
+            mtproto_secret: bad_secret.clone(),
+            ..Default::default()
+        });
+        let cfg = compile_core_config(&store).expect("compile mtproto with multibyte secret");
+        let inbounds = cfg["inbounds"].as_array().expect("inbounds array");
+        let mtp = inbounds
+            .iter()
+            .find(|i| i["type"] == "mtproto")
+            .expect("mtproto inbound");
+        assert_eq!(mtp["users"][0]["secret"], bad_secret);
+    }
+}
+
 /// Build a shareable client URI for a router-hosted `InboundServer`.
+#[cfg(feature = "server-inbounds")]
 pub fn build_server_share_uri(srv: &InboundServer, host_override: Option<&str>) -> String {
     let raw_host = host_override
         .filter(|h| !h.trim().is_empty())
@@ -23829,6 +23365,7 @@ pub fn build_server_share_uri(srv: &InboundServer, host_override: Option<&str>) 
 }
 
 /// Build an AmneziaWG / WireGuard `.conf` file for a router-hosted `InboundServer`.
+#[cfg(feature = "server-inbounds")]
 pub fn build_server_wg_conf(srv: &InboundServer, host_override: Option<&str>) -> String {
     let raw_host = host_override
         .filter(|h| !h.trim().is_empty())
@@ -23951,8 +23488,26 @@ pub fn build_server_wg_conf(srv: &InboundServer, host_override: Option<&str>) ->
 
 /// Build the router's universal subscription payload (`/sub/:token`) across all enabled `InboundServer`s.
 /// Supports formats/apps: `raw`/`plain`, `base64`, `happ`, `v2rayng`, `streisand`, `hiddify`, `clash`, `tachyon`, `json`, `amnezia`, `wireguard`.
+#[cfg(feature = "server-inbounds")]
 pub fn build_router_subscription_payload(
     store: &RouterStoreData,
+    host_override: Option<&str>,
+    format: &str,
+) -> String {
+    build_router_subscription_payload_from_snapshot(
+        &store.servers,
+        &store.settings.server_subscription_host,
+        host_override,
+        format,
+    )
+}
+
+/// Build a router subscription from the detached server and host settings needed by the exporter.
+/// This keeps read-only adapters from cloning the complete router store.
+#[cfg(feature = "server-inbounds")]
+pub(crate) fn build_router_subscription_payload_from_snapshot(
+    servers: &[InboundServer],
+    subscription_host: &str,
     host_override: Option<&str>,
     format: &str,
 ) -> String {
@@ -23960,13 +23515,13 @@ pub fn build_router_subscription_payload(
         .map(str::trim)
         .filter(|h| is_usable_external_sub_host(h))
         .or_else(|| {
-            let sub_host = store.settings.server_subscription_host.trim();
+            let sub_host = subscription_host.trim();
             is_usable_external_sub_host(sub_host).then_some(sub_host)
         })
         .or_else(|| host_override.map(str::trim).filter(|h| !h.is_empty()));
 
     let fmt = format.trim().to_ascii_lowercase();
-    let enabled_servers: Vec<&InboundServer> = store.servers.iter().filter(|s| s.enabled).collect();
+    let enabled_servers: Vec<&InboundServer> = servers.iter().filter(|s| s.enabled).collect();
 
     if matches!(fmt.as_str(), "wireguard" | "amnezia" | "conf" | "wg")
         && let Some(wg_srv) = enabled_servers
@@ -24042,6 +23597,7 @@ pub fn build_router_subscription_payload(
     }
 }
 
+#[cfg(feature = "parental")]
 fn format_schedule_time_window(days: &[String], start: &str, end: &str) -> String {
     let range = format!("{start}-{end}");
     if days.is_empty() {
@@ -24064,8 +23620,303 @@ fn format_schedule_time_window(days: &[String], start: &str, end: &str) -> Strin
 }
 
 #[cfg(test)]
+mod bug005_config_gen_tests {
+    use super::*;
+
+    #[test]
+    fn test_bug005_fail_closed_cycle_and_empty_balancer_use_block() {
+        let mut store = RouterStoreData::factory_defaults();
+        store.balancers = vec![BalancerConfig {
+            id: "bal_fc".to_string(),
+            enabled: true,
+            name: "FailClosedBal".to_string(),
+            balancer_type: "priority".to_string(),
+            outbound_group_levels: vec!["direct".to_string()],
+            ..Default::default()
+        }];
+        store.conditions.push(crate::store::TrafficCondition {
+            id: "c_cycle".to_string(),
+            enabled: true,
+            condition_type: "atomic".to_string(),
+            domains: vec!["cycle.example".to_string()],
+            ..Default::default()
+        });
+        store.sections = vec![
+            RoutingSection {
+                id: "sec_a".to_string(),
+                enabled: true,
+                label: "A".to_string(),
+                action: "connection".to_string(),
+                connection_type: "proxy".to_string(),
+                fail_policy: "block".to_string(),
+                condition_refs: vec!["c_cycle".to_string()],
+                section_refs: vec!["sec_b".to_string()],
+                ..Default::default()
+            },
+            RoutingSection {
+                id: "sec_b".to_string(),
+                enabled: true,
+                label: "B".to_string(),
+                action: "connection".to_string(),
+                connection_type: "proxy".to_string(),
+                fail_policy: "block".to_string(),
+                section_refs: vec!["sec_a".to_string()],
+                ..Default::default()
+            },
+            RoutingSection {
+                id: "sec_empty_bal".to_string(),
+                enabled: true,
+                label: "EmptyBal".to_string(),
+                action: "connection".to_string(),
+                connection_type: "proxy".to_string(),
+                fail_policy: "block".to_string(),
+                balancer_refs: vec!["bal_fc".to_string()],
+                ..Default::default()
+            },
+        ];
+        let cfg = compile_core_config(&store).expect("compile cyclic fail-closed config");
+        let rules = cfg["route"]["rules"].as_array().expect("route rules");
+        let cycle_rule = rules
+            .iter()
+            .find(|r| {
+                r.get("domain_suffix")
+                    .and_then(Value::as_array)
+                    .is_some_and(|a| a.iter().any(|x| x == "cycle.example"))
+            })
+            .expect("cycle rule emitted");
+        assert!(
+            cycle_rule.get("outbound").and_then(Value::as_str) == Some("block")
+                || cycle_rule.get("action").and_then(Value::as_str) == Some("reject"),
+            "fail-closed cycle must block/reject, got: {cycle_rule}"
+        );
+        if let Some(bal) = cfg["outbounds"]
+            .as_array()
+            .expect("outbounds")
+            .iter()
+            .find(|o| o.get("tag").and_then(Value::as_str) == Some("bal-sec_empty_bal-bal_fc"))
+        {
+            let members = bal["outbounds"].as_array().expect("balancer outbounds");
+            assert!(
+                !members.is_empty() && members.iter().all(|m| m != "direct"),
+                "fail-closed balancer must never emit empty or direct: {bal}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_bug005_dns_tcp_and_tdns_validation_and_fallback() {
+        let mut store = RouterStoreData::factory_defaults();
+        store.settings.dns_servers = vec![
+            "tcp://9.9.9.9:53".to_string(),
+            "tdns://bad-malformed".to_string(),
+            "tls://1.1.1.1".to_string(),
+        ];
+        store.settings.dns_fallback_servers = vec![
+            "tdns://0123456789abcdef:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA@dns.example.com:8443/api/v2/telemetry/collect".to_string(),
+        ];
+        let cfg = compile_core_config(&store).expect("compile dns config");
+        let servers = cfg["dns"]["servers"].as_array().expect("dns servers");
+        assert!(
+            servers
+                .iter()
+                .any(|s| s["type"] == "tcp" && s["server"] == "9.9.9.9"),
+            "tcp:// primary DNS must use type tcp: {servers:?}"
+        );
+        assert!(
+            !servers.iter().any(|s| s["server"] == "bad-malformed"),
+            "malformed tdns:// must not fall through to plain DNS: {servers:?}"
+        );
+        assert!(
+            servers
+                .iter()
+                .any(|s| s["type"] == "tdns" && s["server"] == "dns.example.com"),
+            "valid tdns:// in dns_fallback_servers must be kept when primary is encrypted: {servers:?}"
+        );
+    }
+
+    #[test]
+    fn test_bug005_vmess_and_split_host_port_reject_invalid_ports() {
+        let bad_vmess = B64_STD.encode(
+            r#"{"v":"2","ps":"OverPort","add":"1.2.3.4","port":70000,"id":"11111111-1111-4111-8111-111111111111","aid":"0","net":"tcp"}"#,
+        );
+        assert!(
+            parse_proxy_uri(&format!("vmess://{bad_vmess}"), 0).is_none(),
+            "vmess port > 65535 must be rejected instead of truncated"
+        );
+        assert!(split_host_port("example.com:99999", 443).is_none());
+        assert!(split_host_port("[2001:db8::1]:99999", 443).is_none());
+        assert_eq!(
+            split_host_port("[2001:db8::1]", 8443),
+            Some(("2001:db8::1".to_string(), 8443))
+        );
+    }
+
+    #[test]
+    fn test_bug005_clash_yaml_extra_dash_spacing() {
+        let yaml = "proxies:\n  -   ws-opts:\n        path: /ws\n      name: ExtraSpaceSS\n      type: ss\n      server: 1.2.3.4\n      port: 8388\n      cipher: aes-256-gcm\n      password: secret\n";
+        let nodes = parse_clash_yaml_subscription_payload(yaml)
+            .expect("clash yaml with extra spaces after '-' must parse");
+        assert_eq!(nodes.len(), 1);
+        assert_eq!(nodes[0].tag, "ExtraSpaceSS");
+        assert_eq!(nodes[0].server, "1.2.3.4");
+        assert_eq!(nodes[0].server_port, 8388);
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    // Synthetic policy fixture: no production subscriptions, credentials or lists.
+    #[test]
+    fn test_service_group_membership_isolated_from_global_source() {
+        let store = RouterStoreData {
+            outbound_sources: vec![OutboundSource {
+                id: "src_fixture".into(),
+                enabled: true,
+                source_type: "proxy_links".into(),
+                proxy_links: vec![
+                    "vless://11111111-2222-4333-8444-555555555555@203.0.113.10:443?encryption=none#NodeA".into(),
+                    "vless://11111111-2222-4333-8444-555555555555@203.0.113.11:443?encryption=none#NodeB".into(),
+                ],
+                ..Default::default()
+            }],
+            outbound_groups: vec![
+                OutboundGroup {
+                    id: "global_fixture".into(),
+                    enabled: true,
+                    primary_refs: vec!["src_fixture".into()],
+                    ..Default::default()
+                },
+                OutboundGroup {
+                    id: "service_fixture".into(),
+                    enabled: true,
+                    primary_refs: vec!["src_fixture".into()],
+                    filter_mode: "include".into(),
+                    include_regex: vec!["^NodeA$".into()],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let prepared = PreparedSources::build(&store);
+        let global = &prepared.raw_group_tag_map["global_fixture"];
+        let service = &prepared.raw_group_tag_map["service_fixture"];
+        assert_eq!(global.len(), 2);
+        assert!(global.contains(&"NodeA".to_string()));
+        assert!(global.contains(&"NodeB".to_string()));
+        assert_eq!(service, &["NodeA".to_string()]);
+
+        let mut empty = store.clone();
+        empty.outbound_groups[1].include_regex = vec!["^NoMatch$".into()];
+        let empty_prepared = PreparedSources::build(&empty);
+        assert!(empty_prepared.raw_group_tag_map["service_fixture"].is_empty());
+        assert_eq!(&empty_prepared.raw_group_tag_map["global_fixture"], global);
+        assert_eq!(
+            empty_prepared.raw_source_tag_map,
+            prepared.raw_source_tag_map
+        );
+    }
+
+    // Characterize current upstream behavior, not a desired admission policy:
+    // an unrelated priority pool can widen a section's candidate set.
+    #[test]
+    fn test_service_policy_baseline_priority_can_widen_candidates() {
+        let group_map = HashMap::from([("other_group".to_string(), vec!["NodeB".to_string()])]);
+        let candidates = vec!["NodeA".to_string()];
+        let (ordered, tiers) = resolve_priority_balancer_named_tiers(
+            &["other_group".to_string()],
+            &candidates,
+            None,
+            &HashMap::new(),
+            &group_map,
+            &HashMap::new(),
+            &[],
+            &[] as &[Value],
+        );
+        assert_eq!(ordered, vec!["NodeB".to_string()]);
+        assert_eq!(
+            tiers,
+            vec![("other_group".to_string(), vec!["NodeB".to_string()])]
+        );
+    }
+
+    // Both editions support a native local rule set and a block section.
+    // These are synthetic entries, not the router's Yandex rules.
+    #[test]
+    fn test_ads_policy_native_ruleset_block_before_catchall() {
+        let store = RouterStoreData {
+            conditions: vec![TrafficCondition {
+                id: "cond_ads_fixture".into(),
+                enabled: true,
+                condition_type: "atomic".into(),
+                rule_set_with_subnets: vec!["/etc/tachyon/rulesets/ads-fixture.json".into()],
+                ..Default::default()
+            }],
+            outbound_sources: vec![OutboundSource {
+                id: "src_fixture".into(),
+                enabled: true,
+                source_type: "proxy_links".into(),
+                proxy_links: vec![
+                    "vless://11111111-2222-4333-8444-555555555555@203.0.113.10:443?encryption=none#FixtureNode".into(),
+                ],
+                ..Default::default()
+            }],
+            sections: vec![
+                RoutingSection {
+                    id: "catchall_fixture".into(),
+                    enabled: true,
+                    action: "proxy".into(),
+                    connection_type: "proxy".into(),
+                    outbound_source_refs: vec!["src_fixture".into()],
+                    match_all: true,
+                    ..Default::default()
+                },
+                RoutingSection {
+                    id: "ads_fixture".into(),
+                    enabled: true,
+                    action: "block".into(),
+                    connection_type: "block".into(),
+                    condition_refs: vec!["cond_ads_fixture".into()],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let cfg = compile_core_config_with_wan6(&store, false).expect("compile ads fixture");
+        let rs = cfg["route"]["rule_set"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["path"] == "/etc/tachyon/rulesets/ads-fixture.json")
+            .expect("registered ads ruleset");
+        let tag = rs["tag"].as_str().unwrap();
+        let rules = cfg["route"]["rules"].as_array().unwrap();
+        let block_idx = rules
+            .iter()
+            .position(|r| r["outbound"] == "block" && r["rule_set"] == json!([tag]))
+            .expect("native ads block");
+        let catchall_idx = rules
+            .iter()
+            .position(|r| {
+                r["outbound"] == "FixtureNode"
+                    && r.as_object()
+                        .is_some_and(|obj| obj.keys().all(|k| k == "outbound" || k == "action"))
+            })
+            .expect("unconditional catchall rule");
+        assert!(
+            block_idx < catchall_idx,
+            "ads block must precede catchall: {rules:?}"
+        );
+
+        let mut disabled = store;
+        disabled.sections[1].enabled = false;
+        let cfg = compile_core_config_with_wan6(&disabled, false).expect("compile disabled ads");
+        assert!(
+            !cfg["route"]["rules"].to_string().contains(tag),
+            "disabled ads section must not emit its block rule"
+        );
+    }
 
     #[test]
     fn test_parse_vless_and_awg_uris() {
@@ -24240,6 +24091,7 @@ mod tests {
         assert!(outbounds.iter().any(|o| o["tag"] == "sel-sec_parent"));
     }
 
+    #[cfg(feature = "parental")]
     #[test]
     fn test_parental_categories_safesearch_and_time_window_conditions() {
         let mut store = RouterStoreData::default();
@@ -24289,6 +24141,7 @@ mod tests {
         assert!(serialized.contains("roblox.com"));
     }
 
+    #[cfg(feature = "server-inbounds")]
     #[test]
     fn test_inbound_client_quota_filter_and_share_uris() {
         let srv = InboundServer {
@@ -24433,6 +24286,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "server-inbounds")]
     #[test]
     fn test_mtproto_inbound_matches_tachyon_core_schema() {
         let srv = InboundServer {
@@ -24455,7 +24309,12 @@ mod tests {
         assert_eq!(inbounds.len(), 1);
         let ib = &inbounds[0];
         assert_eq!(ib["type"], "mtproto");
-        assert_eq!(ib["users"][0]["secret"], "daa0dc1ef3940ec586aa54e73b045fd1");
+        assert_eq!(ib["mode"], "tgproxy");
+        assert_eq!(ib["domain"], "google.com");
+        assert_eq!(
+            ib["users"][0]["secret"],
+            "eedaa0dc1ef3940ec586aa54e73b045fd1676f6f676c652e636f6d"
+        );
         assert!(ib.get("faketls_domain").is_none());
         assert!(ib.get("adtag").is_none());
         assert!(ib.get("padding").is_none());
@@ -24534,6 +24393,7 @@ mod tests {
         assert_eq!(parsed[5].outbound_json["raw_port"], 47000);
     }
 
+    #[cfg(feature = "server-inbounds")]
     #[test]
     fn test_wdtt_inbound_and_share_uri_formats() {
         let mut srv = InboundServer {
@@ -24939,6 +24799,7 @@ config timeserver 'ntp'
     fn test_service_mixed_inbound_generated_in_tproxy_mode() {
         let mut store = RouterStoreData::default();
         store.settings.proxy_mode = "tproxy".to_string();
+        #[cfg(feature = "tg-bot")]
         store.telegram.bot_proxy_section.clear();
 
         let cfg = compile_core_config(&store).expect("compile tproxy config");
@@ -24961,6 +24822,7 @@ config timeserver 'ntp'
         }));
     }
 
+    #[cfg(feature = "tg-bot")]
     #[test]
     fn test_tg_bot_inbound_for_section_and_direct() {
         let mut store = RouterStoreData::default();
@@ -25031,6 +24893,7 @@ config timeserver 'ntp'
         );
     }
 
+    #[cfg(all(feature = "server-inbounds", feature = "tg-bot"))]
     #[test]
     fn test_loopback_service_and_tg_bot_port_collision_shifts() {
         let mut store = RouterStoreData::default();
@@ -25094,7 +24957,10 @@ config timeserver 'ntp'
             mixed_proxy_port: 4536,
             ..Default::default()
         });
-        store.telegram.bot_proxy_section = "sec_vpn".to_string();
+        #[cfg(feature = "tg-bot")]
+        {
+            store.telegram.bot_proxy_section = "sec_vpn".to_string();
+        }
         store.settings.warp_proxy_section = "sec_vpn".to_string();
 
         let cfg = compile_core_config(&store).expect("compile config with warp_proxy_section");
@@ -25204,26 +25070,29 @@ config timeserver 'ntp'
             user_domains: vec!["youtube.com".to_string()],
             ..Default::default()
         });
-        store.schedules.push(crate::store::ScheduleRule {
-            id: "Nahui".to_string(),
-            enabled: true,
-            label: "Nahui".to_string(),
-            start_time: String::new(),
-            end_time: String::new(),
-            blocked_categories: vec!["social".to_string()],
-            action: "block".to_string(),
-            ..Default::default()
-        });
-        store.schedules.push(crate::store::ScheduleRule {
-            id: "OfflineMac".to_string(),
-            enabled: true,
-            label: "Offline".to_string(),
-            start_time: "08:00".to_string(),
-            end_time: "22:00".to_string(),
-            device_ips: vec!["ff:ee:dd:cc:bb:01".to_string()],
-            action: "block".to_string(),
-            ..Default::default()
-        });
+        #[cfg(feature = "parental")]
+        {
+            store.schedules.push(crate::store::ScheduleRule {
+                id: "Nahui".to_string(),
+                enabled: true,
+                label: "Nahui".to_string(),
+                start_time: String::new(),
+                end_time: String::new(),
+                blocked_categories: vec!["social".to_string()],
+                action: "block".to_string(),
+                ..Default::default()
+            });
+            store.schedules.push(crate::store::ScheduleRule {
+                id: "OfflineMac".to_string(),
+                enabled: true,
+                label: "Offline".to_string(),
+                start_time: "08:00".to_string(),
+                end_time: "22:00".to_string(),
+                device_ips: vec!["ff:ee:dd:cc:bb:01".to_string()],
+                action: "block".to_string(),
+                ..Default::default()
+            });
+        }
 
         let cfg = compile_core_config(&store).expect("compile Zapret2 + schedules");
         let rules = cfg["route"]["rules"].as_array().unwrap();
@@ -25416,6 +25285,62 @@ config timeserver 'ntp'
     }
 
     #[test]
+    fn test_removed_condition_client_ip_is_absent_from_generated_rules() {
+        let mut store = RouterStoreData::default();
+        let initial = json!({
+            "cond_lan": {
+                ".type": "condition",
+                ".name": "cond_lan",
+                ".index": 0,
+                "name": "LAN clients",
+                "condition_type": "atomic",
+                "enabled": "1",
+                "user_domains": ["scoped.example"],
+                "source_ip_cidr": ["192.168.10.240", "192.168.10.122"]
+            }
+        });
+        store.import_from_json_sections(initial.as_object().unwrap());
+
+        // The UI removes one address and rewrites the list. A stale `client_ips`
+        // key from an older export must not resurrect it.
+        let exported = crate::store::sync_store_to_json_sections(&store, Some(&initial));
+        let mut edited = exported.clone();
+        edited["cond_lan"]["source_ip_cidr"] = json!(["192.168.10.122"]);
+        edited["cond_lan"]["client_ips"] = json!(["192.168.10.240", "192.168.10.122"]);
+        store.import_from_json_sections(edited.as_object().unwrap());
+
+        store.outbound_sources.push(OutboundSource {
+            id: "s_lan".to_string(),
+            enabled: true,
+            source_type: "socks".to_string(),
+            server: "198.51.100.7".to_string(),
+            server_port: 1080,
+            ..Default::default()
+        });
+        store.sections.push(RoutingSection {
+            id: "sec_lan".to_string(),
+            enabled: true,
+            action: "proxy".to_string(),
+            connection_type: "proxy".to_string(),
+            outbound_source_refs: vec!["s_lan".to_string()],
+            condition_refs: vec!["cond_lan".to_string()],
+            ..Default::default()
+        });
+
+        let cfg = compile_core_config(&store).expect("compile core config");
+        let rules = cfg["route"]["rules"].as_array().unwrap();
+        let flattened = serde_json::to_string(rules).unwrap();
+        assert!(
+            flattened.contains("192.168.10.122/32"),
+            "kept client IP must still scope the rule: {rules:#?}"
+        );
+        assert!(
+            !flattened.contains("192.168.10.240"),
+            "removed client IP must not survive in generated rules: {rules:#?}"
+        );
+    }
+
+    #[test]
     fn test_resolve_device_targets_with_arp_and_dhcp_tables() {
         let arp = "IP address       HW type     Flags       HW address            Mask     Device\n\
                    192.168.1.205    0x1         0x2         3e:83:67:22:fe:65     *        br-lan\n";
@@ -25452,6 +25377,7 @@ config timeserver 'ntp'
             tailscale_accept_default_resolvers: true,
             ..Default::default()
         });
+        #[cfg(feature = "server-inbounds")]
         store.servers.push(crate::store::InboundServer {
             id: "srv_nat".to_string(),
             enabled: true,
@@ -25585,22 +25511,25 @@ config timeserver 'ntp'
         assert!(parse_proxy_uri("mierus://u:p@203.0.113.10?port=20200-20100", 9).is_none());
         assert!(parse_proxy_uri("mierus://u:p@203.0.113.10?port=70000", 10).is_none());
 
-        let srv = crate::store::InboundServer {
-            id: "srv_m".to_string(),
-            enabled: true,
-            label: "Node1".to_string(),
-            protocol: "mieru".to_string(),
-            listen_port: 20500,
-            server_username: "u".to_string(),
-            password: "p".to_string(),
-            mieru_transport: "UDP".to_string(),
-            ..Default::default()
-        };
-        let srv_uri = build_server_share_uri(&srv, Some("203.0.113.50"));
-        assert!(srv_uri.starts_with("mierus://u:p@203.0.113.50?"));
-        assert!(!srv_uri.contains("203.0.113.50:20500"));
-        assert!(srv_uri.contains("port=20500"));
-        assert!(srv_uri.contains("protocol=UDP"));
+        #[cfg(feature = "server-inbounds")]
+        {
+            let srv = crate::store::InboundServer {
+                id: "srv_m".to_string(),
+                enabled: true,
+                label: "Node1".to_string(),
+                protocol: "mieru".to_string(),
+                listen_port: 20500,
+                server_username: "u".to_string(),
+                password: "p".to_string(),
+                mieru_transport: "UDP".to_string(),
+                ..Default::default()
+            };
+            let srv_uri = build_server_share_uri(&srv, Some("203.0.113.50"));
+            assert!(srv_uri.starts_with("mierus://u:p@203.0.113.50?"));
+            assert!(!srv_uri.contains("203.0.113.50:20500"));
+            assert!(srv_uri.contains("port=20500"));
+            assert!(srv_uri.contains("protocol=UDP"));
+        }
 
         let mut store = RouterStoreData::default();
         store.outbound_sources.push(crate::store::OutboundSource {
@@ -25713,109 +25642,112 @@ config timeserver 'ntp'
         assert_eq!(extract_host_only("2001:db8::1"), "2001:db8::1");
         assert_eq!(extract_host_only("vpn.example.com:8443"), "vpn.example.com");
 
-        for proto in [
-            "vless",
-            "trojan",
-            "hysteria2",
-            "tuic",
-            "shadowsocks",
-            "tewfai",
-        ] {
-            let srv = crate::store::InboundServer {
-                id: format!("srv_{proto}"),
-                enabled: true,
-                label: "V6Node".to_string(),
-                protocol: proto.to_string(),
-                listen_port: 8443,
-                server_uuid: "11111111-1111-1111-1111-111111111111".to_string(),
-                password: "secret".to_string(),
-                method: "2022-blake3-aes-128-gcm".to_string(),
-                ..Default::default()
-            };
-            for raw_host in ["[2001:db8::1]:443", "[2001:db8::1]", "2001:db8::1"] {
-                let uri = build_server_share_uri(&srv, Some(raw_host));
-                assert!(
-                    uri.contains("@[2001:db8::1]:8443"),
-                    "{proto} with {raw_host} produced invalid URI: {uri}"
-                );
-                assert!(!uri.contains("[["));
-                assert!(!uri.contains("sni=["));
-                if proto != "shadowsocks" {
+        #[cfg(feature = "server-inbounds")]
+        {
+            for proto in [
+                "vless",
+                "trojan",
+                "hysteria2",
+                "tuic",
+                "shadowsocks",
+                "tewfai",
+            ] {
+                let srv = crate::store::InboundServer {
+                    id: format!("srv_{proto}"),
+                    enabled: true,
+                    label: "V6Node".to_string(),
+                    protocol: proto.to_string(),
+                    listen_port: 8443,
+                    server_uuid: "11111111-1111-1111-1111-111111111111".to_string(),
+                    password: "secret".to_string(),
+                    method: "2022-blake3-aes-128-gcm".to_string(),
+                    ..Default::default()
+                };
+                for raw_host in ["[2001:db8::1]:443", "[2001:db8::1]", "2001:db8::1"] {
+                    let uri = build_server_share_uri(&srv, Some(raw_host));
                     assert!(
-                        uri.contains("sni=2001:db8::1"),
-                        "{proto} fallback sni must be unbracketed: {uri}"
+                        uri.contains("@[2001:db8::1]:8443"),
+                        "{proto} with {raw_host} produced invalid URI: {uri}"
                     );
+                    assert!(!uri.contains("[["));
+                    assert!(!uri.contains("sni=["));
+                    if proto != "shadowsocks" {
+                        assert!(
+                            uri.contains("sni=2001:db8::1"),
+                            "{proto} fallback sni must be unbracketed: {uri}"
+                        );
+                    }
                 }
             }
+
+            // ShadowTLS with empty handshake server falls back to unbracketed SNI
+            let stls_srv = crate::store::InboundServer {
+                id: "srv_stls".to_string(),
+                enabled: true,
+                label: "V6STLS".to_string(),
+                protocol: "shadowtls".to_string(),
+                listen_port: 443,
+                password: "secret".to_string(),
+                ..Default::default()
+            };
+            let stls_uri = build_server_share_uri(&stls_srv, Some("[2001:db8::1]:443"));
+            assert!(stls_uri.contains("@[2001:db8::1]:443"), "stls={stls_uri}");
+            assert!(stls_uri.contains("sni=2001:db8::1"), "stls={stls_uri}");
+            assert!(!stls_uri.contains("sni=["), "stls={stls_uri}");
+
+            // VMess stores unbracketed host inside base64 JSON "add" field
+            let vmess_srv = crate::store::InboundServer {
+                id: "srv_vmess".to_string(),
+                enabled: true,
+                label: "V6VMess".to_string(),
+                protocol: "vmess".to_string(),
+                listen_port: 443,
+                server_uuid: "11111111-1111-1111-1111-111111111111".to_string(),
+                ..Default::default()
+            };
+            let vmess_uri = build_server_share_uri(&vmess_srv, Some("[2001:db8::2]:8443"));
+            let b64 = vmess_uri.strip_prefix("vmess://").expect("vmess scheme");
+            let decoded = base64::engine::general_purpose::STANDARD
+                .decode(b64)
+                .expect("valid vmess base64");
+            let vmess_json: Value = serde_json::from_slice(&decoded).expect("vmess json");
+            assert_eq!(vmess_json["add"], "2001:db8::2");
+            assert_eq!(vmess_json["sni"], "2001:db8::2");
+            assert_eq!(vmess_json["host"], "2001:db8::2");
+            assert_eq!(vmess_json["port"], "443");
+
+            // MTProto keeps bare IPv6 in tg://proxy?server=...
+            let mt_srv = crate::store::InboundServer {
+                id: "srv_mt".to_string(),
+                enabled: true,
+                label: "V6MT".to_string(),
+                protocol: "mtproto".to_string(),
+                listen_port: 443,
+                mtproto_secret: "dd000102030405060708090a0b0c0d0e0f".to_string(),
+                ..Default::default()
+            };
+            let mt_uri = build_server_share_uri(&mt_srv, Some("[2001:db8::3]:443"));
+            assert!(
+                mt_uri.contains("server=2001:db8::3&port=443"),
+                "mt={mt_uri}"
+            );
+
+            // WireGuard / AWG client config puts [ipv6]:port in Endpoint
+            let wg_srv = crate::store::InboundServer {
+                id: "srv_wg".to_string(),
+                enabled: true,
+                label: "V6WG".to_string(),
+                protocol: "wireguard".to_string(),
+                listen_port: 51820,
+                awg_server_public_key: "PUBKEY".to_string(),
+                ..Default::default()
+            };
+            let wg_conf = build_server_wg_conf(&wg_srv, Some("[2001:db8::4]:443"));
+            assert!(
+                wg_conf.contains("Endpoint = [2001:db8::4]:51820"),
+                "wg_conf={wg_conf}"
+            );
         }
-
-        // ShadowTLS with empty handshake server falls back to unbracketed SNI
-        let stls_srv = crate::store::InboundServer {
-            id: "srv_stls".to_string(),
-            enabled: true,
-            label: "V6STLS".to_string(),
-            protocol: "shadowtls".to_string(),
-            listen_port: 443,
-            password: "secret".to_string(),
-            ..Default::default()
-        };
-        let stls_uri = build_server_share_uri(&stls_srv, Some("[2001:db8::1]:443"));
-        assert!(stls_uri.contains("@[2001:db8::1]:443"), "stls={stls_uri}");
-        assert!(stls_uri.contains("sni=2001:db8::1"), "stls={stls_uri}");
-        assert!(!stls_uri.contains("sni=["), "stls={stls_uri}");
-
-        // VMess stores unbracketed host inside base64 JSON "add" field
-        let vmess_srv = crate::store::InboundServer {
-            id: "srv_vmess".to_string(),
-            enabled: true,
-            label: "V6VMess".to_string(),
-            protocol: "vmess".to_string(),
-            listen_port: 443,
-            server_uuid: "11111111-1111-1111-1111-111111111111".to_string(),
-            ..Default::default()
-        };
-        let vmess_uri = build_server_share_uri(&vmess_srv, Some("[2001:db8::2]:8443"));
-        let b64 = vmess_uri.strip_prefix("vmess://").expect("vmess scheme");
-        let decoded = base64::engine::general_purpose::STANDARD
-            .decode(b64)
-            .expect("valid vmess base64");
-        let vmess_json: Value = serde_json::from_slice(&decoded).expect("vmess json");
-        assert_eq!(vmess_json["add"], "2001:db8::2");
-        assert_eq!(vmess_json["sni"], "2001:db8::2");
-        assert_eq!(vmess_json["host"], "2001:db8::2");
-        assert_eq!(vmess_json["port"], "443");
-
-        // MTProto keeps bare IPv6 in tg://proxy?server=...
-        let mt_srv = crate::store::InboundServer {
-            id: "srv_mt".to_string(),
-            enabled: true,
-            label: "V6MT".to_string(),
-            protocol: "mtproto".to_string(),
-            listen_port: 443,
-            mtproto_secret: "dd000102030405060708090a0b0c0d0e0f".to_string(),
-            ..Default::default()
-        };
-        let mt_uri = build_server_share_uri(&mt_srv, Some("[2001:db8::3]:443"));
-        assert!(
-            mt_uri.contains("server=2001:db8::3&port=443"),
-            "mt={mt_uri}"
-        );
-
-        // WireGuard / AWG client config puts [ipv6]:port in Endpoint
-        let wg_srv = crate::store::InboundServer {
-            id: "srv_wg".to_string(),
-            enabled: true,
-            label: "V6WG".to_string(),
-            protocol: "wireguard".to_string(),
-            listen_port: 51820,
-            awg_server_public_key: "PUBKEY".to_string(),
-            ..Default::default()
-        };
-        let wg_conf = build_server_wg_conf(&wg_srv, Some("[2001:db8::4]:443"));
-        assert!(
-            wg_conf.contains("Endpoint = [2001:db8::4]:51820"),
-            "wg_conf={wg_conf}"
-        );
     }
 
     #[test]
@@ -26587,6 +26519,95 @@ config timeserver 'ntp'
     }
 
     #[test]
+    fn build_source_outbounds_strips_subscription_service_fields() {
+        // Subscription JSON payloads (`json:standalone` nodes) keep link and
+        // display metadata on every outbound object; it must not reach the
+        // tachyon-core config, whose schema rejects unknown fields.
+        let src = OutboundSource {
+            id: "src_sub_meta".to_string(),
+            enabled: true,
+            source_type: "subscription".to_string(),
+            cached_nodes: vec![
+                ParsedProxyNode {
+                    tag: "DE-1".to_string(),
+                    protocol: "vless".to_string(),
+                    server: "198.51.100.10".to_string(),
+                    server_port: 443,
+                    country: "DE".to_string(),
+                    raw_uri: "json:standalone".to_string(),
+                    outbound_json: json!({
+                        "type": "vless",
+                        "server": "198.51.100.10",
+                        "server_port": 443,
+                        "uuid": "11111111-1111-4111-8111-111111111111",
+                        "tls": { "enabled": true, "server_name": "198.51.100.10" },
+                        "share_link": "vless://11111111-1111-4111-8111-111111111111@198.51.100.10:443#DE-1",
+                        "link": "vless://11111111-1111-4111-8111-111111111111@198.51.100.10:443#DE-1",
+                        "remark": "DE-1",
+                        "remarks": "DE-1",
+                        "name": "DE-1",
+                        "id": "node-1",
+                        "ps": "DE-1",
+                        "extra": { "xPaddingBytes": "1-1000" },
+                        "__tachyon_hidden": false,
+                        "__tachyon_allow_group": "Main",
+                        "__tachyon_unsupported": false,
+                    }),
+                },
+                ParsedProxyNode {
+                    tag: "WG-1".to_string(),
+                    protocol: "wireguard".to_string(),
+                    server: "198.51.100.11".to_string(),
+                    server_port: 51820,
+                    country: String::new(),
+                    raw_uri: "json:standalone".to_string(),
+                    outbound_json: json!({
+                        "type": "wireguard",
+                        "server": "198.51.100.11",
+                        "server_port": 51820,
+                        "private_key": "cHJpdmF0ZV9rZXk=",
+                        "local_address": ["10.0.0.2/32"],
+                        "name": "wg-iface",
+                        "share_link": "wg://198.51.100.11:51820#WG-1",
+                    }),
+                },
+            ],
+            ..Default::default()
+        };
+        let built = build_source_outbounds(&src);
+        assert_eq!(built.len(), 2, "both nodes must be built: {built:?}");
+        let vless_ob = &built[0].1;
+        for key in [
+            "share_link",
+            "link",
+            "remark",
+            "remarks",
+            "name",
+            "id",
+            "ps",
+            "extra",
+            "__tachyon_hidden",
+            "__tachyon_allow_group",
+            "__tachyon_unsupported",
+        ] {
+            assert!(
+                vless_ob.get(key).is_none(),
+                "{key} must not reach the core config: {vless_ob}"
+            );
+        }
+        assert_eq!(vless_ob["type"], "vless");
+        assert_eq!(vless_ob["server"], "198.51.100.10");
+        assert_eq!(vless_ob["uuid"], "11111111-1111-4111-8111-111111111111");
+        assert!(vless_ob.get("tls").is_some());
+
+        // Endpoint-bound types keep `name`: it is a valid endpoint field.
+        let wg_ob = &built[1].1;
+        assert_eq!(wg_ob.get("name"), Some(&json!("wg-iface")));
+        assert!(wg_ob.get("share_link").is_none());
+    }
+
+    #[cfg(feature = "server-inbounds")]
+    #[test]
     fn test_wireguard_sharing_full_tunnel_server_dns_excluded_protocol_and_metacubex() {
         let mut store = RouterStoreData::default();
         store.settings.routing_strategy = "full_tunnel".to_string();
@@ -26648,26 +26669,29 @@ config timeserver 'ntp'
             outbound_source_refs: vec!["src_wg2".to_string()],
             ..Default::default()
         });
-        store.servers.push(InboundServer {
-            id: "vless_srv".to_string(),
-            enabled: true,
-            label: "Home".to_string(),
-            protocol: "vless".to_string(),
-            listen_port: 8443,
-            server_uuid: "11111111-2222-3333-4444-555555555555".to_string(),
-            routing_mode: "direct".to_string(),
-            ..Default::default()
-        });
-        store.servers.push(InboundServer {
-            id: "st_srv".to_string(),
-            enabled: true,
-            label: "Shadow".to_string(),
-            protocol: "shadowtls".to_string(),
-            listen_port: 9443,
-            password: "pw".to_string(),
-            routing_mode: "rules".to_string(),
-            ..Default::default()
-        });
+        #[cfg(feature = "server-inbounds")]
+        {
+            store.servers.push(InboundServer {
+                id: "vless_srv".to_string(),
+                enabled: true,
+                label: "Home".to_string(),
+                protocol: "vless".to_string(),
+                listen_port: 8443,
+                server_uuid: "11111111-2222-3333-4444-555555555555".to_string(),
+                routing_mode: "direct".to_string(),
+                ..Default::default()
+            });
+            store.servers.push(InboundServer {
+                id: "st_srv".to_string(),
+                enabled: true,
+                label: "Shadow".to_string(),
+                protocol: "shadowtls".to_string(),
+                listen_port: 9443,
+                password: "pw".to_string(),
+                routing_mode: "rules".to_string(),
+                ..Default::default()
+            });
+        }
 
         let cfg = compile_core_config_with_wan6(&store, false).expect("compile config");
         let outs = cfg["outbounds"].as_array().unwrap();
@@ -26701,6 +26725,7 @@ config timeserver 'ntp'
                 && r["action"] == "reject"
                 && r["port"] == json!([443, 853])
         }));
+        #[cfg(feature = "server-inbounds")]
         assert!(
             rules
                 .iter()
@@ -26726,19 +26751,22 @@ config timeserver 'ntp'
                 })
         }));
 
-        let dns_rules = cfg["dns"]["rules"].as_array().unwrap();
-        let idx_srv_dns = dns_rules
-            .iter()
-            .position(|r| {
-                r["server"] == "dns-remote"
-                    && r["inbound"] == json!(["srv-vless_srv", "srv-st_srv-inner"])
-            })
-            .expect("server inbound real DNS rule before dns-fakeip");
-        let idx_fakeip = dns_rules
-            .iter()
-            .position(|r| r["server"] == "dns-fakeip")
-            .expect("dns-fakeip rule");
-        assert!(idx_srv_dns < idx_fakeip);
+        #[cfg(feature = "server-inbounds")]
+        {
+            let dns_rules = cfg["dns"]["rules"].as_array().unwrap();
+            let idx_srv_dns = dns_rules
+                .iter()
+                .position(|r| {
+                    r["server"] == "dns-remote"
+                        && r["inbound"] == json!(["srv-vless_srv", "srv-st_srv-inner"])
+                })
+                .expect("server inbound real DNS rule before dns-fakeip");
+            let idx_fakeip = dns_rules
+                .iter()
+                .position(|r| r["server"] == "dns-fakeip")
+                .expect("dns-fakeip rule");
+            assert!(idx_srv_dns < idx_fakeip);
+        }
 
         let rule_sets = cfg["route"]["rule_set"].as_array().unwrap();
         assert!(rule_sets.iter().any(|rs| {
@@ -26752,9 +26780,13 @@ config timeserver 'ntp'
                 .is_some_and(|u| u.contains("MetaCubeX/meta-rules-dat/sing/geo/geosite/google.srs"))
         }));
 
-        let sub_plain = build_router_subscription_payload(&store, Some("127.0.0.1:1680"), "plain");
-        assert!(sub_plain.contains("@192.168.1.205:8443"));
-        assert!(!sub_plain.contains("@127.0.0.1"));
+        #[cfg(feature = "server-inbounds")]
+        {
+            let sub_plain =
+                build_router_subscription_payload(&store, Some("127.0.0.1:1680"), "plain");
+            assert!(sub_plain.contains("@192.168.1.205:8443"));
+            assert!(!sub_plain.contains("@127.0.0.1"));
+        }
     }
 
     #[test]
@@ -28291,6 +28323,13 @@ AllowedIPs = 0.0.0.0/0
         });
 
         let cfg = compile_core_config(&store).expect("compile core config");
+        let projected_store = store.config_validation_projection();
+        let projected_cfg =
+            compile_core_config(&projected_store).expect("compile projected core config");
+        assert_eq!(
+            projected_cfg, cfg,
+            "validation projection must preserve list-download routing"
+        );
         let expected_vpn_out = resolve_section_outbound_tags(&store)
             .get("vpn")
             .cloned()
@@ -28347,6 +28386,7 @@ AllowedIPs = 0.0.0.0/0
         let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 
+    #[cfg(feature = "server-inbounds")]
     #[test]
     fn test_server_tls_cert_key_paths_use_server_id_not_label() {
         let hy2 = InboundServer {
@@ -29136,6 +29176,7 @@ PersistentKeepalive = 25
         );
     }
 
+    #[cfg(feature = "server-inbounds")]
     #[test]
     fn test_embedded_tailscale_server_lan_lo_dns_and_rule_order() {
         let mut store = RouterStoreData::default();
@@ -29388,6 +29429,7 @@ PersistentKeepalive = 25
         assert!(sec1_catchall_idx < sec2_idx);
     }
 
+    #[cfg(feature = "adguard-hosts")]
     #[test]
     fn adguard_exception_rules_precede_block_rules_before_fakeip() {
         let tmp_dir =
@@ -29524,6 +29566,7 @@ PersistentKeepalive = 25
         let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 
+    #[cfg(feature = "adguard-hosts")]
     #[test]
     fn adguard_tier_uses_trs_format_when_valid_trs_present() {
         let tmp_dir =
@@ -29902,28 +29945,31 @@ vless://11111111-1111-4111-8111-111111111111@valid.example.org:443?security=tls#
 
     #[test]
     fn test_hysteria2_stale_reality_requires_cert_tls_and_no_dns_independent_cache() {
-        let srv = InboundServer {
-            id: "srv_in_H2".into(),
-            enabled: true,
-            protocol: "hysteria2".into(),
-            security: "reality".into(), // stale value left after protocol switch
-            listen_port: 8443,
-            password: "secret".into(),
-            ..Default::default()
-        };
-        assert!(server_requires_tls(&srv));
-        let built = build_inbound_servers(&srv);
-        assert_eq!(built.len(), 1);
-        assert_eq!(built[0]["type"], "hysteria2");
-        assert!(built[0]["tls"].get("reality").is_none());
-        assert_eq!(
-            built[0]["tls"]["certificate_path"],
-            "/etc/tachyon/server-certs/srv_in_H2.crt"
-        );
-        assert_eq!(
-            built[0]["tls"]["key_path"],
-            "/etc/tachyon/server-certs/srv_in_H2.key"
-        );
+        #[cfg(feature = "server-inbounds")]
+        {
+            let srv = InboundServer {
+                id: "srv_in_H2".into(),
+                enabled: true,
+                protocol: "hysteria2".into(),
+                security: "reality".into(), // stale value left after protocol switch
+                listen_port: 8443,
+                password: "secret".into(),
+                ..Default::default()
+            };
+            assert!(server_requires_tls(&srv));
+            let built = build_inbound_servers(&srv);
+            assert_eq!(built.len(), 1);
+            assert_eq!(built[0]["type"], "hysteria2");
+            assert!(built[0]["tls"].get("reality").is_none());
+            assert_eq!(
+                built[0]["tls"]["certificate_path"],
+                "/etc/tachyon/server-certs/srv_in_H2.crt"
+            );
+            assert_eq!(
+                built[0]["tls"]["key_path"],
+                "/etc/tachyon/server-certs/srv_in_H2.key"
+            );
+        }
 
         let mut store = RouterStoreData::default();
         store.settings.dns_local_cache = true;
@@ -30700,6 +30746,7 @@ vless://11111111-1111-4111-8111-111111111111@valid.example.org:443?security=tls#
         assert!(tags.contains("fptn-main/FI-1"));
     }
 
+    #[cfg(feature = "server-inbounds")]
     #[test]
     fn test_inbound_server_awg31_compiles_and_exports_params() {
         let mut store = RouterStoreData::factory_defaults();
@@ -30827,6 +30874,21 @@ vless://11111111-1111-4111-8111-111111111111@valid.example.org:443?security=tls#
                 .any(|s| s["type"] == "udp" && s["server"] == "77.88.8.8"),
             "numeric fallback 77.88.8.8 must be injected alongside hostname DoT bootstrap"
         );
+    }
+
+    #[test]
+    fn test_subscription_keyword_passes_decodes_percent_encoded_names() {
+        // Share-link fragments keep node names percent-encoded until the link is
+        // decoded; keywords must match the readable name in either form.
+        let inc = vec!["Финляндия".to_string(), "Denmark".to_string()];
+        let exc = vec!["Estonia".to_string()];
+        let encoded_fi = "%D0%A4%D0%B8%D0%BD%D0%BB%D1%8F%D0%BD%D0%B4%D0%B8%D1%8F%201";
+        assert!(subscription_keyword_passes(encoded_fi, &inc, &[]));
+        let encoded_ee = "%F0%9F%87%AA%F0%9F%87%AA%20Estonia%20%5B%2ACIDR%5D";
+        assert!(!subscription_keyword_passes(encoded_ee, &[], &exc));
+        // Plain names keep the existing contract.
+        assert!(subscription_keyword_passes("🇫🇮 Финляндия Fast", &inc, &[]));
+        assert!(!subscription_keyword_passes("🇩🇪 Германия vip", &inc, &[]));
     }
 
     #[test]
@@ -31774,6 +31836,94 @@ vless://11111111-1111-4111-8111-111111111111@valid.example.org:443?security=tls#
             .position(|r| r["server"] == "dns-fakeip")
             .expect("dns-fakeip rule");
         assert!(idx_real < idx_fakeip);
+    }
+
+    #[test]
+    fn test_dns_section_domains_get_direct_route_before_proxy_geoblock() {
+        // Regression: DNS sections only override DNS resolver; they did not emit routing rules,
+        // so a domain in a DNS section could still be captured by a catch-all proxy section's
+        // IP-based geo-block rule-set and tunnelled through the proxy.
+        // Expected: the DNS section emits a domain-only `direct` route rule that fires before
+        // any catch-all proxy rule.
+        let mut store = RouterStoreData::default();
+        store.settings.fakeip_enabled = false;
+        store.settings.ipv6_mode = "off".to_string();
+        store.outbound_sources = vec![OutboundSource {
+            id: "src_vpn".to_string(),
+            enabled: true,
+            source_type: "proxy_links".to_string(),
+            proxy_links: vec![
+                "vless://11111111-1111-4111-8111-111111111111@vpn.example.org:443?security=tls#VPN"
+                    .to_string(),
+            ],
+            ..Default::default()
+        }];
+        store.sections = vec![
+            RoutingSection {
+                id: "sec_dns_rudns".to_string(),
+                enabled: true,
+                label: "RuDNS".to_string(),
+                action: "dns".to_string(),
+                connection_type: "dns".to_string(),
+                dns_servers: vec!["77.88.8.8".to_string()],
+                user_domains: vec!["vkuserphoto.ru".to_string()],
+                ..Default::default()
+            },
+            RoutingSection {
+                id: "sec_vpn".to_string(),
+                enabled: true,
+                label: "VPN".to_string(),
+                action: "proxy".to_string(),
+                connection_type: "proxy".to_string(),
+                outbound_source_refs: vec!["src_vpn".to_string()],
+                match_all: true,
+                ..Default::default()
+            },
+        ];
+
+        let cfg = compile_core_config_with_wan6(&store, false)
+            .expect("compile dns section with catch-all proxy");
+        let route_rules = cfg["route"]["rules"].as_array().unwrap();
+
+        // Find the direct rule that the DNS section must have emitted.
+        let idx_direct = route_rules
+            .iter()
+            .position(|r| {
+                r["outbound"] == "direct"
+                    && (r["domain_suffix"]
+                        .as_array()
+                        .is_some_and(|a| a.iter().any(|d| d == "vkuserphoto.ru"))
+                        || r["domain"]
+                            .as_array()
+                            .is_some_and(|a| a.iter().any(|d| d == "vkuserphoto.ru")))
+            })
+            .expect("DNS section must emit a direct route rule for its user_domains");
+
+        // The VPN catch-all rule must come AFTER the direct DNS-section rule.
+        // The catch-all may be a selector (sel-*) or a direct outbound tag depending on the
+        // number of proxy candidates; find the first non-direct, non-block rule with no domain/IP
+        // matchers (i.e. a pure outbound catch-all rule).
+        let idx_vpn_catchall = route_rules
+            .iter()
+            .position(|r| {
+                let outbound = r["outbound"].as_str().unwrap_or("");
+                !outbound.is_empty()
+                    && outbound != "direct"
+                    && outbound != "block"
+                    && r.as_object().is_some_and(|o| {
+                        !o.contains_key("domain")
+                            && !o.contains_key("domain_suffix")
+                            && !o.contains_key("ip_cidr")
+                            && !o.contains_key("rule_set")
+                            && !o.contains_key("inbound")
+                    })
+            })
+            .expect("VPN catch-all outbound rule must exist");
+
+        assert!(
+            idx_direct < idx_vpn_catchall,
+            "DNS section direct rule (idx {idx_direct}) must precede VPN catch-all (idx {idx_vpn_catchall})"
+        );
     }
 
     #[test]
@@ -32980,6 +33130,301 @@ proxies:
     }
 
     #[test]
+    fn test_masque_configs_batch_section_urltest_and_priority_failover() {
+        const SYNTH_PRIV: &str = "MHcCAQEEIOd1qcwKASKZvJb1uDMVnmaIysWqdGoALfrCSnbKcuDIoAoGCCqGSM49AwEHoUQDQgAE2GhRYmZqGqYy6FMv1Lm8GFLFFP3wiGLd81r8+JguIDITzOL293GUkdrLQdBAdu43GY89iH40I/Me72aCh8GKQw==";
+        const SYNTH_PUB: &str = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE2GhRYmZqGqYy6FMv1Lm8GFLFFP3wiGLd81r8+JguIDITzOL293GUkdrLQdBAdu43GY89iH40I/Me72aCh8GKQw==";
+        let make_entry = |name: &str, srv: &str, port: u16| {
+            json!({
+                "name": name,
+                "server": srv,
+                "server_port": port,
+                "profile": "cloudflare",
+                "private_key": SYNTH_PRIV,
+                "public_key": SYNTH_PUB,
+                "ip": "172.16.0.2/32",
+                "ipv6": "2606:4700:110::2/128",
+                "mtu": 1280,
+                "vhttp": "auto",
+                "sni": "www.apple.com"
+            })
+            .to_string()
+        };
+
+        // 1. 20 entries sharing identical WARP credentials across distinct endpoints/ports,
+        // plus one malformed JSON entry that must be skipped without aborting valid entries,
+        // plus duplicate name deduplication.
+        let mut batch_20: Vec<String> = (0..18)
+            .map(|i| {
+                make_entry(
+                    &format!("warp-AMS-masque-162.159.198.{}-{}", 1 + (i % 4), 4443 + i),
+                    &format!("162.159.198.{}", 1 + (i % 4)),
+                    4443 + i as u16,
+                )
+            })
+            .collect();
+        batch_20.push("{broken-json".to_string());
+        batch_20.push(make_entry("dup-node", "162.159.198.10", 2408));
+        batch_20.push(make_entry("dup-node", "162.159.198.10", 8443));
+
+        let multi_src = OutboundSource {
+            id: "src_mq_batch".to_string(),
+            enabled: true,
+            name: "WARP Batch".to_string(),
+            source_type: "masque".to_string(),
+            masque_configs: batch_20,
+            ..Default::default()
+        };
+        let built = build_source_outbounds(&multi_src);
+        assert_eq!(built.len(), 20);
+        assert_eq!(built[0].0, "warp-AMS-masque-162.159.198.1-4443");
+        assert_eq!(built[0].1["type"], "masque");
+        assert_eq!(built[0].1["server"], "162.159.198.1");
+        assert_eq!(built[0].1["server_port"], 4443);
+        assert_eq!(built[0].1["private_key"], SYNTH_PRIV);
+        assert_eq!(built[0].1["tls"]["server_name"], "www.apple.com");
+        assert_eq!(built[18].0, "dup-node");
+        assert_eq!(built[18].1["server_port"], 2408);
+        assert_eq!(built[19].0, "dup-node-1");
+        assert_eq!(built[19].1["server_port"], 8443);
+
+        // 2. node_prefix check + fallback when masque_configs is empty.
+        let prefixed_src = OutboundSource {
+            id: "src_mq_pfx".to_string(),
+            enabled: true,
+            name: "Prefixed".to_string(),
+            source_type: "masque".to_string(),
+            prefix_nodes: true,
+            node_prefix: "CF".to_string(),
+            masque_configs: vec![make_entry("NodeOne", "162.159.198.20", 443)],
+            ..Default::default()
+        };
+        let built_pfx = build_source_outbounds(&prefixed_src);
+        assert_eq!(built_pfx.len(), 1);
+        assert_eq!(built_pfx[0].0, "CF NodeOne");
+
+        let single_src = OutboundSource {
+            id: "src_mq_single".to_string(),
+            enabled: true,
+            name: "LegacySingle".to_string(),
+            source_type: "masque".to_string(),
+            server: "162.159.198.30".to_string(),
+            server_port: 443,
+            masque_private_key: "SINGLE_PRIV==".to_string(),
+            ..Default::default()
+        };
+        let built_single = build_source_outbounds(&single_src);
+        assert_eq!(built_single.len(), 1);
+        assert_eq!(built_single[0].0, "masque-src_mq_single");
+        assert_eq!(built_single[0].1["server"], "162.159.198.30");
+
+        // 3. Full compile_core_config + Section + URLTest + Priority Failover balancers.
+        let mut store = RouterStoreData::default();
+        store.outbound_sources.push(OutboundSource {
+            id: "src_mq_main".to_string(),
+            enabled: true,
+            name: "Warp Nodes".to_string(),
+            source_type: "masque".to_string(),
+            masque_configs: vec![
+                make_entry("warp-AMS-1", "162.159.198.1", 4443),
+                make_entry("warp-FRA-2", "162.159.198.2", 8443),
+                make_entry("warp-LON-3", "162.159.198.3", 443),
+            ],
+            ..Default::default()
+        });
+        store.balancers.push(BalancerConfig {
+            id: "bal_ut".to_string(),
+            enabled: true,
+            name: "MasqueAuto".to_string(),
+            balancer_type: "urltest".to_string(),
+            mode: "urltest".to_string(),
+            ..Default::default()
+        });
+        store.balancers.push(BalancerConfig {
+            id: "bal_prio".to_string(),
+            enabled: true,
+            name: "MasqueFailover".to_string(),
+            balancer_type: "priority".to_string(),
+            mode: "priority".to_string(),
+            outbound_group_levels: vec![
+                "warp-AMS-1".to_string(),
+                "warp-FRA-2".to_string(),
+                "warp-LON-3".to_string(),
+            ],
+            ..Default::default()
+        });
+        store.sections.push(RoutingSection {
+            id: "sec_mq".to_string(),
+            enabled: true,
+            label: "MASQUE".to_string(),
+            action: "proxy".to_string(),
+            outbound_source_refs: vec!["src_mq_main".to_string()],
+            balancer_refs: vec!["bal_ut".to_string(), "bal_prio".to_string()],
+            ..Default::default()
+        });
+
+        let cfg = compile_core_config(&store).expect("compile batch masque config");
+        let obs = cfg["outbounds"].as_array().expect("outbounds");
+        for tag in ["warp-AMS-1", "warp-FRA-2", "warp-LON-3"] {
+            let ob = obs
+                .iter()
+                .find(|o| o["tag"] == tag)
+                .unwrap_or_else(|| panic!("missing outbound {tag}"));
+            assert_eq!(ob["type"], "masque");
+        }
+        let ut_ob = obs
+            .iter()
+            .find(|o| o["tag"] == "bal-sec_mq-bal_ut")
+            .expect("urltest balancer");
+        assert_eq!(
+            ut_ob["outbounds"],
+            json!(["warp-AMS-1", "warp-FRA-2", "warp-LON-3"])
+        );
+        let prio_ob = obs
+            .iter()
+            .find(|o| o["tag"] == "bal-sec_mq-bal_prio")
+            .expect("priority balancer");
+        assert_eq!(prio_ob["mode"], "priority");
+        assert_eq!(
+            prio_ob["outbounds"],
+            json!(["warp-AMS-1", "warp-FRA-2", "warp-LON-3"])
+        );
+
+        let (ut_cache, prio_cache) = build_section_balancer_cache(&store, "sec_mq");
+        assert_eq!(
+            ut_cache["bal-sec_mq-bal_ut"]["outbounds"],
+            json!(["warp-AMS-1", "warp-FRA-2", "warp-LON-3"])
+        );
+        assert_eq!(
+            prio_cache["bal-sec_mq-bal_prio"]["outbounds"],
+            json!(["warp-AMS-1", "warp-FRA-2", "warp-LON-3"])
+        );
+    }
+
+    #[test]
+    fn masque_key_validation_rejects_out_of_range_scalar_and_off_curve_point() {
+        let oid = [0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07];
+        let mut private_der = vec![0x30, 0x31, 0x02, 0x01, 0x01, 0x04, 0x20];
+        private_der.extend([0xff; 32]);
+        private_der.extend([0xa0, 0x0a]);
+        private_der.extend(oid);
+        assert!(is_valid_masque_private_key_b64(&B64_STD.encode({
+            let mut valid = private_der.clone();
+            valid[7..39].fill(1);
+            valid
+        })));
+        assert!(!is_valid_masque_private_key_b64(
+            &B64_STD.encode(private_der)
+        ));
+
+        let mut public_der = vec![
+            0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01,
+        ];
+        public_der.extend(oid);
+        public_der.extend([0x03, 0x42, 0x00, 0x04]);
+        public_der.extend([0; 64]);
+        assert!(!is_valid_masque_public_key_b64(&B64_STD.encode(public_der)));
+    }
+
+    #[test]
+    fn test_masque_configs_skips_invalid_keys_and_handles_cleared_list() {
+        const VALID_PRIV: &str = "MHcCAQEEIOd1qcwKASKZvJb1uDMVnmaIysWqdGoALfrCSnbKcuDIoAoGCCqGSM49AwEHoUQDQgAE2GhRYmZqGqYy6FMv1Lm8GFLFFP3wiGLd81r8+JguIDITzOL293GUkdrLQdBAdu43GY89iH40I/Me72aCh8GKQw==";
+        const VALID_PUB: &str = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE2GhRYmZqGqYy6FMv1Lm8GFLFFP3wiGLd81r8+JguIDITzOL293GUkdrLQdBAdu43GY89iH40I/Me72aCh8GKQw==";
+        const PKCS8_PRIV: &str = "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg53WpzAoBIpm8lvW4MxWeZojKxap0agAt+sJKdspy4MihRANCAATYaFFiZmoapjLoUy/UubwYUsUU/fCIYt3zWvz4mC4gMhPM4vb3cZSR2stB0EB27jcZjz2IfjQj8x7vZoKHwYpD";
+
+        let mixed = OutboundSource {
+            id: "src_mq_mixed_keys".to_string(),
+            enabled: true,
+            name: "MixedKeys".to_string(),
+            source_type: "masque".to_string(),
+            masque_configs: vec![
+                json!({
+                    "name": "valid-cf-1",
+                    "server": "162.159.198.1",
+                    "server_port": 4443,
+                    "profile": "cloudflare",
+                    "private_key": VALID_PRIV,
+                    "public_key": VALID_PUB,
+                    "ip": "172.16.0.2/32"
+                })
+                .to_string(),
+                json!({
+                    "name": "bad-pkcs8",
+                    "server": "162.159.198.2",
+                    "server_port": 443,
+                    "profile": "cloudflare",
+                    "private_key": PKCS8_PRIV,
+                    "public_key": VALID_PUB,
+                    "ip": "172.16.0.2/32"
+                })
+                .to_string(),
+                json!({
+                    "name": "bad-base64",
+                    "server": "162.159.198.3",
+                    "server_port": 443,
+                    "profile": "cloudflare",
+                    "private_key": "!!!not-base64!!!",
+                    "public_key": VALID_PUB,
+                    "ip": "172.16.0.2/32"
+                })
+                .to_string(),
+                json!({
+                    "name": "bad-missing-pub",
+                    "server": "162.159.198.4",
+                    "server_port": 443,
+                    "profile": "cloudflare",
+                    "private_key": VALID_PRIV,
+                    "ip": "172.16.0.2/32"
+                })
+                .to_string(),
+                json!({
+                    "name": "bad-pub-der",
+                    "server": "162.159.198.5",
+                    "server_port": 443,
+                    "profile": "cloudflare",
+                    "private_key": VALID_PRIV,
+                    "public_key": "UFVCREVSREFUQT09",
+                    "ip": "172.16.0.2/32"
+                })
+                .to_string(),
+                json!({
+                    "name": "bad-cidr",
+                    "server": "162.159.198.6",
+                    "server_port": 443,
+                    "profile": "cloudflare",
+                    "private_key": VALID_PRIV,
+                    "public_key": VALID_PUB,
+                    "ip": "not-an-ip/32"
+                })
+                .to_string(),
+                json!({
+                    "name": "valid-std-2",
+                    "server": "162.159.198.7",
+                    "server_port": 8443,
+                    "profile": "standard",
+                    "ip": "172.16.0.7/32",
+                    "uri": "https://162.159.198.7/.well-known/masque/udp/{target_host}/{target_port}/"
+                })
+                .to_string(),
+            ],
+            ..Default::default()
+        };
+
+        let built = build_source_outbounds(&mixed);
+        let tags: Vec<&str> = built.iter().map(|(t, _, _)| t.as_str()).collect();
+        assert_eq!(tags, vec!["valid-cf-1", "valid-std-2"]);
+
+        // Deleting all nodes and clearing legacy scalar fields must emit 0 MASQUE outbounds.
+        let cleared = OutboundSource {
+            id: "src_mq_cleared".to_string(),
+            enabled: true,
+            name: "Cleared".to_string(),
+            source_type: "masque".to_string(),
+            ..Default::default()
+        };
+        assert!(build_source_outbounds(&cleared).is_empty());
+    }
+
+    #[test]
     fn test_rc4_config_gen_dns_no_detour_and_ru_bypass_before_proxy() {
         let mut store = make_bypass_before_match_all_store(true);
         store.settings.dns_type = "doh".to_string();
@@ -34182,6 +34627,21 @@ proxies:
         };
         let outs_cust = build_source_outbounds(&tor_custom);
         assert_eq!(outs_cust[0].1["server_port"], 9150);
+
+        // issue #577: a Tor daemon on another host must dial that host,
+        // not the hardcoded localhost fallback.
+        let tor_remote = OutboundSource {
+            id: "src_tor3".to_string(),
+            enabled: true,
+            name: "Remote Tor".to_string(),
+            source_type: "tor".to_string(),
+            server: "192.168.10.1".to_string(),
+            tor_socks_port: 9050,
+            ..Default::default()
+        };
+        let outs_remote = build_source_outbounds(&tor_remote);
+        assert_eq!(outs_remote[0].1["server"], "192.168.10.1");
+        assert_eq!(outs_remote[0].1["server_port"], 9050);
     }
 
     #[test]
@@ -34356,5 +34816,1413 @@ proxies:
         assert_eq!(tdns["server_port"], 2053);
         assert_eq!(tdns["tls"]["certificate_sha256"], pin);
         assert_eq!(tdns["tls"]["insecure"], true);
+    }
+
+    #[test]
+    fn block_condition_udp_443_with_mirrored_section_lists_keeps_network_and_port_on_all_rules() {
+        let mut store = RouterStoreData::default();
+        store.conditions.push(TrafficCondition {
+            id: "cond_yt_quic".to_string(),
+            enabled: true,
+            name: "YT QUIC".to_string(),
+            condition_type: "atomic".to_string(),
+            community_lists: vec!["youtube".to_string()],
+            domains: vec!["googlevideo.com".to_string(), "ytimg.com".to_string()],
+            l4_proto: "udp".to_string(),
+            ports: vec!["443".to_string()],
+            ..Default::default()
+        });
+        store.sections.push(RoutingSection {
+            id: "block_yt_quic".to_string(),
+            enabled: true,
+            label: "Block YT QUIC".to_string(),
+            action: "block".to_string(),
+            connection_type: "block".to_string(),
+            condition_refs: vec!["cond_yt_quic".to_string()],
+            // Simulate UI mirroring community_lists / ports / protocol to parent section
+            community_lists: vec!["youtube".to_string()],
+            ports: vec!["443".to_string()],
+            protocol: vec!["udp".to_string()],
+            ..Default::default()
+        });
+
+        let cfg = compile_core_config_with_wan6(&store, false).expect("compile block udp/443");
+        let rules = cfg["route"]["rules"].as_array().expect("route rules");
+        let block_rules: Vec<&Value> = rules
+            .iter()
+            .filter(|r| r.get("outbound").and_then(Value::as_str) == Some("block"))
+            .collect();
+        assert!(
+            block_rules.len() >= 2,
+            "expected rules for both trs-youtube and domain_suffix: {block_rules:?}"
+        );
+        for br in &block_rules {
+            assert_eq!(
+                br.get("network").and_then(Value::as_str),
+                Some("udp"),
+                "block rule leaked without network=udp: {br}"
+            );
+            assert_eq!(
+                br.get("port"),
+                Some(&json!([443])),
+                "block rule leaked without port=[443]: {br}"
+            );
+        }
+        assert!(
+            block_rules
+                .iter()
+                .any(|r| r.get("rule_set") == Some(&json!(["trs-youtube"]))),
+            "expected scoped trs-youtube block rule: {block_rules:?}"
+        );
+        assert!(
+            block_rules.iter().any(|r| {
+                r.get("domain_suffix") == Some(&json!(["googlevideo.com", "ytimg.com"]))
+            }),
+            "expected scoped domain_suffix block rule: {block_rules:?}"
+        );
+    }
+
+    #[test]
+    fn inline_section_l4_protocol_udp_maps_to_network_not_l7_protocol() {
+        let mut store = RouterStoreData::default();
+        store.sections.push(RoutingSection {
+            id: "inline_block_udp".to_string(),
+            enabled: true,
+            label: "Inline Block UDP".to_string(),
+            action: "block".to_string(),
+            connection_type: "block".to_string(),
+            community_lists: vec!["youtube".to_string()],
+            ports: vec!["443".to_string()],
+            protocol: vec!["udp".to_string()],
+            ..Default::default()
+        });
+        let cfg = compile_core_config_with_wan6(&store, false).expect("compile inline udp");
+        let rules = cfg["route"]["rules"].as_array().expect("route rules");
+        let block_rule = rules
+            .iter()
+            .find(|r| {
+                r.get("outbound").and_then(Value::as_str) == Some("block")
+                    && r.get("rule_set") == Some(&json!(["trs-youtube"]))
+            })
+            .expect("inline trs-youtube block rule");
+        assert_eq!(block_rule.get("network"), Some(&json!("udp")));
+        assert_eq!(block_rule.get("port"), Some(&json!([443])));
+        assert!(
+            block_rule.get("protocol").is_none(),
+            "L4 udp must map to network, not protocol: {block_rule}"
+        );
+    }
+
+    #[test]
+    fn anycast_ip_overrides_emits_hosts_dns_and_priority_route_without_local_suffixes() {
+        let mut store = RouterStoreData::default();
+        store.sections.push(RoutingSection {
+            id: "discord_desync_tcp".to_string(),
+            enabled: true,
+            label: "Discord TCP".to_string(),
+            action: "desync".to_string(),
+            connection_type: "desync".to_string(),
+            desync_preset: "multi_disorder".to_string(),
+            community_lists: vec!["discord".to_string()],
+            anycast_ip_overrides: vec![
+                "media.discordapp.net=162.159.135.232".to_string(),
+                "162.159.135.233 cdn.discordapp.com".to_string(),
+            ],
+            ..Default::default()
+        });
+        let cfg = compile_core_config_with_wan6(&store, false).expect("compile core config");
+
+        let servers = cfg["dns"]["servers"].as_array().expect("dns servers");
+        let hosts_srv = servers
+            .iter()
+            .find(|s| s.get("tag").and_then(Value::as_str) == Some("dns-custom-hosts"))
+            .expect("dns-custom-hosts server");
+        let predefined = hosts_srv["predefined"]
+            .as_object()
+            .expect("predefined hosts");
+        assert_eq!(
+            predefined.get("media.discordapp.net"),
+            Some(&json!(["162.159.135.232"]))
+        );
+        assert_eq!(
+            predefined.get("cdn.discordapp.com"),
+            Some(&json!(["162.159.135.233"]))
+        );
+
+        let dns_rules = cfg["dns"]["rules"].as_array().expect("dns rules");
+        assert!(
+            dns_rules.iter().any(|r| {
+                r.get("server").and_then(Value::as_str) == Some("dns-custom-hosts")
+                    && r.get("domain")
+                        == Some(&json!(["cdn.discordapp.com", "media.discordapp.net"]))
+            }),
+            "expected dns rule routing override domains to dns-custom-hosts: {dns_rules:?}"
+        );
+        assert!(
+            !dns_rules.iter().any(|r| {
+                let srv = r.get("server").and_then(Value::as_str);
+                matches!(srv, Some("dnsmasq-server") | Some("dns-local"))
+                    && (r.to_string().contains("discordapp.com")
+                        || r.to_string().contains("discordapp.net"))
+            }),
+            "anycast_ip_overrides must not enter local_domain_suffixes / local DNS rules: {dns_rules:?}"
+        );
+
+        let route_rules = cfg["route"]["rules"].as_array().expect("route rules");
+        assert!(
+            !route_rules.iter().any(|r| {
+                r.get("invert").and_then(Value::as_bool) == Some(true)
+                    && (r.to_string().contains("media.discordapp.net")
+                        || r.to_string().contains("cdn.discordapp.com"))
+            }),
+            "route rules must not contain inverted exclusions for anycast_ip_overrides: {route_rules:?}"
+        );
+        let resolve_idx = route_rules
+            .iter()
+            .position(|r| {
+                r.get("action").and_then(Value::as_str) == Some("resolve")
+                    && r.get("server").and_then(Value::as_str) == Some("dns-custom-hosts")
+                    && r.get("domain")
+                        == Some(&json!(["media.discordapp.net", "cdn.discordapp.com"]))
+            })
+            .expect("resolve rule using dns-custom-hosts");
+        let domain_idx = route_rules
+            .iter()
+            .position(|r| {
+                r.get("outbound").and_then(Value::as_str) == Some("desync-sec-discord_desync_tcp")
+                    && r.get("domain")
+                        == Some(&json!(["media.discordapp.net", "cdn.discordapp.com"]))
+            })
+            .expect("domain override route rule");
+        let cidr_idx = route_rules
+            .iter()
+            .position(|r| {
+                r.get("outbound").and_then(Value::as_str) == Some("desync-sec-discord_desync_tcp")
+                    && r.get("ip_cidr")
+                        == Some(&json!(["162.159.135.232/32", "162.159.135.233/32"]))
+            })
+            .expect("ip_cidr override route rule");
+        assert!(resolve_idx < domain_idx && domain_idx < cidr_idx);
+    }
+    #[test]
+    fn test_prepared_sources_and_direct_candidate_helper_match_public_resolvers() {
+        let store = RouterStoreData {
+            outbound_sources: vec![
+                OutboundSource {
+                    id: "src_manual".into(),
+                    enabled: true,
+                    name: "Manual".into(),
+                    source_type: "proxy_links".into(),
+                    proxy_links: vec![
+                        "vless://11111111-2222-4333-8444-555555555555@203.0.113.10:443?encryption=none#DE-Node1".into(),
+                        "vless://11111111-2222-4333-8444-555555555555@203.0.113.11:443?encryption=none#US-Node2".into(),
+                    ],
+                    ..Default::default()
+                },
+                OutboundSource {
+                    id: "src_ts".into(),
+                    enabled: true,
+                    name: "Tailnet".into(),
+                    source_type: "tailscale".into(),
+                    tailscale_auth_key: "tskey-auth-synth".into(),
+                    ..Default::default()
+                },
+            ],
+            outbound_groups: vec![OutboundGroup {
+                id: "grp_mix".into(),
+                enabled: true,
+                name: "Mixed".into(),
+                primary_refs: vec!["src_manual".into()],
+                backup_refs: vec!["src_ts".into()],
+                ..Default::default()
+            }],
+            balancers: vec![BalancerConfig {
+                id: "bal_main".into(),
+                enabled: true,
+                name: "Bal".into(),
+                balancer_type: "urltest".into(),
+                mode: "least_test".into(),
+                ..Default::default()
+            }],
+            sections: vec![RoutingSection {
+                id: "sec_p2".into(),
+                enabled: true,
+                label: "Phase2".into(),
+                connection_type: "proxy".into(),
+                action: "proxy".into(),
+                outbound_source_refs: vec!["src_manual".into()],
+                outbound_group_ref: "grp_mix".into(),
+                balancer_refs: vec!["bal_main".into()],
+                section_filter_mode: "include".into(),
+                section_include_prefixes: vec!["DE-".into()],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+
+        let prepared = PreparedSources::build(&store);
+        assert_eq!(
+            prepared.raw_group_tag_map,
+            resolve_outbound_group_member_tags(&store)
+        );
+
+        let sec = &store.sections[0];
+        let allowed_prepared =
+            resolve_section_allowed_member_tags_with_prepared(&store, sec, &prepared);
+        let allowed_pub = resolve_section_allowed_member_tags(&store, sec);
+        assert_eq!(allowed_prepared, allowed_pub);
+
+        let mut direct_tags = Vec::new();
+        collect_section_direct_candidate_tags(
+            sec,
+            &prepared.raw_source_tag_map,
+            &prepared.raw_group_tag_map,
+            &mut direct_tags,
+        );
+        assert!(direct_tags.iter().any(|t| t == "DE-Node1"));
+        assert!(direct_tags.iter().any(|t| t == "US-Node2"));
+
+        let bal_prepared = build_all_section_balancer_caches_with_prepared(&store, &prepared);
+        let bal_pub = build_all_section_balancer_caches(&store);
+        assert_eq!(bal_prepared, bal_pub);
+
+        // Also verify fast-borrow path (no tailscale / hidden / duplicate source IDs) matches.
+        let mut store_fast = store;
+        store_fast.outbound_sources.retain(|s| s.id != "src_ts");
+        store_fast.outbound_groups[0]
+            .backup_refs
+            .retain(|id| id != "src_ts");
+        let prep_fast = PreparedSources::build(&store_fast);
+        assert_eq!(
+            build_all_section_balancer_caches_with_prepared(&store_fast, &prep_fast),
+            build_all_section_balancer_caches(&store_fast)
+        );
+    }
+
+    #[test]
+    fn test_prepared_sources_deduplicates_duplicate_source_ids() {
+        let store = RouterStoreData {
+            outbound_sources: vec![
+                OutboundSource {
+                    id: "src_dup".into(),
+                    enabled: true,
+                    name: "DupFirst".into(),
+                    source_type: "proxy_links".into(),
+                    proxy_links: vec![
+                        "vless://11111111-2222-4333-8444-555555555555@203.0.113.10:443?encryption=none#DE-DupFirst".into(),
+                    ],
+                    ..Default::default()
+                },
+                OutboundSource {
+                    id: "src_dup".into(),
+                    enabled: true,
+                    name: "DupSecond".into(),
+                    source_type: "proxy_links".into(),
+                    proxy_links: vec![
+                        "vless://11111111-2222-4333-8444-555555555555@203.0.113.22:443?encryption=none#NL-DupSecond".into(),
+                    ],
+                    ..Default::default()
+                },
+            ],
+            outbound_groups: vec![OutboundGroup {
+                id: "grp_dup".into(),
+                enabled: true,
+                name: "DupGrp".into(),
+                primary_refs: vec!["src_dup".into()],
+                ..Default::default()
+            }],
+            sections: vec![RoutingSection {
+                id: "sec_dup".into(),
+                enabled: true,
+                label: "DupSec".into(),
+                connection_type: "proxy".into(),
+                action: "proxy".into(),
+                outbound_source_refs: vec!["src_dup".into()],
+                outbound_group_ref: "grp_dup".into(),
+                section_filter_mode: "include".into(),
+                section_include_countries: vec!["NL".into()],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+
+        let prepared = PreparedSources::build(&store);
+        assert_eq!(prepared.visible_outbound_refs(&store).len(), 1);
+        assert_eq!(
+            prepared
+                .raw_source_tag_map
+                .get("src_dup")
+                .map(Vec::as_slice),
+            Some(&["NL-DupSecond".to_string()][..])
+        );
+        assert_eq!(
+            prepared.raw_group_tag_map,
+            resolve_outbound_group_member_tags(&store)
+        );
+        let allowed = resolve_section_allowed_member_tags_with_prepared(
+            &store,
+            &store.sections[0],
+            &prepared,
+        );
+        assert!(allowed.is_some_and(|set| set.contains("NL-DupSecond")));
+    }
+
+    #[test]
+    fn test_punycode_normalize_domain_ascii_cyrillic_and_wildcards() {
+        assert_eq!(
+            normalize_domain_ascii("яндекс.рф"),
+            "xn--d1acpjx3f.xn--p1ai"
+        );
+        assert_eq!(
+            normalize_domain_ascii("*.пример.рф"),
+            "*.xn--e1afmkfd.xn--p1ai"
+        );
+        assert_eq!(normalize_domain_ascii("Example.COM"), "example.com");
+        assert_eq!(normalize_domain_ascii("198.51.100.1"), "198.51.100.1");
+    }
+
+    #[test]
+    fn test_fail_closed_exclusions_split_dns_section_direct_by_matcher_class() {
+        let store = RouterStoreData {
+            sections: vec![
+                RoutingSection {
+                    id: "dns_sec".into(),
+                    enabled: true,
+                    action: "dns".into(),
+                    connection_type: "dns".into(),
+                    dns_servers: vec!["77.88.8.8".into()],
+                    user_domains: vec!["example.ru".into()],
+                    ..Default::default()
+                },
+                RoutingSection {
+                    id: "fc_proxy".into(),
+                    enabled: true,
+                    action: "connection".into(),
+                    connection_type: "proxy".into(),
+                    fail_policy: "block".into(),
+                    user_domains: vec!["blocked.example.com".into()],
+                    user_subnets: vec!["203.0.113.0/24".into()],
+                    ..Default::default()
+                },
+            ],
+            outbound_sources: vec![OutboundSource {
+                id: "s1".into(),
+                enabled: true,
+                source_type: "proxy_links".into(),
+                proxy_links: vec!["vless://11111111-2222-4333-8444-555555555555@198.51.100.1:443?encryption=none#N1".into()],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut s = store;
+        s.sections[1].outbound_source_refs = vec!["s1".into()];
+        let cfg = compile_core_config(&s).expect("compile core config");
+        let rules = cfg["route"]["rules"].as_array().unwrap();
+        let direct_logical = rules
+            .iter()
+            .find(|r| {
+                r.get("outbound").and_then(Value::as_str) == Some("direct")
+                    && r.get("type").and_then(Value::as_str) == Some("logical")
+            })
+            .expect("DNS direct rule wrapped with logical exclusions");
+        let subs = direct_logical["rules"].as_array().unwrap();
+        assert!(subs.iter().any(|sub| {
+            sub.get("invert").and_then(Value::as_bool) == Some(true)
+                && sub.get("domain_suffix").is_some()
+                && sub.get("ip_cidr").is_none()
+        }));
+        assert!(subs.iter().any(|sub| {
+            sub.get("invert").and_then(Value::as_bool) == Some(true)
+                && sub.get("ip_cidr").is_some()
+                && sub.get("domain_suffix").is_none()
+        }));
+    }
+
+    #[test]
+    fn test_adblock_section_keeps_fakeip_dns_under_selective_tproxy() {
+        let mut store = RouterStoreData::default();
+        store.settings.proxy_mode = "tproxy".into();
+        store.settings.selective_tproxy = true;
+        store.settings.fakeip_enabled = true;
+        store.sections = vec![RoutingSection {
+            id: "ads".into(),
+            enabled: true,
+            action: "block".into(),
+            connection_type: "block".into(),
+            user_domains: vec!["ads.example.net".into()],
+            ..Default::default()
+        }];
+        let cfg = compile_core_config(&store).expect("compile core config");
+        let dns_rules = cfg["dns"]["rules"].as_array().unwrap();
+        assert!(dns_rules.iter().any(|r| {
+            r.get("server").and_then(Value::as_str) == Some("dns-fakeip")
+                && r.to_string().contains("ads.example.net")
+        }));
+    }
+
+    #[test]
+    fn test_subscription_urltest_groups_with_cipher_hidden_nodes() {
+        let sub = OutboundSource {
+            id: "sub_enc".into(),
+            name: "EncSub".into(),
+            source_type: "subscription".into(),
+            enabled: true,
+            include_urltest_groups: true,
+            hide_urltest_group_outbounds: true,
+            cached_nodes: vec![
+                ParsedProxyNode {
+                    tag: "c9f8a1b2-enc-1".into(),
+                    protocol: "vless".into(),
+                    server: "198.51.100.11".into(),
+                    server_port: 443,
+                    raw_uri: "json:hidden".into(),
+                    outbound_json: json!({
+                        "type": "vless",
+                        "tag": "c9f8a1b2-enc-1",
+                        "server": "198.51.100.11",
+                        "server_port": 443
+                    }),
+                    ..Default::default()
+                },
+                ParsedProxyNode {
+                    tag: "Балансир-Авто".into(),
+                    protocol: "urltest".into(),
+                    raw_uri: "json:urltest|Балансир-Авто".into(),
+                    outbound_json: json!({
+                        "type": "urltest",
+                        "tag": "Балансир-Авто",
+                        "outbounds": ["c9f8a1b2-enc-1"]
+                    }),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let store = RouterStoreData {
+            outbound_sources: vec![sub],
+            sections: vec![RoutingSection {
+                id: "Main".into(),
+                enabled: true,
+                connection_type: "proxy".into(),
+                action: "connection".into(),
+                outbound_source_refs: vec!["sub_enc".into()],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let cfg = compile_core_config(&store).expect("compile core config");
+        let outbounds = cfg["outbounds"].as_array().unwrap();
+        let leaf = outbounds
+            .iter()
+            .find(|o| o.get("tag").and_then(Value::as_str) == Some("c9f8a1b2-enc-1"))
+            .expect("hidden cipher leaf present in compiled outbounds");
+        assert!(leaf.get("__tachyon_hidden").is_none());
+        let grp = outbounds
+            .iter()
+            .find(|o| o.get("tag").and_then(Value::as_str) == Some("Балансир-Авто"))
+            .expect("urltest balancer present");
+        assert!(
+            grp["outbounds"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v.as_str() == Some("c9f8a1b2-enc-1"))
+        );
+    }
+
+    #[test]
+    fn test_corporate_vpn_dns_fastest_ip_and_desync_address_health_extra() {
+        let mut store = RouterStoreData::default();
+        store.settings.corporate_vpn_direct = true;
+        store.settings.corporate_vpn_gateways =
+            vec!["198.51.100.20".into(), "vpn.corp.example".into()];
+        store.settings.dns_fastest_ip = true;
+        store.settings.dns_fastest_ip_timeout_ms = 250;
+        store.settings.desync_addr_health = true;
+        store.settings.desync_addr_fail_threshold = 4;
+        store.settings.desync_addr_quarantine_secs = 900;
+        store.settings.desync_addr_probe_attribution = false;
+        store.settings.desync_extra =
+            r#"{"tag":"forbidden","type":"direct","repeats":3}"#.to_string();
+        store.outbound_sources = vec![OutboundSource {
+            id: "ds".into(),
+            enabled: true,
+            source_type: "desync".into(),
+            desync_preset: "auto".into(),
+            ..Default::default()
+        }];
+        store.sections = vec![RoutingSection {
+            id: "Main".into(),
+            enabled: true,
+            connection_type: "desync".into(),
+            action: "connection".into(),
+            outbound_source_refs: vec!["ds".into()],
+            ..Default::default()
+        }];
+
+        let cfg = compile_core_config(&store).expect("compile core config");
+        assert_eq!(cfg["dns"]["fastest_ip"]["enabled"], true);
+        assert_eq!(cfg["dns"]["fastest_ip"]["timeout"], "250ms");
+        assert_eq!(cfg["dns"]["fastest_ip"]["port"], 443);
+
+        let rules = cfg["route"]["rules"].as_array().unwrap();
+        assert!(rules.iter().any(
+            |r| r.get("outbound").and_then(Value::as_str) == Some("direct")
+                && r.to_string().contains("198.51.100.20/32")
+        ));
+        assert!(rules.iter().any(
+            |r| r.get("outbound").and_then(Value::as_str) == Some("direct")
+                && r.to_string().contains("vpn.corp.example")
+        ));
+
+        let ds = cfg["outbounds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o.get("tag").and_then(Value::as_str) == Some("desync-ds"))
+            .expect("desync outbound");
+        assert_eq!(ds["type"], "desync");
+        assert_eq!(ds["address_health"]["enabled"], true);
+        assert_eq!(ds["address_health"]["fail_threshold"], 4);
+        assert_eq!(ds["address_health"]["quarantine_secs"], 900);
+        assert_eq!(ds["address_health"]["probe_attribution"], false);
+        assert_eq!(ds["repeats"], 3);
+    }
+
+    #[test]
+    fn test_sub_parity_merged_subs_and_dns_toggles() {
+        assert!(parse_proxy_uri("trojan-go://pw@1.2.3.4:443#TG", 0).is_some());
+        assert!(parse_proxy_uri("tuic5://uuid:pw@1.2.3.4:443#T5", 0).is_some());
+        assert!(parse_proxy_uri("trusttunnel://u:p@1.2.3.4:443#TT", 0).is_some());
+        assert!(parse_proxy_uri("sudoku://key@1.2.3.4:443#SDK", 0).is_some());
+
+        let legit_loopback = ParsedProxyNode {
+            tag: "Local Tunnel".into(),
+            protocol: "vless".into(),
+            server: "127.0.0.1".into(),
+            server_port: 10808,
+            country: String::new(),
+            raw_uri: String::new(),
+            outbound_json: json!({"type":"vless","uuid":"11111111-1111-1111-1111-111111111111"}),
+        };
+        assert!(is_usable_sub_node(&legit_loopback));
+
+        let banner_loopback = ParsedProxyNode {
+            tag: "⚠️ Трафик истёк".into(),
+            protocol: "vless".into(),
+            server: "127.0.0.1".into(),
+            server_port: 443,
+            country: String::new(),
+            raw_uri: String::new(),
+            outbound_json: json!({"type":"vless","uuid":"11111111-1111-1111-1111-111111111111"}),
+        };
+        assert!(!is_usable_sub_node(&banner_loopback));
+
+        let mut store = RouterStoreData {
+            outbound_sources: vec![
+                OutboundSource {
+                    id: "sub_a".into(),
+                    enabled: true,
+                    source_type: "subscription".into(),
+                    cached_nodes: vec![ParsedProxyNode {
+                        tag: "Edge".into(),
+                        protocol: "vless".into(),
+                        server: "198.51.100.1".into(),
+                        server_port: 443,
+                        country: "DE".into(),
+                        raw_uri: String::new(),
+                        outbound_json: json!({"type":"vless","tag":"Edge","server":"198.51.100.1","server_port":443,"uuid":"aaaa"}),
+                    }],
+                    ..Default::default()
+                },
+                OutboundSource {
+                    id: "sub_merged".into(),
+                    enabled: true,
+                    source_type: "subscription".into(),
+                    merged_subscription_ids: vec!["sub_a".into()],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        store.settings.dns_strip_svcb_hints = false;
+        store.settings.dns_desync_doh_dot = true;
+        store.settings.dns_type = "doh".into();
+        store.settings.dns_servers = vec!["https://1.1.1.1/dns-query".into()];
+        let built = build_all_source_outbounds(&store);
+        assert_eq!(built["sub_merged"].len(), 1);
+
+        let cfg = compile_core_config(&store).expect("compile core config");
+        let dns_rules = cfg["dns"]["rules"].as_array().unwrap();
+        let has_svcb_strip = |rules: &[Value]| {
+            rules.iter().any(|r| {
+                r.get("query_type")
+                    .and_then(|v| v.as_array())
+                    .is_some_and(|arr| arr.iter().any(|q| q == "HTTPS" || q == "SVCB"))
+            })
+        };
+        assert!(!has_svcb_strip(dns_rules));
+        store.settings.dns_strip_svcb_hints = true;
+        let cfg_with_strip = compile_core_config(&store).expect("compile with svcb strip");
+        let dns_rules_with_strip = cfg_with_strip["dns"]["rules"].as_array().unwrap();
+        assert!(has_svcb_strip(dns_rules_with_strip));
+        let dns_servers = cfg["dns"]["servers"].as_array().unwrap();
+        let primary_srv = dns_servers
+            .iter()
+            .find(|s| s["tag"] == "dns-remote-1")
+            .unwrap();
+        assert_eq!(primary_srv["detour"], "adaptive-desync-default");
+    }
+
+    #[test]
+    fn test_time_window_normalization_and_section_preservation_issue_635() {
+        assert_eq!(
+            normalize_and_validate_time_window("00:00 - 23:59").unwrap(),
+            "00:00-23:59"
+        );
+        assert_eq!(
+            normalize_and_validate_time_window("Mon - Sun 00:00 - 23:59").unwrap(),
+            "Mon-Sun 00:00-23:59"
+        );
+        assert_eq!(
+            normalize_and_validate_time_window("00:00-23:59 Mon-Sun").unwrap(),
+            "Mon-Sun 00:00-23:59"
+        );
+        assert_eq!(
+            normalize_and_validate_time_window("Пн - Вс 09:00 – 18:00 UTC+3").unwrap(),
+            "Пн-Вс 09:00-18:00 UTC+3"
+        );
+        assert_eq!(
+            normalize_and_validate_time_window("00:00-23:59 -05:00").unwrap(),
+            "00:00-23:59 -05:00"
+        );
+        assert!(normalize_and_validate_time_window("invalid-schedule").is_err());
+
+        let mut store = RouterStoreData::default();
+        store.settings.ipv6_mode = "off".to_string();
+        store.outbound_sources = vec![OutboundSource {
+            id: "src_p".into(),
+            enabled: true,
+            source_type: "vless".into(),
+            proxy_links: vec![
+                "vless://11111111-1111-1111-1111-111111111111@198.51.100.10:443?type=tcp#P".into(),
+            ],
+            ..Default::default()
+        }];
+        store.conditions = vec![TrafficCondition {
+            id: "cond_tw".into(),
+            enabled: true,
+            name: "Bad TW".into(),
+            domains: vec!["example.org".into()],
+            time_window: "bad-schedule-format".into(),
+            ..Default::default()
+        }];
+        store.sections = vec![RoutingSection {
+            id: "sec_tw".into(),
+            enabled: true,
+            label: "TW Sec".into(),
+            action: "proxy".into(),
+            outbound_source_refs: vec!["src_p".into()],
+            condition_refs: vec!["cond_tw".into()],
+            ..Default::default()
+        }];
+
+        let cfg = compile_core_config_with_wan6(&store, false).expect("compile");
+        let rules = cfg["route"]["rules"].as_array().unwrap();
+        assert!(
+            rules.iter().any(|r| {
+                r.get("domain_suffix")
+                    .and_then(|v| v.as_array())
+                    .is_some_and(|a| a.iter().any(|d| d == "example.org"))
+                    && r.get("time_window").is_none()
+            }),
+            "invalid time_window must be dropped safely without dropping section domain rules"
+        );
+    }
+
+    #[test]
+    fn test_remote_plain_txt_lst_urls_never_emit_binary_format_issue_634() {
+        let tmp_dir =
+            std::env::temp_dir().join(format!("tachyon_remote_plain_634_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        std::fs::create_dir_all(&tmp_dir).unwrap();
+
+        let url_cached = "https://example.test/twitter.lst";
+        let url_uncached = "https://example.test/missing-domains.txt";
+
+        let cached_lst_path =
+            remote_plain_ruleset_cache_path(&tmp_dir.to_string_lossy(), url_cached);
+        std::fs::write(&cached_lst_path, "x.com\n104.244.42.0/24\n").unwrap();
+
+        let mut store = RouterStoreData::default();
+        store.settings.ipv6_mode = "off".to_string();
+        store.settings.rulesets_dir = tmp_dir.to_string_lossy().into_owned();
+        store.outbound_sources = vec![OutboundSource {
+            id: "src_p".into(),
+            enabled: true,
+            source_type: "vless".into(),
+            proxy_links: vec![
+                "vless://11111111-1111-1111-1111-111111111111@198.51.100.10:443?type=tcp#P".into(),
+            ],
+            ..Default::default()
+        }];
+        store.conditions = vec![TrafficCondition {
+            id: "cond_lst".into(),
+            enabled: true,
+            name: "Remote Plain Lists".into(),
+            domain_ip_lists: vec![url_cached.into(), url_uncached.into()],
+            ..Default::default()
+        }];
+        store.sections = vec![RoutingSection {
+            id: "sec_lst".into(),
+            enabled: true,
+            label: "List Sec".into(),
+            action: "proxy".into(),
+            outbound_source_refs: vec!["src_p".into()],
+            condition_refs: vec!["cond_lst".into()],
+            ..Default::default()
+        }];
+
+        let cfg = compile_core_config_with_wan6(&store, false).expect("compile");
+        let rule_sets = cfg["route"]["rule_set"].as_array().unwrap();
+        let tag_cached = custom_ruleset_tag("remote", url_cached);
+        let tag_uncached = custom_ruleset_tag("remote", url_uncached);
+
+        let rs_cached = rule_sets
+            .iter()
+            .find(|r| r["tag"] == tag_cached)
+            .expect("cached remote .lst rule_set");
+        assert_eq!(rs_cached["type"], "local");
+        assert_eq!(rs_cached["format"], "source");
+        let compiled_json = std::fs::read_to_string(rs_cached["path"].as_str().unwrap()).unwrap();
+        assert!(compiled_json.contains("104.244.42.0/24"));
+        assert!(compiled_json.contains("x.com"));
+
+        let rs_uncached = rule_sets
+            .iter()
+            .find(|r| r["tag"] == tag_uncached)
+            .expect("uncached remote .txt rule_set");
+        assert_eq!(rs_uncached["type"], "local");
+        assert_eq!(rs_uncached["format"], "source");
+        assert!(std::path::Path::new(rs_uncached["path"].as_str().unwrap()).is_file());
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn build_desync_outbound_preserves_auto_tune_and_udp_fake_with_opts() {
+        let src = OutboundSource {
+            id: "Desync".to_string(),
+            enabled: true,
+            source_type: "desync".to_string(),
+            desync_preset: "custom".to_string(),
+            desync_mode: "fake_split".to_string(),
+            desync_opts: "mode=fake_split split_pos=midsld fooling=md5_badack".to_string(),
+            desync_auto_tune: true,
+            desync_quic_fake: true,
+            desync_udp_repeats: 4,
+            desync_udp_fake_ttl: 5,
+            desync_udplen: 64,
+            ..Default::default()
+        };
+        let ob = &build_source_outbounds(&src)[0].1;
+        assert_eq!(ob["auto_tune"], true);
+        assert_eq!(ob["udp_fake"], true);
+        assert_eq!(ob["udp_repeats"], 4);
+        assert_eq!(ob["udp_fake_ttl"], 5);
+        assert_eq!(ob["udplen"], 64);
+
+        let src_explicit_off = OutboundSource {
+            desync_opts: "mode=oob split_pos=midsld auto_tune=false udp_fake=false".to_string(),
+            ..src
+        };
+        let ob_off = &build_source_outbounds(&src_explicit_off)[0].1;
+        assert_eq!(ob_off["auto_tune"], false);
+        assert_eq!(ob_off["udp_fake"], false);
+    }
+
+    #[test]
+    fn build_desync_outbound_emits_auto_tune_for_custom_mode() {
+        let src = OutboundSource {
+            id: "CustomAuto".to_string(),
+            enabled: true,
+            source_type: "desync".to_string(),
+            desync_preset: "custom".to_string(),
+            desync_mode: "fake_split".to_string(),
+            desync_auto_tune: true,
+            ..Default::default()
+        };
+        let ob = &build_source_outbounds(&src)[0].1;
+        assert_eq!(ob["mode"], "fake_split");
+        assert_eq!(ob["auto_tune"], true);
+    }
+
+    #[test]
+    fn apply_outbound_common_opts_sets_insecure_for_tls_flag_and_sha256_without_sni() {
+        let src_flag = OutboundSource {
+            tls_insecure: true,
+            tls_fingerprint: "firefox".into(),
+            ..Default::default()
+        };
+        let mut vless_with_sni = json!({
+            "type": "vless",
+            "tag": "EE",
+            "server": "198.51.100.1",
+            "server_port": 5432,
+            "uuid": "11111111-1111-1111-1111-111111111111",
+            "tls": {
+                "enabled": true,
+                "alpn": ["postgresql"]
+            }
+        });
+        apply_outbound_common_opts(&src_flag, &mut vless_with_sni);
+        assert_eq!(vless_with_sni["tls"]["insecure"], true);
+        assert_eq!(
+            vless_with_sni["tls"]["utls"],
+            json!({"enabled": true, "fingerprint": "firefox"})
+        );
+
+        let src_default = OutboundSource::default();
+        let mut vless_pin_no_sni = json!({
+            "type": "vless",
+            "tag": "EE-Pin",
+            "server": "198.51.100.1",
+            "server_port": 5432,
+            "uuid": "11111111-1111-1111-1111-111111111111",
+            "tls": {
+                "enabled": true,
+                "certificate_sha256": ["deadbeef"]
+            }
+        });
+        apply_outbound_common_opts(&src_default, &mut vless_pin_no_sni);
+        assert_eq!(vless_pin_no_sni["tls"]["insecure"], true);
+
+        let mut vless_pin_explicit_false = json!({
+            "type": "vless",
+            "tag": "EE-Pin-Strict",
+            "tls": {
+                "enabled": true,
+                "insecure": false,
+                "certificate_sha256": ["deadbeef"]
+            }
+        });
+        apply_outbound_common_opts(&src_default, &mut vless_pin_explicit_false);
+        assert_eq!(vless_pin_explicit_false["tls"]["insecure"], false);
+    }
+
+    #[test]
+    fn test_telegram_community_list_always_emits_dc_subnets_even_without_community_subnets() {
+        let mut store = RouterStoreData::default();
+        store.sections.clear();
+        store.conditions.push(TrafficCondition {
+            id: "cond_tg".to_string(),
+            enabled: true,
+            condition_type: "atomic".to_string(),
+            community_lists: vec!["telegram".to_string()],
+            community_subnets: false,
+            ..Default::default()
+        });
+        store.sections.push(RoutingSection {
+            id: "tg_sec".to_string(),
+            enabled: true,
+            action: "proxy".to_string(),
+            connection_type: "proxy".to_string(),
+            condition_refs: vec!["cond_tg".to_string()],
+            community_subnets: false,
+            ..Default::default()
+        });
+
+        let cfg = compile_core_config(&store).expect("compile telegram section");
+        let rules = cfg["route"]["rules"].as_array().expect("route rules");
+        let has_dc_cidrs = rules.iter().any(|r| {
+            r.get("ip_cidr")
+                .and_then(Value::as_array)
+                .is_some_and(|arr| {
+                    [
+                        "91.108.4.0/22",
+                        "91.108.8.0/21",
+                        "91.108.16.0/21",
+                        "91.108.56.0/22",
+                        "149.154.160.0/20",
+                        "185.76.151.0/24",
+                    ]
+                    .iter()
+                    .all(|cidr| arr.iter().any(|v| v.as_str() == Some(*cidr)))
+                })
+        });
+        assert!(
+            has_dc_cidrs,
+            "Telegram DC IP CIDRs must be emitted even when community_subnets is false"
+        );
+    }
+
+    #[test]
+    fn test_outbound_dedup_key_distinguishes_relays_pq_hy2_wg_ss_and_preserves_exact_dups() {
+        let mk_node =
+            |tag: &str, proto: &str, server: &str, port: u16, ob: Value| ParsedProxyNode {
+                tag: tag.to_string(),
+                protocol: proto.to_string(),
+                server: server.to_string(),
+                server_port: port,
+                outbound_json: ob,
+                ..Default::default()
+            };
+
+        // 1) Distinct detours on the same exit node must NOT collide
+        let relay_a = mk_node(
+            "Exit-via-RU1",
+            "vless",
+            "exit.example.net",
+            443,
+            json!({
+                "type": "vless",
+                "server": "exit.example.net",
+                "server_port": 443,
+                "uuid": "11111111-1111-4111-8111-111111111111",
+                "detour": "relay-1"
+            }),
+        );
+        let relay_b = mk_node(
+            "Exit-via-RU2",
+            "vless",
+            "exit.example.net",
+            443,
+            json!({
+                "type": "vless",
+                "server": "exit.example.net",
+                "server_port": 443,
+                "uuid": "11111111-1111-4111-8111-111111111111",
+                "detour": "relay-2"
+            }),
+        );
+        assert_ne!(outbound_dedup_key(&relay_a), outbound_dedup_key(&relay_b));
+
+        // 2) VLESS PQ encryption vs plain must NOT collide
+        let pq_a = mk_node(
+            "PQ",
+            "vless",
+            "pq.example.net",
+            443,
+            json!({
+                "type": "vless",
+                "server": "pq.example.net",
+                "server_port": 443,
+                "uuid": "11111111-1111-4111-8111-111111111111",
+                "encryption": "mlkem768x25519plus.native.0rtt.key1"
+            }),
+        );
+        let pq_b = mk_node(
+            "Plain",
+            "vless",
+            "pq.example.net",
+            443,
+            json!({
+                "type": "vless",
+                "server": "pq.example.net",
+                "server_port": 443,
+                "uuid": "11111111-1111-4111-8111-111111111111"
+            }),
+        );
+        assert_ne!(outbound_dedup_key(&pq_a), outbound_dedup_key(&pq_b));
+
+        // 3) Hysteria2 distinct obfs/port-hopping must NOT collide
+        let hy_a = mk_node(
+            "Hy-A",
+            "hysteria2",
+            "hy.example.net",
+            443,
+            json!({
+                "type": "hysteria2",
+                "server": "hy.example.net",
+                "server_port": 443,
+                "password": "pw",
+                "server_ports": ["20000:25000"],
+                "obfs": { "type": "salamander", "password": "opw1" }
+            }),
+        );
+        let hy_b = mk_node(
+            "Hy-B",
+            "hysteria2",
+            "hy.example.net",
+            443,
+            json!({
+                "type": "hysteria2",
+                "server": "hy.example.net",
+                "server_port": 443,
+                "password": "pw",
+                "server_ports": ["30000:35000"],
+                "obfs": { "type": "salamander", "password": "opw2" }
+            }),
+        );
+        assert_ne!(outbound_dedup_key(&hy_a), outbound_dedup_key(&hy_b));
+
+        // 4) WireGuard / AmneziaWG with same endpoint must NOT collide across keys/params
+        let wg_a = mk_node(
+            "WG-A",
+            "wireguard",
+            "wg.example.net",
+            51820,
+            json!({
+                "type": "wireguard",
+                "server": "wg.example.net",
+                "server_port": 51820,
+                "private_key": "privA",
+                "peer_public_key": "pubA",
+                "jc": 4
+            }),
+        );
+        let wg_b = mk_node(
+            "WG-B",
+            "wireguard",
+            "wg.example.net",
+            51820,
+            json!({
+                "type": "wireguard",
+                "server": "wg.example.net",
+                "server_port": 51820,
+                "private_key": "privB",
+                "peer_public_key": "pubA",
+                "jc": 4
+            }),
+        );
+        assert_ne!(outbound_dedup_key(&wg_a), outbound_dedup_key(&wg_b));
+
+        // 5) Shadowsocks distinct cipher/plugin must NOT collide
+        let ss_a = mk_node(
+            "SS-A",
+            "shadowsocks",
+            "ss.example.net",
+            8388,
+            json!({
+                "type": "shadowsocks",
+                "server": "ss.example.net",
+                "server_port": 8388,
+                "password": "pw",
+                "method": "aes-256-gcm"
+            }),
+        );
+        let ss_b = mk_node(
+            "SS-B",
+            "shadowsocks",
+            "ss.example.net",
+            8388,
+            json!({
+                "type": "shadowsocks",
+                "server": "ss.example.net",
+                "server_port": 8388,
+                "password": "pw",
+                "method": "chacha20-ietf-poly1305"
+            }),
+        );
+        assert_ne!(outbound_dedup_key(&ss_a), outbound_dedup_key(&ss_b));
+
+        // 6) Exact duplicate differing only in tag MUST still share the same dedup key
+        let exact_dup = mk_node(
+            "Exit-via-RU1-copy",
+            relay_a.protocol.as_str(),
+            relay_a.server.as_str(),
+            relay_a.server_port,
+            relay_a.outbound_json.clone(),
+        );
+        assert_eq!(outbound_dedup_key(&relay_a), outbound_dedup_key(&exact_dup));
+    }
+}
+
+#[cfg(all(test, feature = "server-inbounds"))]
+mod router_subscription_snapshot_tests {
+    use super::*;
+
+    #[test]
+    fn detached_server_projection_matches_store_subscription_export() {
+        let mut store = RouterStoreData::empty_base();
+        store.settings.server_subscription_host = "subscription.example.com".to_string();
+        store.servers = vec![
+            InboundServer {
+                id: "vless-main".to_string(),
+                enabled: true,
+                protocol: "vless".to_string(),
+                public_host: "node.example.com".to_string(),
+                listen_port: 443,
+                server_uuid: "00000000-0000-4000-8000-000000000001".to_string(),
+                ..Default::default()
+            },
+            InboundServer {
+                id: "disabled".to_string(),
+                enabled: false,
+                protocol: "vless".to_string(),
+                ..Default::default()
+            },
+            InboundServer {
+                id: "wg-main".to_string(),
+                enabled: true,
+                protocol: "wireguard".to_string(),
+                public_host: "wg.example.com".to_string(),
+                listen_port: 51820,
+                ..Default::default()
+            },
+        ];
+
+        let enabled_servers = store
+            .servers
+            .iter()
+            .filter(|server| server.enabled)
+            .cloned()
+            .collect::<Vec<_>>();
+
+        for format in ["plain", "base64", "clash", "json", "wireguard"] {
+            assert_eq!(
+                build_router_subscription_payload(&store, None, format),
+                build_router_subscription_payload_from_snapshot(
+                    &enabled_servers,
+                    &store.settings.server_subscription_host,
+                    None,
+                    format,
+                ),
+                "format: {format}"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod core_config_projection_parity_tests {
+    use super::*;
+
+    #[test]
+    fn core_config_projection_matches_full_store_without_ui_only_state() {
+        let mut store = crate::store::RouterStoreData::empty_base();
+        store.settings.proxy_mode = "tun".to_owned();
+        store.sections.push(crate::store::RoutingSection {
+            id: "projection-section".to_owned(),
+            label: "Projection section".to_owned(),
+            connection_type: "direct".to_owned(),
+            domains: vec!["example.com".to_owned()],
+            ..Default::default()
+        });
+        store.conditions.push(crate::store::TrafficCondition {
+            id: "projection-condition".to_owned(),
+            domains: vec!["condition.example".to_owned()],
+            ..Default::default()
+        });
+        store.sections[0]
+            .condition_refs
+            .push("projection-condition".to_owned());
+        store.sections[0].connection_type = "proxy".to_owned();
+        store.sections[0]
+            .outbound_source_refs
+            .push("projection-source".to_owned());
+        store.sections[0]
+            .balancer_refs
+            .push("projection-balancer".to_owned());
+        store.sections[0].outbound_group_ref = "projection-group".to_owned();
+
+        store.outbound_sources.push(crate::store::OutboundSource {
+            id: "projection-source".to_owned(),
+            enabled: true,
+            name: "Projection source".to_owned(),
+            source_type: "subscription".to_owned(),
+            subscription_urls: vec!["https://example.test/subscription".to_owned()],
+            ..Default::default()
+        });
+        store.balancers.push(
+            serde_json::from_value(serde_json::json!({
+                "id": "projection-balancer",
+                "enabled": true,
+                "name": "Projection balancer",
+                "balancer_type": "urltest",
+                "balancer_pool": ["projection-source"]
+            }))
+            .expect("deserialize projection balancer"),
+        );
+        store.outbound_groups.push(
+            serde_json::from_value(serde_json::json!({
+                "id": "projection-group",
+                "enabled": true,
+                "name": "Projection group",
+                "primary_refs": ["projection-source"]
+            }))
+            .expect("deserialize projection outbound group"),
+        );
+
+        #[cfg(feature = "server-inbounds")]
+        store.servers.push(crate::store::InboundServer {
+            id: "projection-server".to_owned(),
+            enabled: true,
+            label: "Projection SOCKS".to_owned(),
+            protocol: "socks".to_owned(),
+            listen: "127.0.0.1".to_owned(),
+            listen_port: 1080,
+            ..Default::default()
+        });
+        #[cfg(not(feature = "server-inbounds"))]
+        store.servers.push(serde_json::json!({
+            "id": "projection-server",
+            "enabled": true,
+            "label": "Projection SOCKS",
+            "protocol": "socks",
+            "listen": "127.0.0.1",
+            "listen_port": 1080
+        }));
+
+        #[cfg(feature = "parental")]
+        {
+            store.profiles.push(crate::store::ParentalProfile {
+                id: "projection-profile".to_owned(),
+                enabled: true,
+                label: "Projection profile".to_owned(),
+                device_ips: vec!["192.0.2.10".to_owned()],
+                blocked_domains: vec!["blocked.example".to_owned()],
+                schedule_ref: "projection-schedule".to_owned(),
+                ..Default::default()
+            });
+            store.schedules.push(crate::store::ScheduleRule {
+                id: "projection-schedule".to_owned(),
+                enabled: true,
+                label: "Projection schedule".to_owned(),
+                profile_refs: vec!["projection-profile".to_owned()],
+                device_ips: vec!["192.0.2.10".to_owned()],
+                start_time: "08:00".to_owned(),
+                end_time: "18:00".to_owned(),
+                days: vec!["mon".to_owned(), "tue".to_owned()],
+                action: "block".to_owned(),
+                ..Default::default()
+            });
+        }
+        #[cfg(not(feature = "parental"))]
+        {
+            store.profiles.push(serde_json::json!({
+                "id": "projection-profile",
+                "enabled": true,
+                "label": "Projection profile",
+                "device_ips": ["192.0.2.10"],
+                "blocked_domains": ["blocked.example"],
+                "schedule_ref": "projection-schedule"
+            }));
+            store.schedules.push(serde_json::json!({
+                "id": "projection-schedule",
+                "enabled": true,
+                "label": "Projection schedule",
+                "profile_refs": ["projection-profile"],
+                "device_ips": ["192.0.2.10"],
+                "start_time": "08:00",
+                "end_time": "18:00",
+                "days": ["mon", "tue"],
+                "action": "block"
+            }));
+        }
+
+        #[cfg(feature = "tg-bot")]
+        {
+            store.telegram.enabled = true;
+            store.telegram.language = "en".to_owned();
+            store.telegram.bot_token = "projection-bot-secret".to_owned();
+            store.telegram.admin_ids = vec![424242];
+            store.telegram.webhook_secret = "projection-webhook-secret".to_owned();
+            store.telegram.notify_crash = false;
+            store.telegram.bot_proxy_section = "projection-section".to_owned();
+            store
+                .telegram
+                .managed_routers
+                .push(crate::store::ManagedRouter {
+                    id: "managed-router".to_owned(),
+                    name: "Managed router".to_owned(),
+                    url: "https://router.example.test".to_owned(),
+                    api_token: "managed-router-secret".to_owned(),
+                    enabled: true,
+                });
+        }
+        #[cfg(not(feature = "tg-bot"))]
+        {
+            store.telegram = serde_json::json!({
+                "enabled": true,
+                "language": "en",
+                "bot_token": "projection-bot-secret",
+                "admin_ids": [424242],
+                "webhook_secret": "projection-webhook-secret",
+                "bot_proxy_section": "projection-section",
+                "managed_routers": [{
+                    "id": "managed-router",
+                    "api_token": "managed-router-secret"
+                }]
+            });
+        }
+        store.device_registry.insert(
+            "192.0.2.10".to_owned(),
+            crate::store::DeviceMeta {
+                custom_name: "UI-only device".to_owned(),
+                ..Default::default()
+            },
+        );
+        store.applied_migrations.push("ui-only-marker".to_owned());
+        #[cfg(feature = "parental")]
+        {
+            store.guest_mode.enabled = true;
+        }
+        #[cfg(not(feature = "parental"))]
+        {
+            store.guest_mode = serde_json::json!({"enabled": true});
+        }
+
+        let projection = store.core_config_projection();
+        assert_eq!(projection.sections.len(), 1);
+        assert_eq!(projection.conditions.len(), 1);
+        assert_eq!(projection.outbound_sources.len(), 1);
+        assert_eq!(projection.outbound_sources[0].id, "projection-source");
+        assert_eq!(projection.balancers.len(), 1);
+        assert_eq!(projection.balancers[0].id, "projection-balancer");
+        assert_eq!(projection.outbound_groups.len(), 1);
+        assert_eq!(projection.outbound_groups[0].id, "projection-group");
+        assert_eq!(projection.servers.len(), 1);
+        #[cfg(feature = "server-inbounds")]
+        assert_eq!(projection.servers[0].id, "projection-server");
+        #[cfg(not(feature = "server-inbounds"))]
+        assert_eq!(projection.servers[0]["id"], "projection-server");
+        assert_eq!(projection.profiles.len(), 1);
+        #[cfg(feature = "parental")]
+        assert_eq!(projection.profiles[0].id, "projection-profile");
+        #[cfg(not(feature = "parental"))]
+        assert_eq!(projection.profiles[0]["id"], "projection-profile");
+        assert_eq!(projection.schedules.len(), 1);
+        #[cfg(feature = "parental")]
+        assert_eq!(projection.schedules[0].id, "projection-schedule");
+        #[cfg(not(feature = "parental"))]
+        assert_eq!(projection.schedules[0]["id"], "projection-schedule");
+        #[cfg(feature = "tg-bot")]
+        {
+            let expected_telegram = crate::store::TgBotConfig {
+                bot_proxy_section: "projection-section".to_owned(),
+                ..Default::default()
+            };
+            assert_eq!(projection.telegram, expected_telegram);
+        }
+        #[cfg(not(feature = "tg-bot"))]
+        assert!(
+            projection
+                .telegram
+                .as_object()
+                .is_some_and(serde_json::Map::is_empty)
+        );
+        assert!(projection.device_registry.is_empty());
+        assert!(projection.applied_migrations.is_empty());
+        #[cfg(feature = "parental")]
+        assert!(!projection.guest_mode.enabled);
+        #[cfg(not(feature = "parental"))]
+        assert!(
+            projection
+                .guest_mode
+                .as_object()
+                .is_some_and(serde_json::Map::is_empty)
+        );
+
+        let full_config = compile_core_config(&store).expect("compile full store");
+        let projected_config = compile_core_config(&projection).expect("compile projected store");
+        assert_eq!(projected_config, full_config);
+
+        let full_plan = crate::transaction::analyze_config_plan(&store);
+        let projected_plan = crate::transaction::analyze_config_plan(&projection);
+        assert_eq!(projected_plan.valid, full_plan.valid);
+        assert_eq!(projected_plan.errors, full_plan.errors);
+        assert_eq!(projected_plan.warnings, full_plan.warnings);
+        assert_eq!(projected_plan.summary, full_plan.summary);
     }
 }

@@ -54,6 +54,7 @@ let selectedIdx = 0;
 let currentItems: CommandPaletteItem[] = [];
 let overlayEl: HTMLElement | null = null;
 let keydownBound = false;
+let previouslyFocusedEl: HTMLElement | null = null;
 
 export function _resetCommandPaletteForTests(): void {
   isOpen = false;
@@ -62,6 +63,7 @@ export function _resetCommandPaletteForTests(): void {
   currentItems = [];
   overlayEl?.remove?.();
   overlayEl = null;
+  previouslyFocusedEl = null;
   activeDeps = {};
   keydownBound = false;
 }
@@ -189,7 +191,10 @@ export function buildCommandPaletteItems(
         'Переключение детализации параметров в формах и настройках',
         'Toggle detailed form parameters',
       ),
-      badge: nextMode === 'advanced' ? 'Advanced' : 'Simple',
+      badge:
+        nextMode === 'advanced'
+          ? tr('Расшир.', 'Advanced')
+          : tr('Обычный', 'Simple'),
       keywords: 'mode simple advanced режим yacd',
       run: () => {
         deps.setUiMode?.(nextMode);
@@ -234,7 +239,7 @@ export function buildCommandPaletteItems(
         'Режим экономии ресурсов для маршрутизаторов с небольшим объёмом ОЗУ',
         'Resource-saving mode for constrained routers',
       ),
-      badge: liteOn ? 'Lite: On' : 'Lite: Off',
+      badge: liteOn ? tr('Эко: Вкл', 'Lite: On') : tr('Эко: Выкл', 'Lite: Off'),
       keywords: 'eco lite память cpu',
       run: () => deps.toggleLiteMode?.(),
     });
@@ -513,6 +518,8 @@ function renderPaletteList(): void {
         'button',
         {
           type: 'button',
+          role: 'option',
+          'aria-selected': String(isSel),
           class: `tachyon-cmdk-item${isSel ? ' is-selected' : ''}`,
           'data-cmdk-idx': String(idx),
           click: (ev: MouseEvent) => {
@@ -543,11 +550,19 @@ export function closeCommandPalette(): void {
   isOpen = false;
   overlayEl?.remove?.();
   overlayEl = null;
+  const restoreTarget = previouslyFocusedEl;
+  previouslyFocusedEl = null;
+  if (restoreTarget && restoreTarget.isConnected !== false) {
+    restoreTarget.focus?.();
+  }
 }
 
 export function openCommandPalette(deps?: CommandPaletteDeps): void {
   if (deps) activeDeps = deps;
   if (typeof document === 'undefined' || !document.body) return;
+  if (!isOpen) {
+    previouslyFocusedEl = document.activeElement as HTMLElement | null;
+  }
 
   isOpen = true;
   currentQuery = '';
@@ -558,6 +573,10 @@ export function openCommandPalette(deps?: CommandPaletteDeps): void {
     id: 'tachyon-cmdk-input',
     type: 'text',
     class: 'tachyon-cmdk-input',
+    role: 'combobox',
+    'aria-autocomplete': 'list',
+    'aria-controls': 'tachyon-cmdk-list',
+    'aria-expanded': 'true',
     placeholder: tr(
       'Поиск разделов, узлов, настроек, тем или команд...',
       'Search tabs, nodes, settings, themes or actions...',
@@ -590,27 +609,43 @@ export function openCommandPalette(deps?: CommandPaletteDeps): void {
         }
       } else if (ev.key === 'Escape') {
         ev.preventDefault();
+        ev.stopPropagation?.();
         closeCommandPalette();
       }
     },
   });
 
-  const box = createEl('div', { class: 'tachyon-cmdk-box' }, [
-    createEl('div', { class: 'tachyon-cmdk-input-wrap' }, [
-      input,
-      createEl('kbd', { class: 'tachyon-cmdk-kbd' }, ['Esc']),
-    ]),
-    createEl('div', { id: 'tachyon-cmdk-list', class: 'tachyon-cmdk-list' }),
-    createEl('div', { class: 'tachyon-cmdk-ftr' }, [
-      createEl('span', {}, [
-        tr(
-          'Стрелки — выбор · Enter — открыть · Esc — закрыть',
-          'Arrows navigate · Enter execute · Esc close',
-        ),
+  const box = createEl(
+    'div',
+    {
+      class: 'tachyon-cmdk-box',
+      role: 'dialog',
+      'aria-modal': 'true',
+      'aria-label': tr('Палитра команд', 'Command Palette'),
+    },
+    [
+      createEl('div', { class: 'tachyon-cmdk-input-wrap' }, [
+        input,
+        createEl('kbd', { class: 'tachyon-cmdk-kbd' }, ['Esc']),
       ]),
-      createEl('span', {}, ['Tachyon Command Palette']),
-    ]),
-  ]);
+      createEl('div', {
+        id: 'tachyon-cmdk-list',
+        class: 'tachyon-cmdk-list',
+        role: 'listbox',
+      }),
+      createEl('div', { class: 'tachyon-cmdk-ftr' }, [
+        createEl('span', {}, [
+          tr(
+            'Стрелки — выбор · Enter — открыть · Esc — закрыть',
+            'Arrows navigate · Enter execute · Esc close',
+          ),
+        ]),
+        createEl('span', {}, [
+          tr('Палитра команд Tachyon', 'Tachyon Command Palette'),
+        ]),
+      ]),
+    ],
+  );
 
   overlayEl = createEl(
     'div',
@@ -654,6 +689,7 @@ export function initCommandPalette(deps: CommandPaletteDeps): void {
     }
     if (ev.key === 'Escape' && isOpen) {
       ev.preventDefault();
+      ev.stopPropagation?.();
       closeCommandPalette();
     }
   });

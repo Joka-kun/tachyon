@@ -12,7 +12,8 @@ use serde_json::{Value, json};
 use crate::config_gen;
 use crate::crypto_gen;
 use crate::store::{
-    AppState, RouterStoreData, cidrs_overlap, parse_ipv4_cidr, parse_ipv6_cidr, unix_now_secs,
+    AppState, MirrorSectionsSeed, RouterStoreData, cidrs_overlap, parse_ipv4_cidr, parse_ipv6_cidr,
+    unix_now_secs,
 };
 
 pub const LKG_OBSERVATION_WINDOW_SECS: u64 = 180;
@@ -324,24 +325,53 @@ pub struct ConfigPlanReport {
     pub summary: Value,
 }
 
+/// Build a last-match source index, preserving the previous HashMap::collect semantics.
+fn build_source_index(
+    sources: &[crate::store::OutboundSource],
+) -> HashMap<&str, &crate::store::OutboundSource> {
+    let mut index = HashMap::with_capacity(sources.len());
+    for source in sources {
+        index.insert(source.id.as_str(), source);
+    }
+    index
+}
+
+/// Build a first-match index for outbound groups, preserving the planner's existing
+/// `iter().find(|group| group.id == id)` semantics when malformed input contains duplicate IDs.
+fn build_group_enabled_index(groups: &[crate::store::OutboundGroup]) -> HashMap<&str, bool> {
+    let mut index = HashMap::with_capacity(groups.len());
+    for group in groups {
+        index.entry(group.id.as_str()).or_insert(group.enabled);
+    }
+    index
+}
+
+/// Build an any-enabled index for balancers, preserving the planner's existing
+/// `iter().find(|balancer| balancer.id == id && balancer.enabled)` semantics.
+fn build_balancer_enabled_index(balancers: &[crate::store::BalancerConfig]) -> HashMap<&str, bool> {
+    let mut index = HashMap::with_capacity(balancers.len());
+    for balancer in balancers {
+        let enabled = index.entry(balancer.id.as_str()).or_insert(false);
+        *enabled |= balancer.enabled;
+    }
+    index
+}
+
 /// Validate semantic integrity of `RouterStoreData` (port collisions, dangling references,
-/// rule shadowing, and server section cascade invariants).
-pub fn analyze_config_plan(candidate: &RouterStoreData) -> ConfigPlanReport {
+/// rule shadowing, and server section cascade invariants) and return the compiled core JSON
+/// when compilation succeeds so callers do not have to recompile the identical snapshot.
+pub(crate) fn analyze_config_plan_with_compiled(
+    candidate: &RouterStoreData,
+) -> (ConfigPlanReport, Option<Value>) {
+    // Build borrowed indexes once; keep legacy duplicate-ID semantics explicit.
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
 
     let cond_ids: HashSet<&str> = candidate.conditions.iter().map(|c| c.id.as_str()).collect();
-    let src_ids: HashSet<&str> = candidate
-        .outbound_sources
-        .iter()
-        .map(|s| s.id.as_str())
-        .collect();
-    let bal_ids: HashSet<&str> = candidate.balancers.iter().map(|b| b.id.as_str()).collect();
-    let grp_ids: HashSet<&str> = candidate
-        .outbound_groups
-        .iter()
-        .map(|g| g.id.as_str())
-        .collect();
+    let src_by_id = build_source_index(&candidate.outbound_sources);
+    let balancer_enabled_by_id = build_balancer_enabled_index(&candidate.balancers);
+    let group_enabled_by_id = build_group_enabled_index(&candidate.outbound_groups);
+    let sec_ids: HashSet<&str> = candidate.sections.iter().map(|s| s.id.as_str()).collect();
 
     for sec in &candidate.sections {
         for cref in &sec.condition_refs {
@@ -353,7 +383,7 @@ pub fn analyze_config_plan(candidate: &RouterStoreData) -> ConfigPlanReport {
             }
         }
         for sref in &sec.outbound_source_refs {
-            if !src_ids.contains(sref.as_str()) {
+            if !src_by_id.contains_key(sref.as_str()) {
                 errors.push(format!(
                     "Section '{}' references missing outbound_source '{}'",
                     sec.id, sref
@@ -361,19 +391,41 @@ pub fn analyze_config_plan(candidate: &RouterStoreData) -> ConfigPlanReport {
             }
         }
         for bref in &sec.balancer_refs {
-            if !bal_ids.contains(bref.as_str()) {
+            if !balancer_enabled_by_id.contains_key(bref.as_str()) {
                 errors.push(format!(
                     "Section '{}' references missing balancer '{}'",
                     sec.id, bref
                 ));
             }
         }
-        if !sec.outbound_group_ref.is_empty() && !grp_ids.contains(sec.outbound_group_ref.as_str())
+        if !sec.outbound_group_ref.is_empty()
+            && !group_enabled_by_id.contains_key(sec.outbound_group_ref.as_str())
         {
             errors.push(format!(
                 "Section '{}' references missing outbound_group '{}'",
                 sec.id, sec.outbound_group_ref
             ));
+        }
+        for gref in &sec.outbound_group_refs {
+            if !gref.trim().is_empty() && !group_enabled_by_id.contains_key(gref.as_str()) {
+                errors.push(format!(
+                    "Section '{}' references missing outbound_group '{}'",
+                    sec.id, gref
+                ));
+            }
+        }
+        for sref in &sec.section_refs {
+            if sref == &sec.id {
+                errors.push(format!(
+                    "Section '{}' cannot reference itself in section_refs",
+                    sec.id
+                ));
+            } else if !sec_ids.contains(sref.as_str()) {
+                errors.push(format!(
+                    "Section '{}' references missing section '{}'",
+                    sec.id, sref
+                ));
+            }
         }
         let raw_v6_sup = sec.ipv6_support.trim().to_ascii_lowercase();
         if !raw_v6_sup.is_empty() && raw_v6_sup != "auto" && !valid_bool_setting_text(&raw_v6_sup) {
@@ -398,12 +450,8 @@ pub fn analyze_config_plan(candidate: &RouterStoreData) -> ConfigPlanReport {
         }
     }
 
-    let group_tag_map = crate::config_gen::resolve_outbound_group_member_tags(candidate);
-    let src_by_id: std::collections::HashMap<&str, &crate::store::OutboundSource> = candidate
-        .outbound_sources
-        .iter()
-        .map(|s| (s.id.as_str(), s))
-        .collect();
+    let prepared_sources = crate::config_gen::PreparedSources::build(candidate);
+    let group_tag_map = &prepared_sources.raw_group_tag_map;
     for sec in candidate.sections.iter().filter(|s| s.enabled) {
         if !matches!(
             sec.connection_type.as_str(),
@@ -432,7 +480,10 @@ pub fn analyze_config_plan(candidate: &RouterStoreData) -> ConfigPlanReport {
                     total_candidates += 1;
                     continue;
                 }
-                let cnt = crate::config_gen::build_source_outbounds(src).len();
+                let cnt = prepared_sources.all_built.get(&src.id).map_or_else(
+                    || crate::config_gen::build_source_outbounds(src).len(),
+                    Vec::len,
+                );
                 if cnt == 0 {
                     warnings.push(format!(
                         "Section '{}': source '{}' contributes 0 candidates",
@@ -455,9 +506,7 @@ pub fn analyze_config_plan(candidate: &RouterStoreData) -> ConfigPlanReport {
         }
         for gref in grefs {
             has_refs = true;
-            if let Some(grp) = candidate.outbound_groups.iter().find(|g| g.id == gref)
-                && grp.enabled
-            {
+            if group_enabled_by_id.get(gref).copied().unwrap_or(false) {
                 let cnt = group_tag_map.get(gref).map_or(0, Vec::len);
                 if cnt == 0 {
                     warnings.push(format!(
@@ -471,8 +520,12 @@ pub fn analyze_config_plan(candidate: &RouterStoreData) -> ConfigPlanReport {
         }
         if has_refs {
             let effective_empty =
-                crate::config_gen::resolve_section_allowed_member_tags(candidate, sec)
-                    .map_or(total_candidates == 0, |set| set.is_empty());
+                crate::config_gen::resolve_section_allowed_member_tags_with_prepared(
+                    candidate,
+                    sec,
+                    &prepared_sources,
+                )
+                .map_or(total_candidates == 0, |set| set.is_empty());
             if effective_empty {
                 warnings.push(format!(
                     "Section '{}': effective outbound pool is empty (0 candidates)",
@@ -480,12 +533,66 @@ pub fn analyze_config_plan(candidate: &RouterStoreData) -> ConfigPlanReport {
                 ));
             }
         }
+        let raw_bs = sec.balancer_settings.trim();
+        if !raw_bs.is_empty()
+            && let Ok(Value::Object(bs_map)) = serde_json::from_str::<Value>(raw_bs)
+        {
+            for bref in &sec.balancer_refs {
+                if !balancer_enabled_by_id
+                    .get(bref.as_str())
+                    .copied()
+                    .unwrap_or(false)
+                {
+                    continue;
+                }
+                if let Some(Value::Object(st)) = bs_map.get(bref) {
+                    let fmode = st
+                        .get("filter_mode")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim()
+                        .to_ascii_lowercase();
+                    if fmode == "include" {
+                        let has_any = [
+                            "include_outbounds",
+                            "include_servers",
+                            "include_countries",
+                            "include_country_flags",
+                            "include_regex",
+                            "include_name_regex",
+                            "include_protocols",
+                            "include_transports",
+                            "include_securities",
+                            "include_security_types",
+                            "include_ports",
+                            "include_proxy_parameters",
+                        ]
+                        .iter()
+                        .any(|k| match st.get(*k) {
+                            Some(Value::Array(arr)) => arr
+                                .iter()
+                                .any(|v| v.as_str().is_some_and(|s| !s.trim().is_empty())),
+                            Some(Value::String(s)) => !s.trim().is_empty(),
+                            _ => false,
+                        });
+                        if !has_any {
+                            warnings.push(format!(
+                                "Section '{}', balancer '{}': filter_mode is 'include' with no criteria; full section pool will be used",
+                                sec.id, bref
+                            ));
+                        }
+                    }
+                }
+            }
+        }
     }
+    drop(prepared_sources);
 
     // Check inbound server port collisions and Tailscale network options
     let mut used_ports: HashSet<u16> = HashSet::new();
     used_ports.insert(candidate.settings.listen_port);
     used_ports.insert(1602);
+    #[cfg(feature = "server-inbounds")]
     for srv in candidate.servers.iter().filter(|s| s.enabled) {
         if srv.is_tailscale() {
             if let Err(msg) = crate::store::validate_tailscale_network_options(
@@ -598,12 +705,31 @@ pub fn analyze_config_plan(candidate: &RouterStoreData) -> ConfigPlanReport {
 
     validate_local_ruleset_paths(candidate, &mut errors);
 
-    // Validate compiled `tachyon-core` JSON generation
-    if let Err(e) = config_gen::compile_core_config(candidate) {
-        errors.push(format!("Core config compilation error: {e}"));
+    let quic_mode = candidate
+        .settings
+        .disable_quic_mode
+        .trim()
+        .to_ascii_lowercase();
+    if !matches!(
+        quic_mode.as_str(),
+        "" | "off" | "tunneled" | "proxied" | "all"
+    ) {
+        errors.push(format!(
+            "Invalid disable_quic_mode '{}' (expected off, tunneled, or all)",
+            candidate.settings.disable_quic_mode
+        ));
     }
 
-    ConfigPlanReport {
+    // Validate compiled `tachyon-core` JSON generation
+    let compiled_core = match config_gen::compile_core_config(candidate) {
+        Ok(cfg) => Some(cfg),
+        Err(e) => {
+            errors.push(format!("Core config compilation error: {e}"));
+            None
+        }
+    };
+
+    let report = ConfigPlanReport {
         valid: errors.is_empty(),
         restart_impact: "hot_reload".to_string(),
         errors,
@@ -614,30 +740,42 @@ pub fn analyze_config_plan(candidate: &RouterStoreData) -> ConfigPlanReport {
             "conditions_total": candidate.conditions.len(),
             "outbound_sources_total": candidate.outbound_sources.len(),
             "balancers_total": candidate.balancers.len(),
-            "servers_enabled": candidate.servers.iter().filter(|s| s.enabled).count(),
-            "profiles_enabled": candidate.profiles.iter().filter(|p| p.enabled).count(),
-            "schedules_enabled": candidate.schedules.iter().filter(|s| s.enabled).count(),
+            "servers_enabled": candidate.preserved_servers_counts().1,
+            "profiles_enabled": candidate.preserved_enabled_profiles_count(),
+            "schedules_enabled": candidate.preserved_enabled_schedules_count(),
         }),
-    }
+    };
+    (report, compiled_core)
+}
+
+/// Validate semantic integrity of `RouterStoreData` (port collisions, dangling references,
+/// rule shadowing, and server section cascade invariants).
+pub fn analyze_config_plan(candidate: &RouterStoreData) -> ConfigPlanReport {
+    analyze_config_plan_with_compiled(candidate).0
 }
 
 /// Enforce the server-section cascade rule from `08_UCI_CONFIGURATION_SCHEMA.md`:
 /// disabling a routing section also disables enabled inbound servers with
 /// `routing_mode == "section"` and matching `routing_section`.
 pub fn enforce_section_server_cascade(data: &mut RouterStoreData) {
-    let disabled_sections: HashSet<String> = data
-        .sections
-        .iter()
-        .filter(|s| !s.enabled)
-        .map(|s| s.id.clone())
-        .collect();
+    #[cfg(not(feature = "server-inbounds"))]
+    let _ = data;
+    #[cfg(feature = "server-inbounds")]
+    {
+        let disabled_sections: HashSet<String> = data
+            .sections
+            .iter()
+            .filter(|s| !s.enabled)
+            .map(|s| s.id.clone())
+            .collect();
 
-    for srv in &mut data.servers {
-        if srv.enabled
-            && srv.routing_mode == "section"
-            && disabled_sections.contains(&srv.routing_section)
-        {
-            srv.enabled = false;
+        for srv in &mut data.servers {
+            if srv.enabled
+                && srv.routing_mode == "section"
+                && disabled_sections.contains(&srv.routing_section)
+            {
+                srv.enabled = false;
+            }
         }
     }
 }
@@ -677,8 +815,35 @@ pub fn commit_transaction_boxed_in_history_dir<'a>(
 ) -> std::pin::Pin<
     Box<dyn std::future::Future<Output = anyhow::Result<ConfigPlanReport>> + Send + 'a>,
 > {
+    commit_transaction_boxed_in_history_dir_with_mirror_seed(
+        state, candidate, source, hist_dir, None,
+    )
+}
+
+#[inline(never)]
+pub(crate) fn commit_transaction_boxed_in_history_dir_with_mirror_seed<'a>(
+    state: &'a Arc<AppState>,
+    candidate: Box<RouterStoreData>,
+    source: &'a str,
+    hist_dir: Option<std::path::PathBuf>,
+    mirror_seed: Option<MirrorSectionsSeed>,
+) -> std::pin::Pin<
+    Box<dyn std::future::Future<Output = anyhow::Result<ConfigPlanReport>> + Send + 'a>,
+> {
     Box::pin(async move {
-        let _commit_guard = commit_lock().lock().await;
+        let commit_guard = commit_lock().lock().await;
+        let expected_revision = candidate.base_revision;
+        if expected_revision == 0 {
+            anyhow::bail!(
+                "Transaction candidate is missing its base revision; clone it from AppState or use the explicit replacement API with a revision captured before loading/importing it"
+            );
+        }
+        let current_revision = state.data.revision();
+        if expected_revision != current_revision {
+            anyhow::bail!(
+                "Transaction conflict: candidate is based on store revision {expected_revision}, current revision is {current_revision}"
+            );
+        }
 
         // Phase 1: PLAN (deduplicate cloned conditions and enforce cascade invariants)
         // Phase 2: PREFLIGHT & Phase 5: VALIDATE (offloaded so single-thread Tokio runtime stays responsive)
@@ -687,20 +852,36 @@ pub fn commit_transaction_boxed_in_history_dir<'a>(
             candidate.deduplicate_cloned_conditions();
             enforce_section_server_cascade(&mut candidate);
 
-            let plan = analyze_config_plan(&candidate);
+            let (plan, compiled_core) = analyze_config_plan_with_compiled(&candidate);
             if !plan.valid {
                 anyhow::bail!("Transaction validation failed: {}", plan.errors.join("; "));
             }
-            let core_cfg = config_gen::compile_core_config(&candidate)?;
+            let core_cfg = match compiled_core {
+                Some(cfg) => cfg,
+                None => config_gen::compile_core_config(&candidate)?,
+            };
             Ok::<_, anyhow::Error>((candidate, plan, core_cfg))
         })
         .await
         .map_err(|e| anyhow::anyhow!("Transaction compile task failed: {e}"))??;
 
+        // Every Store commit shares the mirror gate, not only UCI-seeded commits.
+        // Release the commit gate before waiting, then reacquire it in the canonical
+        // mirror -> commit -> Store order. Direct Store writers use the same gate.
+        drop(commit_guard);
+        let mirror_guard = state.mirror_sync_lock.lock().await;
+        let _commit_guard = commit_lock().lock().await;
+
         // Keep the data lock through persistence, rollback and history. No other
         // in-process writer may interleave with publication of these two files.
         let recorded_id = {
-            let mut committed = state.data.write().await;
+            let mut committed = state.data.write_under_mirror_gate().await;
+            if expected_revision != committed.current_revision() {
+                anyhow::bail!(
+                    "Transaction conflict: store changed during validation (candidate revision {expected_revision}, current revision {})",
+                    committed.current_revision()
+                );
+            }
             if !state.lkg_path.exists() {
                 let _ = promote_to_known_good(&state.lkg_path, &committed);
             }
@@ -743,16 +924,30 @@ pub fn commit_transaction_boxed_in_history_dir<'a>(
                 );
             }
 
-            match hist_dir.as_deref() {
-                Some(dir) => crate::config_history::record_commit_revision_in(
-                    dir, &previous, &committed, source,
-                ),
-                None => {
-                    crate::config_history::record_commit_revision(&previous, &committed, source)
+            #[cfg(feature = "config-history")]
+            {
+                match hist_dir.as_deref() {
+                    Some(dir) => crate::config_history::record_commit_revision_in(
+                        dir, &previous, &committed, source,
+                    ),
+                    None => {
+                        crate::config_history::record_commit_revision(&previous, &committed, source)
+                    }
                 }
+                .map(|s| s.id)
             }
-            .map(|s| s.id)
+            #[cfg(not(feature = "config-history"))]
+            {
+                let _ = (&hist_dir, &previous, &source);
+                None
+            }
         };
+
+        if let Some(seed) = mirror_seed {
+            let committed_seed = state.reseed_mirror_sections_seed(&seed);
+            state.register_mirror_sections_seed(committed_seed);
+        }
+        drop(mirror_guard);
 
         // Phase 6-8: ACTIVATE & COMMIT (start LKG 180s observation window unless auto_rollback)
         {
@@ -802,6 +997,90 @@ pub fn commit_transaction_boxed<'a>(
     commit_transaction_boxed_in_history_dir(state, candidate, source, None)
 }
 
+/// Commit a candidate loaded from an external replacement source (snapshot, LKG,
+/// history or import). Capture `expected_revision` before reading/parsing that source;
+/// the normal transaction path then checks it both before validation and at publication.
+pub fn commit_transaction_boxed_replacement_in_history_dir<'a>(
+    state: &'a Arc<AppState>,
+    mut candidate: Box<RouterStoreData>,
+    expected_revision: u64,
+    source: &'a str,
+    hist_dir: Option<std::path::PathBuf>,
+) -> std::pin::Pin<
+    Box<dyn std::future::Future<Output = anyhow::Result<ConfigPlanReport>> + Send + 'a>,
+> {
+    candidate.base_revision = expected_revision;
+    commit_transaction_boxed_in_history_dir(state, candidate, source, hist_dir)
+}
+
+/// Boxed replacement commit without a custom history directory.
+pub fn commit_transaction_boxed_replacement<'a>(
+    state: &'a Arc<AppState>,
+    candidate: Box<RouterStoreData>,
+    expected_revision: u64,
+    source: &'a str,
+) -> std::pin::Pin<
+    Box<dyn std::future::Future<Output = anyhow::Result<ConfigPlanReport>> + Send + 'a>,
+> {
+    commit_transaction_boxed_replacement_in_history_dir(
+        state,
+        candidate,
+        expected_revision,
+        source,
+        None,
+    )
+}
+
+/// Unboxed replacement commit. The expected revision must be captured before the
+/// external replacement is loaded or parsed, not immediately before this call.
+pub async fn commit_transaction_replacement(
+    state: &Arc<AppState>,
+    candidate: RouterStoreData,
+    expected_revision: u64,
+    source: &str,
+) -> anyhow::Result<ConfigPlanReport> {
+    commit_transaction_boxed_replacement(state, Box::new(candidate), expected_revision, source)
+        .await
+}
+
+/// Commit an external replacement and publish its section seed atomically with respect
+/// to mirror captures. The seed becomes visible before another transaction can commit.
+pub async fn commit_transaction_replacement_with_mirror_seed(
+    state: &Arc<AppState>,
+    mut candidate: RouterStoreData,
+    expected_revision: u64,
+    source: &str,
+    mirror_seed: MirrorSectionsSeed,
+) -> anyhow::Result<ConfigPlanReport> {
+    candidate.base_revision = expected_revision;
+    commit_transaction_boxed_in_history_dir_with_mirror_seed(
+        state,
+        Box::new(candidate),
+        source,
+        None,
+        Some(mirror_seed),
+    )
+    .await
+}
+
+/// Commit a normal candidate and publish its section seed atomically with respect to
+/// mirror captures. The candidate must carry the revision from its Store snapshot.
+pub async fn commit_transaction_with_source_and_mirror_seed(
+    state: &Arc<AppState>,
+    candidate: RouterStoreData,
+    source: &str,
+    mirror_seed: MirrorSectionsSeed,
+) -> anyhow::Result<ConfigPlanReport> {
+    commit_transaction_boxed_in_history_dir_with_mirror_seed(
+        state,
+        Box::new(candidate),
+        source,
+        None,
+        Some(mirror_seed),
+    )
+    .await
+}
+
 /// Execute an 8-phase atomic configuration transaction with LIFO rollback on failure,
 /// recording a structural history entry with the supplied `source` tag.
 #[allow(dead_code)]
@@ -822,9 +1101,41 @@ pub async fn commit_transaction(
 }
 
 #[cfg(test)]
+mod bug005_transaction_tests {
+    use super::*;
+
+    #[test]
+    fn test_bug005_transaction_validates_outbound_group_refs_and_section_refs() {
+        let candidate = RouterStoreData {
+            sections: vec![crate::store::RoutingSection {
+                id: "sec_1".into(),
+                enabled: true,
+                label: "Sec1".into(),
+                action: "connection".into(),
+                connection_type: "proxy".into(),
+                outbound_group_refs: vec!["missing_grp".into()],
+                section_refs: vec!["sec_1".into(), "missing_sec".into()],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let report = analyze_config_plan(&candidate);
+        assert!(
+            !report.valid,
+            "missing outbound_group_refs and invalid section_refs must fail validation"
+        );
+        assert!(report.errors.iter().any(|e| e.contains("missing_grp")));
+        assert!(report.errors.iter().any(|e| e.contains("missing_sec")));
+        assert!(report.errors.iter().any(|e| e.contains("sec_1")));
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::{InboundServer, OutboundSource};
+    #[cfg(feature = "server-inbounds")]
+    use crate::store::InboundServer;
+    use crate::store::OutboundSource;
 
     #[tokio::test]
     async fn test_locked_transaction_core_write_failure_rolls_back_store() {
@@ -925,6 +1236,208 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 
+    #[tokio::test]
+    async fn stale_transaction_candidates_conflict_after_transaction_and_direct_writes() {
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "tachyon_tx_stale_candidate_{}_{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        std::fs::create_dir_all(&tmp_dir).expect("mkdir");
+        let store_path = tmp_dir.join("store.json");
+        let core_path = tmp_dir.join("tachyon-core-config.json");
+        let state = AppState::load_or_create(&store_path).expect("load store");
+
+        let (mut first, stale) = {
+            let current = state.data.read().await;
+            (clone_store_boxed(&current), clone_store_boxed(&current))
+        };
+        first.settings.core_config_path = core_path.to_string_lossy().into_owned();
+        first.settings.tun_inet4 = "172.19.0.1/30".into();
+        first.settings.fakeip_inet4_range = "198.18.0.0/15".into();
+        first.settings.tun_inet6 = "fdfe:dcba:9876::1/126".into();
+        first.settings.fakeip_inet6_range = "fc00::/18".into();
+        let mut stale = stale;
+        stale.settings.core_config_path = core_path.to_string_lossy().into_owned();
+        stale.settings.tun_inet4 = "172.19.0.1/30".into();
+        stale.settings.fakeip_inet4_range = "198.18.0.0/15".into();
+        stale.settings.tun_inet6 = "fdfe:dcba:9876::1/126".into();
+        stale.settings.fakeip_inet6_range = "fc00::/18".into();
+        first.sections[0].label = "first committed candidate".into();
+        stale.sections[0].label = "stale candidate must not win".into();
+
+        commit_transaction_boxed(&state, first, "save")
+            .await
+            .expect("first candidate commits");
+        let committed_bytes = std::fs::read(&store_path).expect("read committed store");
+        let committed_core = std::fs::read(&core_path).expect("read committed Core config");
+        let committed_generation = state.store_generation();
+
+        let stale_error = commit_transaction_boxed(&state, stale, "save")
+            .await
+            .expect_err("second candidate from the old revision must conflict");
+        assert!(
+            stale_error.to_string().contains("Transaction conflict"),
+            "unexpected stale-candidate error: {stale_error}"
+        );
+        assert_eq!(
+            state.data.read().await.sections[0].label,
+            "first committed candidate"
+        );
+        assert_eq!(std::fs::read(&store_path).unwrap(), committed_bytes);
+        assert_eq!(std::fs::read(&core_path).unwrap(), committed_core);
+        assert_eq!(state.store_generation(), committed_generation);
+
+        let direct_write_candidate = {
+            let current = state.data.read().await;
+            clone_store_boxed(&current)
+        };
+        {
+            let mut current = state.data.write().await;
+            current.settings.listen_port = current.settings.listen_port.saturating_add(1);
+        }
+        state.save().await.expect("persist direct in-place write");
+        let direct_write_bytes = std::fs::read(&store_path).expect("read direct write");
+        let direct_write_revision = state.data.revision();
+
+        let direct_error = commit_transaction_boxed(&state, direct_write_candidate, "save")
+            .await
+            .expect_err("a direct in-place write must invalidate an older candidate");
+        assert!(
+            direct_error.to_string().contains("Transaction conflict"),
+            "unexpected direct-write conflict: {direct_error}"
+        );
+        assert_eq!(state.data.revision(), direct_write_revision);
+        assert_eq!(std::fs::read(&store_path).unwrap(), direct_write_bytes);
+        assert_eq!(
+            state.data.read().await.sections[0].label,
+            "first committed candidate"
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[tokio::test]
+    async fn unstamped_json_and_lkg_candidates_require_explicit_revision_guard() {
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "tachyon_tx_replacement_revision_{}_{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        std::fs::create_dir_all(&tmp_dir).expect("mkdir");
+        let store_path = tmp_dir.join("store.json");
+        let core_path = tmp_dir.join("tachyon-core-config.json");
+        let state = AppState::load_or_create(&store_path).expect("load store");
+        let expected_revision = state.data.revision();
+
+        let mut current = state.data.read().await.clone();
+        current.settings.core_config_path = core_path.to_string_lossy().into_owned();
+        current.settings.tun_inet4 = "172.19.0.1/30".into();
+        current.settings.fakeip_inet4_range = "198.18.0.0/15".into();
+        current.settings.tun_inet6 = "fdfe:dcba:9876::1/126".into();
+        current.settings.fakeip_inet6_range = "fc00::/18".into();
+
+        let serialized = serde_json::to_vec(&current).expect("serialize candidate");
+        let json_candidate: RouterStoreData =
+            serde_json::from_slice(&serialized).expect("deserialize candidate");
+        assert_eq!(
+            json_candidate.base_revision, 0,
+            "serde must not restore process-local revision"
+        );
+
+        let json_error = commit_transaction(&state, json_candidate.clone())
+            .await
+            .expect_err("ordinary commit must reject unstamped JSON candidates");
+        assert!(
+            json_error.to_string().contains("missing its base revision"),
+            "unexpected JSON candidate error: {json_error}"
+        );
+
+        promote_to_known_good(&state.lkg_path, &current).expect("write LKG fixture");
+        let lkg_candidate = load_known_good(&state.lkg_path).expect("load LKG fixture");
+        assert_eq!(lkg_candidate.base_revision, 0);
+        let lkg_error = commit_transaction(&state, lkg_candidate)
+            .await
+            .expect_err("ordinary commit must reject unstamped LKG candidates");
+        assert!(
+            lkg_error.to_string().contains("missing its base revision"),
+            "unexpected LKG candidate error: {lkg_error}"
+        );
+
+        let mut replacement = json_candidate;
+        replacement.sections[0].label = "explicitly guarded replacement".into();
+        commit_transaction_replacement(&state, replacement, expected_revision, "snapshot")
+            .await
+            .expect("replacement based on the captured current revision commits");
+        assert_eq!(
+            state.data.read().await.sections[0].label,
+            "explicitly guarded replacement"
+        );
+
+        let stale_revision = state.data.revision();
+        let stale_candidate = load_known_good(&state.lkg_path).expect("load stale LKG fixture");
+        {
+            let mut direct = state.data.write().await;
+            direct.settings.listen_port = direct.settings.listen_port.saturating_add(1);
+        }
+        let stale_error =
+            commit_transaction_replacement(&state, stale_candidate, stale_revision, "snapshot")
+                .await
+                .expect_err(
+                    "replacement must conflict when the store changes after revision capture",
+                );
+        assert!(
+            stale_error.to_string().contains("Transaction conflict"),
+            "unexpected stale replacement error: {stale_error}"
+        );
+        assert_eq!(
+            state.data.read().await.sections[0].label,
+            "explicitly guarded replacement"
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[tokio::test]
+    async fn test_commit_rejects_invalid_disable_quic_mode_and_keeps_store() {
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "tachyon_tx_quic_mode_{}_{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        std::fs::create_dir_all(&tmp_dir).expect("mkdir");
+        let store_path = tmp_dir.join("store.json");
+        let core_path = tmp_dir.join("tachyon-core-config.json");
+        let state = AppState::load_or_create(&store_path).expect("load store");
+        let mut candidate = {
+            let current = state.data.read().await;
+            clone_store_boxed(&current)
+        };
+        candidate.settings.core_config_path = core_path.to_string_lossy().into_owned();
+        candidate.settings.tun_inet4 = "172.19.0.1/30".into();
+        candidate.settings.fakeip_inet4_range = "198.18.0.0/15".into();
+        candidate.settings.tun_inet6 = "fdfe:dcba:9876::1/126".into();
+        candidate.settings.fakeip_inet6_range = "fc00::/18".into();
+        candidate.settings.disable_quic_mode = "banana".into();
+        let original_bytes = std::fs::read(&store_path).expect("read original store");
+
+        let err = commit_transaction(&state, *candidate)
+            .await
+            .expect_err("invalid disable_quic_mode must be rejected before commit");
+        assert!(
+            err.to_string().contains("disable_quic_mode"),
+            "error must name the field: {err}"
+        );
+        assert_eq!(state.data.read().await.settings.disable_quic_mode, "off");
+        assert_eq!(
+            std::fs::read(&store_path).unwrap(),
+            original_bytes,
+            "store file must stay untouched"
+        );
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[cfg(feature = "server-inbounds")]
     #[test]
     fn test_section_disable_cascades_to_bound_server() {
         let mut data = RouterStoreData::default();
@@ -1089,7 +1602,11 @@ mod tests {
         let core_path = tmp_dir.join("tachyon-core-config.json");
 
         let state = AppState::load_or_create(&store_path).expect("load_or_create");
-        let mut candidate = RouterStoreData::default();
+        let base_revision = state.data.revision();
+        let mut candidate = RouterStoreData {
+            base_revision,
+            ..RouterStoreData::default()
+        };
         candidate.settings.core_config_path = core_path.to_string_lossy().into_owned();
         candidate.settings.tun_inet4 = "172.19.0.1/30".to_string();
         candidate.settings.fakeip_inet4_range = "198.18.0.0/15".to_string();
@@ -1395,7 +1912,11 @@ mod tests {
         std::fs::write(&bad_trs, b"not-valid-trs-data-here").unwrap();
 
         let state = AppState::load_or_create(&store_path).expect("load_or_create");
-        let mut initial = RouterStoreData::default();
+        let base_revision = state.data.revision();
+        let mut initial = RouterStoreData {
+            base_revision,
+            ..RouterStoreData::default()
+        };
         initial.settings.core_config_path = core_path.to_string_lossy().into_owned();
         initial.settings.tun_inet4 = "172.19.0.1/30".to_string();
         initial.settings.fakeip_inet4_range = "198.18.0.0/15".to_string();
@@ -1409,7 +1930,7 @@ mod tests {
         let before_store_bytes = std::fs::read(&store_path).expect("read initial store.json");
         let before_core_bytes = std::fs::read(&core_path).expect("read initial core config");
 
-        let mut bad_candidate = initial.clone();
+        let mut bad_candidate = state.data.read().await.clone();
         bad_candidate.sections[0].label = "Broken Label Must Not Persist".to_string();
         bad_candidate.sections[0]
             .rule_set_with_subnets
@@ -1461,7 +1982,11 @@ mod tests {
 
         rt.block_on(async {
             let state = AppState::load_or_create(&store_path).expect("load_or_create");
-            let mut candidate = RouterStoreData::default();
+            let base_revision = state.data.revision();
+            let mut candidate = RouterStoreData {
+                base_revision,
+                ..RouterStoreData::default()
+            };
             candidate.settings.core_config_path = core_path.to_string_lossy().into_owned();
             candidate.settings.tun_inet4 = "172.19.0.1/30".to_string();
             candidate.settings.fakeip_inet4_range = "198.18.0.0/15".to_string();
@@ -1492,6 +2017,71 @@ mod tests {
         });
 
         let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn config_plan_reference_indexes_preserve_duplicate_id_lookup_semantics() {
+        let sources = vec![
+            crate::store::OutboundSource {
+                id: "duplicate".to_owned(),
+                enabled: false,
+                ..Default::default()
+            },
+            crate::store::OutboundSource {
+                id: "duplicate".to_owned(),
+                enabled: true,
+                ..Default::default()
+            },
+        ];
+        let source_index = build_source_index(&sources);
+        assert!(
+            source_index["duplicate"].enabled,
+            "source lookup must preserve last-write HashMap::collect behavior"
+        );
+
+        let groups = vec![
+            crate::store::OutboundGroup {
+                id: "duplicate".to_owned(),
+                enabled: false,
+                ..Default::default()
+            },
+            crate::store::OutboundGroup {
+                id: "duplicate".to_owned(),
+                enabled: true,
+                ..Default::default()
+            },
+            crate::store::OutboundGroup {
+                id: "enabled".to_owned(),
+                enabled: true,
+                ..Default::default()
+            },
+        ];
+        let group_index = build_group_enabled_index(&groups);
+        assert_eq!(group_index.get("duplicate"), Some(&false));
+        assert_eq!(group_index.get("enabled"), Some(&true));
+        assert!(!group_index.contains_key("missing"));
+
+        let balancers = vec![
+            crate::store::BalancerConfig {
+                id: "duplicate".to_owned(),
+                enabled: false,
+                ..Default::default()
+            },
+            crate::store::BalancerConfig {
+                id: "duplicate".to_owned(),
+                enabled: true,
+                ..Default::default()
+            },
+            crate::store::BalancerConfig {
+                id: "disabled".to_owned(),
+                enabled: false,
+                ..Default::default()
+            },
+        ];
+        let balancer_index = build_balancer_enabled_index(&balancers);
+        assert_eq!(balancer_index.get("duplicate"), Some(&true));
+        assert_eq!(balancer_index.get("disabled"), Some(&false));
+        assert!(!balancer_index.contains_key("missing"));
     }
 
     #[test]
@@ -1557,5 +2147,182 @@ mod tests {
             "expected empty pool warning, got {:?}",
             report.warnings
         );
+    }
+
+    #[test]
+    fn test_analyze_config_plan_with_compiled_matches_compile_core_config() {
+        let data = RouterStoreData::default();
+        let (plan, compiled) = analyze_config_plan_with_compiled(&data);
+        let standalone_plan = analyze_config_plan(&data);
+        assert_eq!(plan.valid, standalone_plan.valid);
+        assert_eq!(plan.errors, standalone_plan.errors);
+        assert_eq!(plan.warnings, standalone_plan.warnings);
+        assert_eq!(plan.summary, standalone_plan.summary);
+        let direct_core = config_gen::compile_core_config(&data).expect("compile core");
+        assert_eq!(compiled.expect("compiled core present"), direct_core);
+
+        let mut tdns_data = RouterStoreData::default();
+        tdns_data.settings.dns_servers = vec![
+            "tdns://0123456789abcdef:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA@203.0.113.53:853"
+                .into(),
+        ];
+        let (tdns_plan, tdns_compiled) = analyze_config_plan_with_compiled(&tdns_data);
+        assert!(tdns_plan.valid);
+        assert_eq!(
+            tdns_compiled.expect("tdns compiled core present"),
+            config_gen::compile_core_config(&tdns_data).expect("compile tdns core")
+        );
+    }
+
+    #[tokio::test]
+    async fn test_commit_transaction_reuses_compiled_config_and_aborts_on_invalid() {
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "tachyon_tx_reuse_{}_{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        std::fs::create_dir_all(&tmp_dir).expect("mkdir");
+        let store_path = tmp_dir.join("store.json");
+        let core_path = tmp_dir.join("core.json");
+        let history_dir = tmp_dir.join("history");
+
+        let state = AppState::load_or_create(&store_path).expect("load store");
+        let mut candidate = {
+            let current = state.data.read().await;
+            clone_store_boxed(&current)
+        };
+        candidate.settings.core_config_path = core_path.to_string_lossy().into_owned();
+        candidate.settings.tun_inet4 = "172.19.0.1/30".into();
+        candidate.settings.fakeip_inet4_range = "198.18.0.0/15".into();
+        candidate.settings.tun_inet6 = "fdfe:dcba:9876::1/126".into();
+        candidate.settings.fakeip_inet6_range = "fc00::/18".into();
+        candidate.sections[0].label = "Committed Reuse".into();
+
+        let report = commit_transaction_boxed_in_history_dir(
+            &state,
+            candidate,
+            "save",
+            Some(history_dir.clone()),
+        )
+        .await
+        .expect("commit should succeed");
+        assert!(report.valid);
+        let written_core: Value =
+            serde_json::from_slice(&std::fs::read(&core_path).expect("read written core"))
+                .expect("valid core json");
+        let expected_core = {
+            let committed = state.data.read().await;
+            config_gen::compile_core_config(&committed).expect("compile committed")
+        };
+        assert_eq!(written_core, expected_core);
+
+        #[cfg(feature = "config-history")]
+        {
+            let rev_count = crate::config_history::list_revisions_in(&history_dir).len();
+            assert_eq!(rev_count, 1);
+        }
+        #[cfg(not(feature = "config-history"))]
+        let _ = &history_dir;
+
+        let before_store = std::fs::read(&store_path).expect("read store");
+        let before_core = std::fs::read(&core_path).expect("read core");
+
+        let mut bad_candidate = {
+            let current = state.data.read().await;
+            clone_store_boxed(&current)
+        };
+        bad_candidate.settings.fakeip_inet4_range = "not-a-cidr".into();
+        bad_candidate.sections[0].label = "Must Abort".into();
+        let err = commit_transaction_boxed_in_history_dir(
+            &state,
+            bad_candidate,
+            "save",
+            Some(history_dir.clone()),
+        )
+        .await
+        .expect_err("invalid candidate must abort");
+        assert!(err.to_string().contains("Transaction validation failed"));
+        assert_eq!(std::fs::read(&store_path).expect("store"), before_store);
+        assert_eq!(std::fs::read(&core_path).expect("core"), before_core);
+        #[cfg(feature = "config-history")]
+        assert_eq!(
+            crate::config_history::list_revisions_in(&history_dir).len(),
+            1
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn test_analyze_config_plan_warnings_and_errors_with_prepared_sources() {
+        let mut store = RouterStoreData::default();
+        store.outbound_sources = vec![
+            crate::store::OutboundSource {
+                id: "src_empty".into(),
+                enabled: true,
+                name: "EmptySrc".into(),
+                source_type: "proxy_links".into(),
+                ..Default::default()
+            },
+            crate::store::OutboundSource {
+                id: "src_nonempty".into(),
+                enabled: true,
+                name: "FilledSrc".into(),
+                source_type: "proxy_links".into(),
+                proxy_links: vec![
+                    "vless://11111111-2222-4333-8444-555555555555@203.0.113.10:443?encryption=none#DE-N1".into(),
+                ],
+                ..Default::default()
+            },
+        ];
+        store.conditions = vec![crate::store::TrafficCondition {
+            id: "cond_1".into(),
+            enabled: true,
+            name: "Cond1".into(),
+            condition_type: "atomic".into(),
+            domains: vec!["example.org".into()],
+            ..Default::default()
+        }];
+        store.sections = vec![crate::store::RoutingSection {
+            id: "sec_empty_warn".into(),
+            enabled: true,
+            label: "WarnSec".into(),
+            connection_type: "proxy".into(),
+            action: "proxy".into(),
+            condition_refs: vec!["cond_1".into()],
+            outbound_source_refs: vec!["src_empty".into()],
+            ..Default::default()
+        }];
+        let plan = analyze_config_plan(&store);
+        assert!(plan.valid, "empty source produces warnings, not errors");
+        assert!(
+            plan.warnings
+                .iter()
+                .any(|w| w.contains("contributes 0 candidates")),
+            "expected zero-candidates warning, got {:?}",
+            plan.warnings
+        );
+        assert!(
+            plan.warnings
+                .iter()
+                .any(|w| w.contains("effective outbound pool is empty")),
+            "expected empty effective pool warning, got {:?}",
+            plan.warnings
+        );
+
+        // Switching ref to a populated source eliminates both empty-pool warnings
+        store.sections[0].outbound_source_refs = vec!["src_nonempty".into()];
+        let (clean_plan, compiled) = analyze_config_plan_with_compiled(&store);
+        assert!(clean_plan.valid);
+        assert!(
+            !clean_plan
+                .warnings
+                .iter()
+                .any(|w| w.contains("contributes 0 candidates")
+                    || w.contains("effective outbound pool is empty")),
+            "unexpected empty warnings: {:?}",
+            clean_plan.warnings
+        );
+        assert!(compiled.is_some());
     }
 }
