@@ -71,24 +71,23 @@ pub(crate) fn decode_b64_flex(s: &str) -> Option<Vec<u8>> {
     if clean.is_empty() {
         return None;
     }
-    let padded = if clean.len().is_multiple_of(4)
-        && !clean.bytes().any(|b| matches!(b, b'-' | b'_'))
-    {
-        Cow::Borrowed(clean.as_ref())
-    } else {
-        let mut normalized = String::with_capacity(clean.len().next_multiple_of(4));
-        for ch in clean.chars() {
-            normalized.push(match ch {
-                '-' => '+',
-                '_' => '/',
-                _ => ch,
-            });
-        }
-        while !normalized.len().is_multiple_of(4) {
-            normalized.push('=');
-        }
-        Cow::Owned(normalized)
-    };
+    let padded =
+        if clean.len().is_multiple_of(4) && !clean.bytes().any(|b| matches!(b, b'-' | b'_')) {
+            Cow::Borrowed(clean.as_ref())
+        } else {
+            let mut normalized = String::with_capacity(clean.len().next_multiple_of(4));
+            for ch in clean.chars() {
+                normalized.push(match ch {
+                    '-' => '+',
+                    '_' => '/',
+                    _ => ch,
+                });
+            }
+            while !normalized.len().is_multiple_of(4) {
+                normalized.push('=');
+            }
+            Cow::Owned(normalized)
+        };
     B64_STD
         .decode(padded.as_bytes())
         .or_else(|_| B64_URL.decode(clean.trim_end_matches('=')))
