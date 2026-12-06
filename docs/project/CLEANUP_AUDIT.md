@@ -17,7 +17,8 @@ Last audited: 2026-12-06 (UTC)
 - Duplicate blob groups: **0**
 - Temporary/backup/scratch/old/unused/deprecated/log/archive path matches: **0**
 - Tracked `node_modules/`, `target/`, `dist/` or `coverage/` directories: **0**
-- Remote branches: **2** (`main`, `product`)
+- Remote branches: **3** (`main`, `product`, `qualification/product-upstream-config-plan-projection-20261206`).
+- The qualification ref is unprotected, has no PR/workflow references, and points to the same SHA as `product`; safe to delete, pending remote ref removal.
 - Open pull requests: **0**
 - Default branch: `main`; retained because its history is separate from the integrated `product` line.
 - No safe tracked-file deletion candidate was established. **No tracked file was deleted.**
