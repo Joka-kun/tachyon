@@ -13740,6 +13740,19 @@ IP address       HW type     Flags       HW address            Mask     Device
                 "port": "443"
             }),
         );
+        let projected = store.trace_rules_projection();
+        assert_eq!(
+            trace_rules_two_mode(
+                &projected,
+                &json!({
+                    "mode": "exact",
+                    "search": "sub.example.com",
+                    "source_ip": "192.168.1.50",
+                    "port": "443"
+                }),
+            ),
+            exact
+        );
         assert_eq!(exact["winning_section"]["id"], "sec_bypass");
         let exact_secs = exact["exact_sections"].as_array().unwrap();
         assert_eq!(exact_secs[0]["id"], "sec_bypass");
