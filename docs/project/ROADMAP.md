@@ -40,7 +40,7 @@ Last updated: 2026-12-06
 - [x] Heap-box the AI Doctor v4 async analysis future at its entry points so the large future does not overflow the 512 KiB test stack.
 - [x] Fix the Clippy notification fixture to use struct-update initialization rather than field reassignment.
 - [x] Fix the WARP compact-snapshot failure hint to use `raw_target`, not the removed Store settings field.
-- [ ] Confirm the final conclusion and qualified ARMv6/ARMv7 package result for exact-head workflow [47692747233](https://github.com/Joka-kun/tachyon/actions/runs/47692747233).
+- [ ] Confirm the final conclusion and qualified ARMv6/ARMv7 package result for exact-head workflow [47697983136](https://github.com/Joka-kun/tachyon/actions/runs/47697983136).
 - [x] Consolidate the Store/Runtime integration into `product`; preserve the closed PR #273 head in branch history and remove the obsolete open-PR stack.
 
 ## P1 — Reduce copying and simplify hot paths
@@ -66,7 +66,7 @@ Last updated: 2026-12-06
 
 ## P2 — Repository hygiene and branch consolidation
 
-- [x] Re-audit the exact integrated product tree: 647 tracked files / 28,775,894 bytes; 42 Rust, 373 TypeScript/TSX and 82 JavaScript files.
+- [x] Re-audit the exact integrated product tree: 647 tracked files / 28,788,176 bytes; 42 Rust, 373 TypeScript/TSX and 82 JavaScript files.
 - [x] Check duplicate blobs, temporary/backup names and tracked build-output directories; no safe file deletion candidate was identified.
 - [x] Reduce remote branch inventory to `main` and `product`; verify 0 open PRs.
 - [x] Verify PR #286 merged and PR #273's head is preserved in `product` history despite being closed unmerged.
