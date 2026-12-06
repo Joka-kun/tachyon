@@ -20,5 +20,7 @@ __pycache__/
 *.pyc
 /site
 
-# Generated LuCI compiled dictionaries; keep PO/POT sources in version control.
+# Generated LuCI PO/POT mirrors; canonical sources live under fe-app-tachyon/locales.
+/luci-app-tachyon/po/ru/tachyon.po
+/luci-app-tachyon/po/templates/tachyon.pot
 *.lmo

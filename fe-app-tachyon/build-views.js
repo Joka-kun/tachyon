@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import Module from 'node:module';
 import ts from 'typescript';
 import * as esbuild from 'esbuild';
+import { extractTranslationKeys } from './translation-keys.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -192,16 +193,17 @@ async function buildViews() {
     let finalTrMap = trMap;
     if (isLightEdition) {
       const outFiles = await fs.readdir(viewsOutDir);
-      const chunks = [];
+      const usedKeys = new Set();
       for (const fname of outFiles) {
         if (!fname.endsWith('.js') || fname === 'i18n_ru.js') continue;
-        chunks.push(await fs.readFile(path.join(viewsOutDir, fname), 'utf8'));
+        const generated = await fs.readFile(path.join(viewsOutDir, fname), 'utf8');
+        for (const key of extractTranslationKeys(generated, fname)) {
+          usedKeys.add(key);
+        }
       }
-      const combinedJs = chunks.join('\n');
       finalTrMap = {};
       for (const [k, v] of Object.entries(trMap)) {
-        const trimmed = k.trim();
-        if (combinedJs.includes(k) || (trimmed && combinedJs.includes(trimmed))) {
+        if (usedKeys.has(k.trim())) {
           finalTrMap[k] = v;
         }
       }
