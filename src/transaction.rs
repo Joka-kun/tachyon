@@ -325,27 +325,52 @@ pub struct ConfigPlanReport {
     pub summary: Value,
 }
 
+/// Build a last-match source index, preserving the previous HashMap::collect semantics.
+fn build_source_index(
+    sources: &[crate::store::OutboundSource],
+) -> HashMap<&str, &crate::store::OutboundSource> {
+    let mut index = HashMap::with_capacity(sources.len());
+    for source in sources {
+        index.insert(source.id.as_str(), source);
+    }
+    index
+}
+
+/// Build a first-match index for outbound groups, preserving the planner's existing
+/// `iter().find(|group| group.id == id)` semantics when malformed input contains duplicate IDs.
+fn build_group_enabled_index(groups: &[crate::store::OutboundGroup]) -> HashMap<&str, bool> {
+    let mut index = HashMap::with_capacity(groups.len());
+    for group in groups {
+        index.entry(group.id.as_str()).or_insert(group.enabled);
+    }
+    index
+}
+
+/// Build an any-enabled index for balancers, preserving the planner's existing
+/// `iter().find(|balancer| balancer.id == id && balancer.enabled)` semantics.
+fn build_balancer_enabled_index(balancers: &[crate::store::BalancerConfig]) -> HashMap<&str, bool> {
+    let mut index = HashMap::with_capacity(balancers.len());
+    for balancer in balancers {
+        let enabled = index.entry(balancer.id.as_str()).or_insert(false);
+        *enabled |= balancer.enabled;
+    }
+    index
+}
+
 /// Validate semantic integrity of `RouterStoreData` (port collisions, dangling references,
 /// rule shadowing, and server section cascade invariants) and return the compiled core JSON
 /// when compilation succeeds so callers do not have to recompile the identical snapshot.
 pub(crate) fn analyze_config_plan_with_compiled(
     candidate: &RouterStoreData,
 ) -> (ConfigPlanReport, Option<Value>) {
+    // Build borrowed indexes once; keep legacy duplicate-ID semantics explicit.
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
 
     let cond_ids: HashSet<&str> = candidate.conditions.iter().map(|c| c.id.as_str()).collect();
-    let src_ids: HashSet<&str> = candidate
-        .outbound_sources
-        .iter()
-        .map(|s| s.id.as_str())
-        .collect();
-    let bal_ids: HashSet<&str> = candidate.balancers.iter().map(|b| b.id.as_str()).collect();
-    let grp_ids: HashSet<&str> = candidate
-        .outbound_groups
-        .iter()
-        .map(|g| g.id.as_str())
-        .collect();
+    let src_by_id = build_source_index(&candidate.outbound_sources);
+    let balancer_enabled_by_id = build_balancer_enabled_index(&candidate.balancers);
+    let group_enabled_by_id = build_group_enabled_index(&candidate.outbound_groups);
     let sec_ids: HashSet<&str> = candidate.sections.iter().map(|s| s.id.as_str()).collect();
 
     for sec in &candidate.sections {
@@ -358,7 +383,7 @@ pub(crate) fn analyze_config_plan_with_compiled(
             }
         }
         for sref in &sec.outbound_source_refs {
-            if !src_ids.contains(sref.as_str()) {
+            if !src_by_id.contains_key(sref.as_str()) {
                 errors.push(format!(
                     "Section '{}' references missing outbound_source '{}'",
                     sec.id, sref
@@ -366,14 +391,15 @@ pub(crate) fn analyze_config_plan_with_compiled(
             }
         }
         for bref in &sec.balancer_refs {
-            if !bal_ids.contains(bref.as_str()) {
+            if !balancer_enabled_by_id.contains_key(bref.as_str()) {
                 errors.push(format!(
                     "Section '{}' references missing balancer '{}'",
                     sec.id, bref
                 ));
             }
         }
-        if !sec.outbound_group_ref.is_empty() && !grp_ids.contains(sec.outbound_group_ref.as_str())
+        if !sec.outbound_group_ref.is_empty()
+            && !group_enabled_by_id.contains_key(sec.outbound_group_ref.as_str())
         {
             errors.push(format!(
                 "Section '{}' references missing outbound_group '{}'",
@@ -381,7 +407,7 @@ pub(crate) fn analyze_config_plan_with_compiled(
             ));
         }
         for gref in &sec.outbound_group_refs {
-            if !gref.trim().is_empty() && !grp_ids.contains(gref.as_str()) {
+            if !gref.trim().is_empty() && !group_enabled_by_id.contains_key(gref.as_str()) {
                 errors.push(format!(
                     "Section '{}' references missing outbound_group '{}'",
                     sec.id, gref
@@ -426,11 +452,6 @@ pub(crate) fn analyze_config_plan_with_compiled(
 
     let prepared_sources = crate::config_gen::PreparedSources::build(candidate);
     let group_tag_map = &prepared_sources.raw_group_tag_map;
-    let src_by_id: std::collections::HashMap<&str, &crate::store::OutboundSource> = candidate
-        .outbound_sources
-        .iter()
-        .map(|s| (s.id.as_str(), s))
-        .collect();
     for sec in candidate.sections.iter().filter(|s| s.enabled) {
         if !matches!(
             sec.connection_type.as_str(),
@@ -485,9 +506,7 @@ pub(crate) fn analyze_config_plan_with_compiled(
         }
         for gref in grefs {
             has_refs = true;
-            if let Some(grp) = candidate.outbound_groups.iter().find(|g| g.id == gref)
-                && grp.enabled
-            {
+            if group_enabled_by_id.get(gref).copied().unwrap_or(false) {
                 let cnt = group_tag_map.get(gref).map_or(0, Vec::len);
                 if cnt == 0 {
                     warnings.push(format!(
@@ -519,14 +538,14 @@ pub(crate) fn analyze_config_plan_with_compiled(
             && let Ok(Value::Object(bs_map)) = serde_json::from_str::<Value>(raw_bs)
         {
             for bref in &sec.balancer_refs {
-                let Some(bal) = candidate
-                    .balancers
-                    .iter()
-                    .find(|b| b.id == *bref && b.enabled)
-                else {
+                if !balancer_enabled_by_id
+                    .get(bref.as_str())
+                    .copied()
+                    .unwrap_or(false)
+                {
                     continue;
-                };
-                if let Some(Value::Object(st)) = bs_map.get(&bal.id) {
+                }
+                if let Some(Value::Object(st)) = bs_map.get(bref) {
                     let fmode = st
                         .get("filter_mode")
                         .and_then(Value::as_str)
@@ -559,7 +578,7 @@ pub(crate) fn analyze_config_plan_with_compiled(
                         if !has_any {
                             warnings.push(format!(
                                 "Section '{}', balancer '{}': filter_mode is 'include' with no criteria; full section pool will be used",
-                                sec.id, bal.id
+                                sec.id, bref
                             ));
                         }
                     }
@@ -1998,6 +2017,71 @@ mod tests {
         });
 
         let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn config_plan_reference_indexes_preserve_duplicate_id_lookup_semantics() {
+        let sources = vec![
+            crate::store::OutboundSource {
+                id: "duplicate".to_owned(),
+                enabled: false,
+                ..Default::default()
+            },
+            crate::store::OutboundSource {
+                id: "duplicate".to_owned(),
+                enabled: true,
+                ..Default::default()
+            },
+        ];
+        let source_index = build_source_index(&sources);
+        assert!(
+            source_index["duplicate"].enabled,
+            "source lookup must preserve last-write HashMap::collect behavior"
+        );
+
+        let groups = vec![
+            crate::store::OutboundGroup {
+                id: "duplicate".to_owned(),
+                enabled: false,
+                ..Default::default()
+            },
+            crate::store::OutboundGroup {
+                id: "duplicate".to_owned(),
+                enabled: true,
+                ..Default::default()
+            },
+            crate::store::OutboundGroup {
+                id: "enabled".to_owned(),
+                enabled: true,
+                ..Default::default()
+            },
+        ];
+        let group_index = build_group_enabled_index(&groups);
+        assert_eq!(group_index.get("duplicate"), Some(&false));
+        assert_eq!(group_index.get("enabled"), Some(&true));
+        assert!(!group_index.contains_key("missing"));
+
+        let balancers = vec![
+            crate::store::BalancerConfig {
+                id: "duplicate".to_owned(),
+                enabled: false,
+                ..Default::default()
+            },
+            crate::store::BalancerConfig {
+                id: "duplicate".to_owned(),
+                enabled: true,
+                ..Default::default()
+            },
+            crate::store::BalancerConfig {
+                id: "disabled".to_owned(),
+                enabled: false,
+                ..Default::default()
+            },
+        ];
+        let balancer_index = build_balancer_enabled_index(&balancers);
+        assert_eq!(balancer_index.get("duplicate"), Some(&true));
+        assert_eq!(balancer_index.get("disabled"), Some(&false));
+        assert!(!balancer_index.contains_key("missing"));
     }
 
     #[test]
