@@ -118,7 +118,7 @@ mod service_http_outcome_tests {
         assert_eq!(option("--proto"), "=https");
         assert_eq!(option("--proto-redir"), "=https");
         assert_eq!(option("--noproxy"), "*");
-        assert!(!args.iter().any(|arg| *arg == "-x"));
+        assert!(!args.contains(&"-x"));
         assert_eq!(args.last().copied(), Some("https://example.com/"));
     }
 
