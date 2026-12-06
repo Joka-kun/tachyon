@@ -758,6 +758,19 @@ async fn sync_committed_store_to_json(state: &Arc<AppState>) {
     ubus_bridge::sync_app_state_to_json_and_cache(state).await;
 }
 
+/// Reject an edit prepared against an older Store revision before cloning it.
+fn clone_store_at_revision(
+    current: &RouterStoreData,
+    expected_revision: u64,
+) -> anyhow::Result<RouterStoreData> {
+    anyhow::ensure!(
+        current.base_revision == expected_revision,
+        "Transaction conflict: edit is based on store revision {expected_revision}, current revision is {}",
+        current.base_revision
+    );
+    Ok(current.clone())
+}
+
 async fn commit_and_sync(
     state: &Arc<AppState>,
     candidate: RouterStoreData,
@@ -1525,6 +1538,8 @@ async fn dispatch_other_api(
             let Ok(mut src) = serde_json::from_slice::<OutboundSource>(body) else {
                 return send_json(stream, 400, &json!({"error": "invalid source"})).await;
             };
+            // Capture only the revision before asynchronous parsing, not the full Store.
+            let expected_revision = state.data.revision();
             if !src.proxy_links.is_empty() {
                 if let Err(err) = validate_source_proxy_links(&src.proxy_links) {
                     return send_json(stream, 400, &json!({"ok": false, "error": err})).await;
@@ -1544,7 +1559,17 @@ async fn dispatch_other_api(
             src.last_updated_unix = unix_now_secs();
             let src_id = src.id.clone();
             let is_sub = src.source_type == "subscription" && src.cached_nodes.is_empty();
-            let mut candidate = state.data.read().await.clone();
+            let candidate = {
+                let current = state.data.read().await;
+                clone_store_at_revision(&current, expected_revision)
+            };
+            let mut candidate = match candidate {
+                Ok(candidate) => candidate,
+                Err(e) => {
+                    return send_json(stream, 400, &json!({"ok": false, "error": e.to_string()}))
+                        .await;
+                }
+            };
             if let Some(existing) = candidate
                 .outbound_sources
                 .iter_mut()
@@ -5221,6 +5246,43 @@ mod p5_api_contract_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn stale_source_save_rejects_deleted_source_before_store_clone() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-api-source-stale-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let id = "source-stale-fixture";
+        {
+            let mut current = state.data.write().await;
+            current.outbound_sources.push(OutboundSource {
+                id: id.into(),
+                ..Default::default()
+            });
+        }
+        let expected_revision = state.data.revision();
+        // Model a deletion while the save request parses proxy links.
+        {
+            let mut current = state.data.write().await;
+            current.outbound_sources.retain(|source| source.id != id);
+        }
+        let before = std::fs::read(&state.path).unwrap();
+        {
+            let current = state.data.read().await;
+            let error = clone_store_at_revision(&current, expected_revision)
+                .err()
+                .expect("stale source request must not resurrect a deleted source");
+            assert!(error.to_string().contains("Transaction conflict"));
+            assert!(!current.outbound_sources.iter().any(|source| source.id == id));
+            assert!(clone_store_at_revision(&current, state.data.revision()).is_ok());
+        }
+        assert_eq!(std::fs::read(&state.path).unwrap(), before);
+        assert!(!state.lkg_path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     struct JsonSectionsRestore(serde_json::Map<String, Value>);
 
