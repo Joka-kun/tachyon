@@ -124,7 +124,7 @@ export function render() {
             [],
           ),
 
-                    // Independent local-service slot. The authenticated TorrServer
+          // Independent local-service slot. The authenticated TorrServer
           // adapter owns its content; it is not an inbound VPN server.
           E(
             'div',
@@ -140,7 +140,7 @@ export function render() {
             }),
           ),
 
-// Widget 6: Active Clients & Top Domains (Collapsible / Expanded / Domains Focus / Client Cards)
+          // Widget 6: Active Clients & Top Domains (Collapsible / Expanded / Domains Focus / Client Cards)
           E(
             'div',
             getSlotProps(
