@@ -248,17 +248,15 @@ fn redact_string_in_place(out: &mut String) {
         let mut search_from = 0;
         while let Some(pos) = out[search_from..].find(scheme) {
             let start = search_from + pos + scheme.len();
-            if let Some(at_rel) = out[start..].find('@') {
-                let at_idx = start + at_rel;
-                let line_end = out[start..]
-                    .find(char::is_whitespace)
-                    .unwrap_or(out.len() - start)
-                    + start;
-                if at_idx < line_end {
-                    out.replace_range(start..at_idx, "[REDACTED]");
-                    search_from = start + "[REDACTED]".len() + 1;
-                    continue;
-                }
+            // Search only the current URI token. A later @ in another
+            // token must not cause repeated scans of the remaining log.
+            let token_end = out[start..]
+                .find(char::is_whitespace)
+                .map_or(out.len(), |rel| start + rel);
+            if let Some(at_rel) = out[start..token_end].find('@') {
+                out.replace_range(start..start + at_rel, "[REDACTED]");
+                search_from = start + "[REDACTED]".len() + 1;
+                continue;
             }
             search_from = start;
         }
@@ -525,32 +523,32 @@ pub fn redact_json_value(val: &Value) -> Value {
     }
 }
 
-/// Redact an owned JSON value in place, avoiding a second allocation of its object/array tree.
+/// Redact an owned JSON value in place without recursively walking its object/array tree.
 pub(crate) fn redact_json_value_in_place(val: &mut Value) {
-    match val {
-        Value::Object(map) => {
-            for (key, value) in map.iter_mut() {
-                if is_sensitive_key(key) {
-                    match value {
-                        Value::Array(items) => {
-                            for item in items {
-                                redact_sensitive_value_in_place(item);
+    let mut pending = vec![val];
+
+    while let Some(value) = pending.pop() {
+        match value {
+            Value::Object(map) => {
+                for (key, child) in map.iter_mut() {
+                    if is_sensitive_key(key) {
+                        match child {
+                            Value::Array(items) => {
+                                for item in items {
+                                    redact_sensitive_value_in_place(item);
+                                }
                             }
+                            other => redact_sensitive_value_in_place(other),
                         }
-                        other => redact_sensitive_value_in_place(other),
+                    } else {
+                        pending.push(child);
                     }
-                } else {
-                    redact_json_value_in_place(value);
                 }
             }
+            Value::Array(items) => pending.extend(items.iter_mut()),
+            Value::String(value) => redact_string_in_place(value),
+            _ => {}
         }
-        Value::Array(items) => {
-            for item in items {
-                redact_json_value_in_place(item);
-            }
-        }
-        Value::String(value) => redact_string_in_place(value),
-        _ => {}
     }
 }
 
@@ -1155,6 +1153,15 @@ mod tests {
     }
 
     #[test]
+    fn redact_uri_userinfo_does_not_cross_whitespace_boundaries() {
+        let mut public = "https://example.org/path ".repeat(128);
+        public.push_str("https://example.org/path\u{2003}contact@example.org ");
+        let input = format!("{public}https://user:pass@example.org/path");
+        let expected = format!("{public}https://[REDACTED]@example.org/path");
+        assert_eq!(redact_string(&input), expected);
+    }
+
+    #[test]
     fn test_redact_secrets() {
         let s =
             "node: vless://11111111-2222-3333-4444-555555555555@1.2.3.4:443?security=reality#Test";
@@ -1408,6 +1415,27 @@ mod tests {
         let mut actual = input;
         redact_json_value_in_place(&mut actual);
         assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn redact_json_value_in_place_handles_deeply_nested_values() {
+        const DEPTH: usize = 16_384;
+        let mut value = serde_json::json!({ "token": "deep-private-token" });
+        for _ in 0..DEPTH {
+            value = Value::Array(vec![value]);
+        }
+
+        redact_json_value_in_place(&mut value);
+
+        // Unwrap iteratively as well, so dropping the test fixture does not recurse.
+        let mut current = value;
+        for _ in 0..DEPTH {
+            let Value::Array(mut items) = current else {
+                panic!("expected nested array");
+            };
+            current = items.pop().expect("nested array item");
+        }
+        assert_eq!(current["token"], "[REDACTED]");
     }
 
     #[test]
