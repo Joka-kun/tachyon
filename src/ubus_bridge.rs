@@ -1575,7 +1575,9 @@ fn ubus_item_requires_cancellation_safe_mutation(item: &Value) -> bool {
 
 fn ubus_request_requires_cancellation_safe_mutation(parsed: &Value) -> bool {
     match parsed {
-        Value::Array(items) => items.iter().any(ubus_item_requires_cancellation_safe_mutation),
+        Value::Array(items) => items
+            .iter()
+            .any(ubus_item_requires_cancellation_safe_mutation),
         Value::Object(_) => ubus_item_requires_cancellation_safe_mutation(parsed),
         _ => false,
     }
@@ -24858,12 +24860,14 @@ mod mirror_sync_snapshot_tests {
                 && state.first_call
             {
                 state.first_call = false;
-                state.started
+                state
+                    .started
                     .take()
                     .expect("publish start sender")
                     .send(())
                     .expect("signal blocking publish");
-                state.release
+                state
+                    .release
                     .take()
                     .expect("publish release receiver")
                     .recv()
@@ -25142,14 +25146,11 @@ mod mirror_sync_snapshot_tests {
 
         // A later publisher must observe the Store revision written after the first publish.
         let second_state = Arc::clone(&state);
-        let second_lang = tokio::time::timeout(
-            std::time::Duration::from_secs(2),
-            async move {
-                let (_guard, _revision, snapshot, _) =
-                    capture_mirror_sync_snapshot(&second_state).await;
-                snapshot.settings.lang
-            },
-        )
+        let second_lang = tokio::time::timeout(std::time::Duration::from_secs(2), async move {
+            let (_guard, _revision, snapshot, _) =
+                capture_mirror_sync_snapshot(&second_state).await;
+            snapshot.settings.lang
+        })
         .await
         .expect("second mirror publication should acquire the lock");
         assert_eq!(second_lang, "en");
@@ -25722,7 +25723,8 @@ mod json_mirror_merge_tests {
     }
 
     #[tokio::test]
-    async fn store_writer_waits_for_publisher_gate_then_queued_publisher_publishes_latest_revision() {
+    async fn store_writer_waits_for_publisher_gate_then_queued_publisher_publishes_latest_revision()
+    {
         let _test_uci_guard = test_uci_snapshot_lock().lock().await;
         let dir = std::env::temp_dir().join(format!(
             "tachyon-mirror-post-check-{}-{}",
@@ -26032,8 +26034,12 @@ mod ubus_mutation_cancellation_tests {
             ]
         });
 
-        assert!(ubus_item_requires_cancellation_safe_mutation(&file_exec("uci")));
-        assert!(ubus_item_requires_cancellation_safe_mutation(&file_exec("tachyon")));
+        assert!(ubus_item_requires_cancellation_safe_mutation(&file_exec(
+            "uci"
+        )));
+        assert!(ubus_item_requires_cancellation_safe_mutation(&file_exec(
+            "tachyon"
+        )));
         assert!(ubus_item_requires_cancellation_safe_mutation(&uci_set));
         assert!(!ubus_item_requires_cancellation_safe_mutation(&uci_get));
     }
