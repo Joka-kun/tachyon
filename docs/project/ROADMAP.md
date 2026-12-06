@@ -1,12 +1,13 @@
 # Tachyon Fork — Architecture Roadmap
 
-Last updated: 2026-12-06
+Last updated: 2026-12-07
 
 ## Current baseline
 
 - Repository: `Joka-kun/tachyon`; active fork branch: `product`.
-- Integrated source baseline: `35b3516a573c467b9f9554e549c19669a16cba2c`.
-- Remote branch inventory: `main`, `product`, and the workflow-managed `qualification/product-upstream-config-plan-projection-20261206`; **0 open PRs**. Its two unique commits (config-plan projection and parity test) are content-equivalent to the change integrated into `product` at `70a7edf`; `product` now has stronger full/projected parity coverage. Qualification run `47699377570` passed, and no active run depends on this specific ref. The workflow supports future qualification refs by pattern; this one is stale and safe to delete, but the current GitHub connection exposes no delete-ref operation.
+- Current `product` HEAD: `6e7c795e7e52fa8cca82312b35a942412fdd5e37`.
+- Previously CI-checked source baseline: `35b3516a573c467b9f9554e549c19669a16cba2c`; the current branch is 8 commits ahead, with one source-only formatting correction in `src/ubus_bridge.rs` and documentation updates.
+- Remote branch inventory: `main`, `product`, and `qualification/product-upstream-config-plan-projection-20261206`; **0 open PRs**. The qualification ref has two unique commits and is 44 commits behind `product`; its config-plan projection and parity test are content-equivalent to the change integrated into `product` at `70a7edf`. Qualification run `47699377570` passed 4/4 jobs, and no active run depends on this ref. It is stale and safe to delete, but the current GitHub connection exposes no delete-ref operation; leave it untouched until a supported deletion path is available. Do not create a replacement branch.
 - `main` remains the default branch and is retained because its history is separate from `product`.
 - PR #286 is merged. PR #273 is closed unmerged, but its head commit `f083b28a8ab719e768c534476ba48633587626ba` remains in `product` history.
 - The old qualification/stacked-PR queue is consolidated. Do not recreate it or delete `main`.
@@ -46,7 +47,7 @@ Last updated: 2026-12-06
 - [x] Heap-box the AI Doctor v4 async analysis future at its entry points so the large future does not overflow the 512 KiB test stack.
 - [x] Fix the Clippy notification fixture to use struct-update initialization rather than field reassignment.
 - [x] Fix the WARP compact-snapshot failure hint to use `raw_target`, not the removed Store settings field.
-- [ ] Confirm the final conclusion and qualified ARMv6/ARMv7 package result for exact-head workflow [47702856137](https://github.com/Joka-kun/tachyon/actions/runs/47702856137). ShellCheck/packager passed; frontend/locale checks are running; Rust checks and ARM64 qualification are pending.
+- [ ] Re-run exact-head qualification after the `product` rustfmt correction. Workflow [47702856137](https://github.com/Joka-kun/tachyon/actions/runs/47702856137) checked out `35b3516a`: ShellCheck/packager and frontend/locale passed; Rust stopped at `cargo fmt --all --check` (`src/ubus_bridge.rs:16733`), so Clippy, tests, portability checks and ARM package build were skipped; the separate ARM64 job was skipped. The offending signature is now rustfmt-correct on current `product`, but the corrected HEAD has not yet received a full run.
 - [x] Consolidate the Store/Runtime integration into `product`; preserve the closed PR #273 head in branch history and remove the obsolete open-PR stack.
 
 ## P1 — Reduce copying and simplify hot paths
@@ -75,7 +76,7 @@ Last updated: 2026-12-06
 
 - [x] Re-audit the exact integrated product tree: 647 tracked files / 28,808,977 bytes; 42 Rust, 373 TypeScript/TSX and 82 JavaScript files.
 - [x] Check duplicate blobs, temporary/backup names and tracked build-output directories; no safe file deletion candidate was identified.
-- [x] Integrate the config-plan `startup_projection` and full/projected output parity tests into `product` (`70a7edf`). Qualification run `47699377570` passed; retain the single staging ref because the CI workflow still uses it for generated frontend commits and ARM64 package qualification.
+- [x] Integrate the config-plan `startup_projection` and full/projected output parity tests into `product` (`70a7edf`). Qualification run `47699377570` passed 4/4. The remaining qualification ref is stale and has no active run dependency; it is safe to delete, but deletion is unavailable through the current GitHub connection. Do not create another staging ref.
 - [x] Verify PR #286 merged and PR #273's head is preserved in `product` history despite being closed unmerged.
 - [ ] Remove a file only after proving it is not referenced by source, generators, scripts, packaging, CI, docs, tests or downstream consumers.
 
