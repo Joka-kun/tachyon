@@ -46,6 +46,6 @@ The old candidate paths `tachyon.ru.lmo`, `divider_stream.svg`, `fe-app-tachyon/
 
 ## Verification and safety boundary
 
-- Exact-head CI for source commit `1d4a2ff`: [workflow run 47697983136](https://github.com/Joka-kun/tachyon/actions/runs/47697983136). Record the final Full/Light test, cross-target and ARMv6/ARMv7 package conclusion after the run completes.
+- Exact-head CI for source commit `1d4a2ff`: [workflow run 47697983136](https://github.com/Joka-kun/tachyon/actions/runs/47697983136). Frontend, ShellCheck/packager, formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust dependency audit and MIPS32 atomic compatibility passed; musl cross-target and ARMv6/ARMv7 package steps remain in progress.
 - No matched-device benchmark was run; no CPU/RAM percentage improvement is claimed.
 - This is a repository-only audit. It does not touch Tachyon Core, the live router, running services, the mini-PC or deployed packages.
