@@ -2662,6 +2662,7 @@ pub fn cli_help_text() -> &'static str {
 
 /// Execute `/usr/bin/tachyon <method> [args...]` with sub-millisecond Pure-Rust handlers
 /// for all hot paths (`get_ui_state`, `get_system_info`, `get_outbound_metadata`, `clash_api`, etc.).
+#[inline(never)]
 pub async fn execute_tachyon_cli(
     params: &[String],
     state: &Arc<AppState>,
@@ -11231,6 +11232,7 @@ async fn execute_cli_lightweight_methods(
     }
 }
 
+#[inline(never)]
 async fn execute_pure_rust_tachyon_cli(
     method: &str,
     rest: &[String],
@@ -11455,6 +11457,7 @@ async fn read_syslog_tachyon_lines() -> String {
     }
 }
 
+#[inline(never)]
 async fn execute_cli_part_early(
     method: &str,
     rest: &[String],
@@ -12515,6 +12518,7 @@ async fn execute_cli_engine_commands(
     Some((0, format!("{s}\n"), String::new()))
 }
 
+#[inline(never)]
 async fn execute_cli_part_components(
     method: &str,
     rest: &[String],
@@ -13159,6 +13163,7 @@ pub(crate) fn normalize_fuzzer_start_args<'a>(arg0: &'a str, arg1: &'a str) -> (
     }
 }
 
+#[inline(never)]
 async fn execute_cli_part_dns_fuzzer(
     method: &str,
     rest: &[String],
@@ -14255,6 +14260,7 @@ fn parse_route_explain_cli_args(method: &str, rest: &[String]) -> (String, Strin
     (client_ip, target, port, protocol)
 }
 
+#[inline(never)]
 async fn execute_cli_part_routes_state(
     method: &str,
     rest: &[String],
@@ -21535,22 +21541,40 @@ ipv4 2 tcp 6 431999 ESTABLISHED src=192.168.1.50 dst=93.184.216.36 sport=51005 d
     }
 
     #[tokio::test]
-    async fn execute_tachyon_cli_normalizes_hyphens_and_rejects_unknown_methods() {
-        let dir = std::env::temp_dir().join(format!("tachyon_cli_norm_{}", std::process::id()));
+    async fn execute_tachyon_cli_normalizes_hyphens() {
+        let dir = std::env::temp_dir().join(format!("tachyon_cli_version_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("create dir");
         let state = AppState::load_or_create(dir.join("store.json")).expect("load state");
         let core = CoreManager::new(Arc::clone(&state));
 
-        let (code, stdout, _) =
-            execute_tachyon_cli(&["show-version".to_string()], &state, &core).await;
+        let (code, stdout, _) = Box::pin(execute_tachyon_cli(
+            &["show-version".to_string()],
+            &state,
+            &core,
+        ))
+        .await;
         assert_eq!(code, 0);
         assert_eq!(stdout.trim(), crate::store::TACHYON_VERSION);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
-        let (unk_code, unk_stdout, _) =
-            execute_tachyon_cli(&["nonexistent-rpc-method".to_string()], &state, &core).await;
-        assert_eq!(unk_code, 0);
-        let parsed: Value = serde_json::from_str(unk_stdout.trim()).unwrap();
+    #[tokio::test]
+    async fn execute_tachyon_cli_returns_json_for_unknown_methods() {
+        let dir = std::env::temp_dir().join(format!("tachyon_cli_unknown_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create dir");
+        let state = AppState::load_or_create(dir.join("store.json")).expect("load state");
+        let core = CoreManager::new(Arc::clone(&state));
+
+        let (code, stdout, _) = Box::pin(execute_tachyon_cli(
+            &["nonexistent-rpc-method".to_string()],
+            &state,
+            &core,
+        ))
+        .await;
+        assert_eq!(code, 0);
+        let parsed: Value = serde_json::from_str(stdout.trim()).unwrap();
         assert_eq!(parsed.get("success").and_then(Value::as_bool), Some(false));
         assert!(
             parsed
