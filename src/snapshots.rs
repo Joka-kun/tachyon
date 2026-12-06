@@ -2553,11 +2553,16 @@ mod tests {
         assert!(code.starts_with("tachyon://rs2/routes/"));
 
         // Inspect transfer code
-        let inspect =
-            match Box::pin(snapshot_import(&state, None, Some(&format!("code-inspect:{code}")))).await {
-                ImportOutcome::ResponseOnly(v) => v,
-                ImportOutcome::AppliedState { response, .. } => response,
-            };
+        let inspect = match Box::pin(snapshot_import(
+            &state,
+            None,
+            Some(&format!("code-inspect:{code}")),
+        ))
+        .await
+        {
+            ImportOutcome::ResponseOnly(v) => v,
+            ImportOutcome::AppliedState { response, .. } => response,
+        };
         assert_eq!(inspect.get("success").and_then(Value::as_bool), Some(true));
         assert_eq!(inspect.get("scope").and_then(Value::as_str), Some("routes"));
 
