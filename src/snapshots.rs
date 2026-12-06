@@ -1828,6 +1828,26 @@ fn apply_profile_to_state_data(
     (next_store, next_sections)
 }
 
+async fn commit_profile_import(
+    state: &std::sync::Arc<AppState>,
+    current_store: RouterStoreData,
+    current_sections: MirrorSectionsSeed,
+    profile: &TachyonProfileV1,
+    mode: &str,
+) -> anyhow::Result<()> {
+    let (mut next_store, next_sections) =
+        apply_profile_to_state_data(&current_store, &current_sections, profile, mode);
+    next_store.base_revision = current_store.base_revision;
+    let new_sections = current_sections.with_sections(next_sections);
+    transaction::commit_transaction_with_source_and_mirror_seed(
+        state,
+        next_store,
+        "import",
+        new_sections,
+    )
+    .await
+}
+
 pub enum ImportOutcome {
     ResponseOnly(Value),
     AppliedState { response: Value },
@@ -1968,22 +1988,13 @@ pub async fn snapshot_import(
         // Save automatic pre-transfer snapshot first.
         let _ = snapshot_save(state, &current_sections, "pre-transfer").await;
 
-        let (mut next_store, next_sections) =
-            apply_profile_to_state_data(&current_store, &current_sections, &prof, mode);
-        next_store.base_revision = current_store.base_revision;
         if let Ok(mut guard) = import_buffer().lock() {
             guard.clear();
             guard.shrink_to_fit();
         }
 
-        let new_sections = current_sections.with_sections(next_sections);
-        if let Err(e) = transaction::commit_transaction_with_source_and_mirror_seed(
-            state,
-            next_store,
-            "import",
-            new_sections,
-        )
-        .await
+        if let Err(e) =
+            commit_profile_import(state, current_store, current_sections, &prof, mode).await
         {
             return ImportOutcome::ResponseOnly(json!({
                 "success": false,
@@ -3220,6 +3231,114 @@ mod tests {
             ImportOutcome::ResponseOnly(v) => panic!("expected AppliedState, got {v}"),
         }
 
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test]
+    async fn profile_merge_preserves_staged_uci_extension_edits_and_imports_changed_fields() {
+        let _test_uci_guard = crate::ubus_bridge::test_uci_snapshot_lock().lock().await;
+        let tmp = std::env::temp_dir().join(format!(
+            "tachyon-profile-merge-race-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let state = make_test_state(&tmp);
+        let original_sections = crate::ubus_bridge::get_json_sections_snapshot();
+
+        let initial_store = state.data.read().await.clone();
+        let mut base_sections = match crate::store::sync_store_to_json_sections(&initial_store, None) {
+            Value::Object(map) => map,
+            _ => Map::new(),
+        };
+        base_sections
+            .get_mut("settings")
+            .and_then(Value::as_object_mut)
+            .expect("settings section")
+            .insert("ui_prefs_json".to_string(), json!(r#"{"theme":"light"}"#));
+        crate::ubus_bridge::set_json_sections_snapshot(base_sections);
+
+        // The import captures Store + mirror before a separate UCI edit is staged.
+        let (captured_store, captured_sections) =
+            crate::ubus_bridge::capture_store_and_json_sections_seed(&state).await;
+        let mut imported_store = captured_store.clone();
+        let imported_mtu = if imported_store.settings.tun_mtu == 1380 {
+            1420
+        } else {
+            1380
+        };
+        imported_store.settings.tun_mtu = imported_mtu;
+        let imported_config_sections =
+            match crate::store::sync_store_to_json_sections(&imported_store, None) {
+                Value::Object(map) => map,
+                _ => Map::new(),
+            };
+        let profile = TachyonProfileV1 {
+            format: PROFILE_FORMAT.to_string(),
+            engine: PROFILE_ENGINE.to_string(),
+            version: crate::store::TACHYON_VERSION.to_string(),
+            scope: "full".to_string(),
+            name: "merge-race".to_string(),
+            stamp: String::new(),
+            created_at: 0,
+            counts: SnapshotCounts {
+                sections: 0,
+                servers: 0,
+                sources: 0,
+                balancers: 0,
+                conditions: 0,
+                files: 0,
+            },
+            section_names: Vec::new(),
+            components: Vec::new(),
+            store_data: imported_store,
+            config_sections: imported_config_sections,
+            certs: std::collections::BTreeMap::new(),
+        };
+
+        // Model a UCI edit that lands after capture but before the profile commit.
+        let mut staged_sections = crate::ubus_bridge::get_json_sections_snapshot();
+        let staged_settings = staged_sections
+            .get_mut("settings")
+            .and_then(Value::as_object_mut)
+            .expect("staged settings section");
+        staged_settings.insert(
+            "ui_prefs_json".to_string(),
+            json!(r#"{"theme":"dark"}"#),
+        );
+        staged_settings.insert(
+            "frontend_extension".to_string(),
+            json!("staged-during-import"),
+        );
+        crate::ubus_bridge::set_json_sections_snapshot(staged_sections);
+
+        commit_profile_import(&state, captured_store, captured_sections, &profile, "merge")
+            .await
+            .expect("commit merged profile against its captured revision");
+        crate::ubus_bridge::sync_app_state_to_json_and_cache(&state).await;
+
+        let committed_store = state.data.read().await;
+        assert_eq!(committed_store.settings.tun_mtu, imported_mtu);
+        let expected_sections =
+            crate::store::sync_store_to_json_sections(&committed_store, None);
+        let actual_sections = crate::ubus_bridge::get_json_sections_snapshot();
+        assert_eq!(
+            actual_sections["settings"]["tun_mtu"],
+            expected_sections["settings"]["tun_mtu"],
+            "the imported Store-managed field must win over the captured baseline"
+        );
+        assert_eq!(
+            actual_sections["settings"]["ui_prefs_json"],
+            json!(r#"{"theme":"dark"}"#),
+            "a concurrent frontend extension edit must survive profile publication"
+        );
+        assert_eq!(
+            actual_sections["settings"]["frontend_extension"],
+            json!("staged-during-import"),
+            "unrelated concurrent extension fields must survive profile publication"
+        );
+
+        crate::ubus_bridge::set_json_sections_snapshot(original_sections);
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
