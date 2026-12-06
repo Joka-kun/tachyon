@@ -11151,30 +11151,52 @@ fn read_uci_ui_prefs() -> Value {
     json!({})
 }
 
-fn write_uci_ui_prefs(patch: &Value) -> Value {
-    let mut current = read_uci_ui_prefs();
+fn apply_uci_ui_prefs_patch(current: &mut Value, patch: &Value) {
     if let (Some(cur_obj), Some(patch_obj)) = (current.as_object_mut(), patch.as_object()) {
-        for (k, v) in patch_obj {
-            cur_obj.insert(k.clone(), v.clone());
+        for (key, value) in patch_obj {
+            cur_obj.insert(key.clone(), value.clone());
         }
     }
+}
+
+fn merge_uci_ui_prefs_in_sections(sections: &mut Map<String, Value>, patch: &Value) -> Value {
+    let next_idx = next_section_index(sections);
+    let section = sections.entry("settings".to_string()).or_insert_with(|| {
+        json!({
+            ".anonymous": false,
+            ".type": "settings",
+            ".name": "settings",
+            ".index": next_idx
+        })
+    });
+    let Some(section) = section.as_object_mut() else {
+        return json!({});
+    };
+
+    let mut current = section
+        .get("ui_prefs_json")
+        .and_then(Value::as_str)
+        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({}));
+    apply_uci_ui_prefs_patch(&mut current, patch);
     let serialized = serde_json::to_string(&current).unwrap_or_else(|_| "{}".to_string());
-    if let Ok(mut store) = json_sections_store().write() {
-        let next_idx = next_section_index(&store);
-        let sec = store.entry("settings".to_string()).or_insert_with(|| {
-            json!({
-                ".anonymous": false,
-                ".type": "settings",
-                ".name": "settings",
-                ".index": next_idx
-            })
-        });
-        if let Some(sec_obj) = sec.as_object_mut() {
-            sec_obj.insert("ui_prefs_json".to_string(), Value::String(serialized));
-        }
-        persist_json_sections(&store);
-    }
+    section.insert("ui_prefs_json".to_string(), Value::String(serialized));
     current
+}
+
+fn write_uci_ui_prefs(patch: &Value) -> Value {
+    if let Ok(mut store) = json_sections_store().write() {
+        // Keep read -> merge -> replace -> persist in one write-lock scope. Splitting
+        // the read and write loses independent concurrent UI preference patches.
+        let current = merge_uci_ui_prefs_in_sections(&mut store, patch);
+        persist_json_sections(&store);
+        current
+    } else {
+        let mut current = read_uci_ui_prefs();
+        apply_uci_ui_prefs_patch(&mut current, patch);
+        current
+    }
 }
 
 #[cfg(feature = "ai-doctor")]
@@ -25848,6 +25870,60 @@ mod mirror_sync_snapshot_tests {
 #[cfg(test)]
 mod json_mirror_merge_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn concurrent_ui_prefs_patches_preserve_independent_keys() {
+        let _test_uci_guard = test_uci_snapshot_lock().lock().await;
+        struct RestoreSections(Map<String, Value>);
+        impl Drop for RestoreSections {
+            fn drop(&mut self) {
+                set_json_sections_snapshot(self.0.clone());
+                let _ = persist_json_sections(&self.0);
+            }
+        }
+
+        let original = get_json_sections_snapshot();
+        let _restore = RestoreSections(original);
+        let mut baseline = Map::new();
+        baseline.insert(
+            "settings".to_string(),
+            json!({
+                ".anonymous": false,
+                ".type": "settings",
+                ".name": "settings",
+                ".index": 0,
+                "ui_prefs_json": "{\"layout\":\"cards\"}"
+            }),
+        );
+        set_json_sections_snapshot(baseline);
+
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(3));
+        let patches = [json!({ "theme": "dark" }), json!({ "density": "compact" })];
+        let workers: Vec<_> = patches
+            .into_iter()
+            .map(|patch| {
+                let barrier = std::sync::Arc::clone(&barrier);
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    write_uci_ui_prefs(&patch)
+                })
+            })
+            .collect();
+
+        barrier.wait();
+        for worker in workers {
+            worker.join().expect("join UI prefs writer");
+        }
+
+        let sections = get_json_sections_snapshot();
+        let raw = sections["settings"]["ui_prefs_json"]
+            .as_str()
+            .expect("serialized UI prefs");
+        let prefs: Value = serde_json::from_str(raw).expect("parse UI prefs");
+        assert_eq!(prefs["layout"], json!("cards"));
+        assert_eq!(prefs["theme"], json!("dark"));
+        assert_eq!(prefs["density"], json!("compact"));
+    }
 
     #[test]
     fn current_store_wins_for_managed_fields_and_frontend_fields_survive() {
