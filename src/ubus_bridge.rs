@@ -7024,6 +7024,480 @@ async fn handle_clash_get_connections(
     Some((0, format!("{raw}\n"), String::new()))
 }
 
+    #[serde(rename = "proxies", deserialize_with = "require_object")]
+        _proxies: (),
+    }
+
+    fn require_object<'de, D: Deserializer<'de>>(de: D) -> Result<(), D::Error> {
+        struct Object;
+
+        impl<'de> Visitor<'de> for Object {
+            type Value = ();
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a proxy object")
+            }
+
+            fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<(), M::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(())
+            }
+        }
+
+        de.deserialize_map(Object)
+    }
+
+    let mut raw = std::fs::read_to_string(path).ok()?;
+    serde_json::from_str::<Snapshot>(&raw).ok()?;
+    // Preserve the validated payload and avoid allocating a second proxy tree.
+    let end = raw.trim_end().strip_suffix('}')?.len();
+    raw.truncate(end);
+    raw.push_str(",\"tachyon_cached\":true}\n");
+    Some(raw)
+}
+
+struct ClashProxiesMemCacheEntry {
+    core_ptr: usize,
+    cred_epoch: u64,
+    store_generation: u64,
+    fetched_at: std::time::Instant,
+    body_with_nl: Arc<str>,
+}
+
+static CLASH_PROXIES_MEM_CACHE: OnceLock<RwLock<Option<ClashProxiesMemCacheEntry>>> =
+    OnceLock::new();
+static LAST_CLASH_PROXIES_DISK_WRITE_MS: PortableAtomicU64 = PortableAtomicU64::new(0);
+static CLASH_PROXIES_DISK_WRITE_IN_FLIGHT: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+fn invalidate_clash_proxies_mem_cache() {
+    if let Some(cache) = CLASH_PROXIES_MEM_CACHE.get()
+        && let Ok(mut guard) = cache.write()
+    {
+        *guard = None;
+    }
+}
+
+fn monotonic_millis_since_boot_ref() -> u64 {
+    static BOOT_REF: OnceLock<std::time::Instant> = OnceLock::new();
+    let base = BOOT_REF.get_or_init(std::time::Instant::now);
+    u64::try_from(base.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+async fn fetch_clash_proxies_cached_raw(core: &Arc<CoreManager>) -> Option<Arc<str>> {
+    const PROXIES_MEM_TTL: Duration = Duration::from_millis(800);
+    const PROXIES_DISK_WRITE_INTERVAL_MS: u64 = 5000;
+
+    let core_ptr = Arc::as_ptr(core) as usize;
+    let cred_epoch = CoreManager::clash_cred_epoch();
+    let store_gen = core.state.store_generation();
+    let cache = CLASH_PROXIES_MEM_CACHE.get_or_init(|| RwLock::new(None));
+    if let Ok(guard) = cache.read()
+        && let Some(entry) = guard.as_ref()
+        && entry.core_ptr == core_ptr
+        && entry.cred_epoch == cred_epoch
+        && entry.store_generation == store_gen
+        && entry.fetched_at.elapsed() < PROXIES_MEM_TTL
+    {
+        return Some(Arc::clone(&entry.body_with_nl));
+    }
+
+    let raw = core.clash_request_raw("GET", "/proxies", None).await.ok()?;
+    let body_with_nl: Arc<str> = Arc::from(format!("{raw}\n"));
+    if let Ok(mut guard) = cache.write() {
+        *guard = Some(ClashProxiesMemCacheEntry {
+            core_ptr,
+            cred_epoch,
+            store_generation: store_gen,
+            fetched_at: std::time::Instant::now(),
+            body_with_nl: Arc::clone(&body_with_nl),
+        });
+    }
+
+    let now_ms = monotonic_millis_since_boot_ref();
+    let prev_ms = LAST_CLASH_PROXIES_DISK_WRITE_MS.load(std::sync::atomic::Ordering::Acquire);
+    let write_due =
+        prev_ms == 0 || now_ms.saturating_sub(prev_ms) >= PROXIES_DISK_WRITE_INTERVAL_MS;
+    if write_due
+        && CLASH_PROXIES_DISK_WRITE_IN_FLIGHT
+            .compare_exchange(
+                false,
+                true,
+                std::sync::atomic::Ordering::AcqRel,
+                std::sync::atomic::Ordering::Acquire,
+            )
+            .is_ok()
+    {
+        LAST_CLASH_PROXIES_DISK_WRITE_MS.store(now_ms, std::sync::atomic::Ordering::Release);
+        let raw_bytes = raw.into_bytes();
+        let ui_state = crate::store::runtime_state_dir().join("ui-state");
+        tokio::task::spawn_blocking(move || {
+            let _ = std::fs::create_dir_all(&ui_state);
+            let _ =
+                crypto_gen::write_file_if_changed(ui_state.join("clash-proxies.json"), &raw_bytes);
+            CLASH_PROXIES_DISK_WRITE_IN_FLIGHT.store(false, std::sync::atomic::Ordering::Release);
+        });
+    }
+
+    Some(body_with_nl)
+}
+
+#[cfg(not(feature = "switch-history"))]
+async fn handle_clash_get_switch_history(
+    _rest: &[String],
+    _state: &Arc<AppState>,
+    _core: &Arc<CoreManager>,
+) -> Option<(i32, String, String)> {
+    Some((
+        0,
+        format!(
+            "{}\n",
+            json!({
+                "events": [],
+                "stats": Value::Null,
+                "requires_full": true,
+                "edition": crate::store::TACHYON_EDITION,
+            })
+        ),
+        String::new(),
+    ))
+}
+
+#[cfg(feature = "switch-history")]
+async fn handle_clash_get_switch_history(
+    rest: &[String],
+    state: &Arc<AppState>,
+    core: &Arc<CoreManager>,
+) -> Option<(i32, String, String)> {
+    let limit = rest
+        .get(1)
+        .and_then(|arg| arg.parse().ok())
+        .unwrap_or(crate::switch_history::LIMIT);
+    let group = rest.get(2).map(String::as_str).unwrap_or("");
+    let reason = rest.get(3).map(String::as_str).unwrap_or("");
+    match crate::switch_history::recent(&crate::switch_history::path(), limit, group, reason) {
+        Ok(events) => {
+            let store_snap = {
+                let store = state.data.read().await;
+                TelemetryStoreSnapshot::from_store_for_tag_display(&store)
+            };
+            let tag_map = build_telemetry_tag_display_map_from_snapshot(&store_snap);
+            let mut tag_cache: std::collections::HashMap<String, String> =
+                std::collections::HashMap::new();
+            let enriched: Vec<Value> = events
+                .into_iter()
+                .map(|ev| {
+                    let mut val = serde_json::to_value(&ev).unwrap_or(Value::Null);
+                    if let Some(obj) = val.as_object_mut() {
+                        for (raw_key, disp_key) in [
+                            ("group", "group_display_name"),
+                            ("from", "from_display_name"),
+                            ("to", "to_display_name"),
+                            ("primary", "primary_display_name"),
+                        ] {
+                            if let Some(raw_val) = obj
+                                .get(raw_key)
+                                .and_then(Value::as_str)
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_owned)
+                            {
+                                obj.insert(
+                                    disp_key.to_string(),
+                                    json!(resolve_telemetry_tag_cached(
+                                        &raw_val,
+                                        &tag_map,
+                                        &store_snap,
+                                        &mut tag_cache
+                                    )),
+                                );
+                            }
+                        }
+                    }
+                    val
+                })
+                .collect();
+            Some((
+                0,
+                format!(
+                    "{}\n",
+                    json!({ "events": enriched, "stats": core.switch_history_stats() })
+                ),
+                String::new(),
+            ))
+        }
+        Err(_) => Some((1, String::new(), "Switch history unavailable\n".to_owned())),
+    }
+}
+
+async fn handle_clash_get_proxies(core: &Arc<CoreManager>) -> Option<(i32, String, String)> {
+    if let Some(body_with_nl) = fetch_clash_proxies_cached_raw(core).await {
+        return Some((0, body_with_nl.to_string(), String::new()));
+    }
+    let cached_proxies_path = crate::store::runtime_state_dir()
+        .join("ui-state")
+        .join("clash-proxies.json");
+    if let Some(cached) = read_cached_clash_proxies(&cached_proxies_path) {
+        return Some((0, cached, String::new()));
+    }
+    Some((0, "{\"proxies\":{}}\n".to_string(), String::new()))
+}
+
+async fn handle_clash_get_connections(
+    rest: &[String],
+    state: &Arc<AppState>,
+    core: &Arc<CoreManager>,
+) -> Option<(i32, String, String)> {
+    state.touch_telemetry_access();
+    let conntrack_only = rest.get(1).map(String::as_str) == Some("conntrack");
+    if !conntrack_only {
+        let cache_path = crate::store::runtime_state_dir()
+            .join("ui-state")
+            .join("clash-connections.json");
+        if let Ok(meta) = std::fs::metadata(&cache_path)
+            && let Ok(mtime) = meta.modified()
+            && mtime.elapsed().is_ok_and(|age| age.as_secs() < 2)
+            && let Ok(cached) = std::fs::read_to_string(cache_path)
+            && !cached.trim().is_empty()
+            && serde_json::from_str::<Value>(&cached).is_ok()
+        {
+            let body = if cached.ends_with('\n') {
+                cached
+            } else {
+                format!("{cached}\n")
+            };
+            return Some((0, body, String::new()));
+        }
+    }
+    let mut ip_host_map: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
+    if let Ok(raw_hosts) = std::fs::read_to_string("/tmp/tachyon_dns_hosts.json")
+        && let Ok(Value::Object(map)) = serde_json::from_str::<Value>(&raw_hosts)
+    {
+        for (ip, dom) in map {
+            if let Some(d) = dom.as_str()
+                && !ip.is_empty()
+                && !d.is_empty()
+            {
+                ip_host_map.insert(ip, d.to_string());
+            }
+        }
+    }
+    let (fakeip_cidr_owned, show_router_connections, infra_ips, infra_hosts) = {
+        let d = state.data.read().await;
+        let (ips, hosts) = collect_infra_outbound_endpoints(&d);
+        (
+            d.settings.fakeip_inet4_range.clone(),
+            d.settings.show_router_connections,
+            ips,
+            hosts,
+        )
+    };
+    let fakeip_cidr = (!fakeip_cidr_owned.trim().is_empty()).then_some(fakeip_cidr_owned.trim());
+    if conntrack_only {
+        let ct_conns = read_pure_rust_conntrack_connections_with_infra(
+            &ip_host_map,
+            &std::collections::HashSet::new(),
+            &std::collections::HashSet::new(),
+            fakeip_cidr,
+            show_router_connections,
+            &infra_ips,
+            &infra_hosts,
+            150,
+        );
+        let out = json!({ "connections": ct_conns });
+        let raw =
+            serde_json::to_string(&out).unwrap_or_else(|_| "{\"connections\":[]}".to_string());
+        return Some((0, format!("{raw}\n"), String::new()));
+    }
+    if let Ok(mut val) = core.clash_request("GET", "/connections", None).await {
+        if let Some(rev) = val
+            .as_object_mut()
+            .and_then(|o| o.remove("reverseDns"))
+            .and_then(|v| v.as_object().cloned())
+        {
+            for (ip, dom) in rev {
+                if let Some(d) = dom.as_str()
+                    && !ip.is_empty()
+                    && !d.is_empty()
+                {
+                    ip_host_map.insert(ip, d.to_string());
+                }
+            }
+        }
+        let mut seen_tuples: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut seen_client_sockets: std::collections::HashSet<String> =
+            std::collections::HashSet::new();
+        if let Some(conns) = val.get_mut("connections").and_then(Value::as_array_mut) {
+            filter_core_connections_array(conns, show_router_connections, &infra_ips, &infra_hosts);
+            for c in conns.iter_mut() {
+                if let Some(obj) = c.as_object_mut() {
+                    obj.entry("dataSource".to_string())
+                        .or_insert_with(|| json!("core"));
+                    if let Some(meta) = obj.get_mut("metadata").and_then(Value::as_object_mut) {
+                        let proto = meta
+                            .get("network")
+                            .and_then(Value::as_str)
+                            .unwrap_or("tcp")
+                            .to_ascii_lowercase();
+                        let src = meta
+                            .get("sourceIP")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string();
+                        let sport = meta
+                            .get("sourcePort")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string();
+                        let dst = meta
+                            .get("destinationIP")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string();
+                        let dport = meta
+                            .get("destinationPort")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string();
+                        if !src.is_empty() && !dst.is_empty() {
+                            seen_tuples.insert(format!("{proto}|{src}|{sport}|{dst}|{dport}"));
+                        }
+                        // Only match by 4-tuple (omitting destinationIP) when core left destinationIP empty;
+                        // symmetric/full-cone UDP flows can share (src, sport, dport) across multiple dst IPs.
+                        if dst.is_empty()
+                            && !src.is_empty()
+                            && !sport.is_empty()
+                            && !dport.is_empty()
+                        {
+                            seen_client_sockets.insert(format!("{proto}|{src}|{sport}|{dport}"));
+                        }
+                        let cur_host = meta.get("host").and_then(Value::as_str).unwrap_or("");
+                        if cur_host.is_empty()
+                            && let Some(resolved) = ip_host_map.get(&dst)
+                        {
+                            meta.insert("host".to_string(), json!(resolved));
+                        } else if !cur_host.is_empty() && !dst.is_empty() {
+                            ip_host_map
+                                .entry(dst)
+                                .or_insert_with(|| cur_host.to_string());
+                        }
+                    }
+                }
+            }
+            let ct_conns = read_pure_rust_conntrack_connections_with_infra(
+                &ip_host_map,
+                &seen_tuples,
+                &seen_client_sockets,
+                fakeip_cidr,
+                show_router_connections,
+                &infra_ips,
+                &infra_hosts,
+                120,
+            );
+            conns.extend(ct_conns);
+        }
+        let mut raw =
+            serde_json::to_string(&val).unwrap_or_else(|_| "{\"connections\":[]}".to_string());
+        if raw.len() > 56_000 {
+            if let Some(conns) = val.get_mut("connections").and_then(Value::as_array_mut) {
+                for c in conns.iter_mut() {
+                    if let Some(obj) = c.as_object_mut()
+                        && let Some(rule_str) = obj.get("rule").and_then(Value::as_str)
+                        && rule_str.len() > 96
+                    {
+                        let short = if let Some(pos) = rule_str.rfind(" => ") {
+                            format!("...{}", &rule_str[pos..])
+                        } else {
+                            rule_str.chars().take(96).collect()
+                        };
+                        obj.insert("rule".to_string(), json!(short));
+                    }
+                }
+            }
+            loop {
+                let candidate = serde_json::to_string(&val).unwrap_or_default();
+                if candidate.len() <= 56_000 {
+                    raw = candidate;
+                    break;
+                }
+                let Some(conns) = val.get_mut("connections").and_then(Value::as_array_mut) else {
+                    break;
+                };
+                if conns.len() <= 20 {
+                    raw = candidate;
+                    break;
+                }
+                let new_len = ((conns.len() * 3) / 4).max(20);
+                conns.truncate(new_len);
+            }
+        }
+        let ui_dir = crate::store::runtime_state_dir().join("ui-state");
+        let _ = std::fs::create_dir_all(&ui_dir);
+        let _ = crypto_gen::write_file_if_changed(
+            ui_dir.join("clash-connections.json"),
+            raw.as_bytes(),
+        );
+        return Some((0, format!("{raw}\n"), String::new()));
+    }
+    if let Ok(cached) = std::fs::read_to_string(
+        crate::store::runtime_state_dir()
+            .join("ui-state")
+            .join("clash-connections.json"),
+    ) && !cached.trim().is_empty()
+    {
+        return Some((0, format!("{}\n", cached.trim()), String::new()));
+    }
+    let ct_conns = read_pure_rust_conntrack_connections_with_infra(
+        &ip_host_map,
+        &std::collections::HashSet::new(),
+        &std::collections::HashSet::new(),
+        fakeip_cidr,
+        show_router_connections,
+        &infra_ips,
+        &infra_hosts,
+        120,
+    );
+    let fallback = json!({
+        "uploadTotal": 0,
+        "downloadTotal": 0,
+        "connections": ct_conns
+    });
+    let raw =
+        serde_json::to_string(&fallback).unwrap_or_else(|_| "{\"connections\":[]}".to_string());
+    Some((0, format!("{raw}\n"), String::new()))
+}
+
+async fn persist_clash_group_selection(
+    state: &Arc<AppState>,
+    group: &str,
+    effective_group: &str,
+    proxy: &str,
+) {
+    // The Store mutation and JSON mirror publication are one UCI transaction.
+    // Acquire UCI before Store/mirror so an import cannot capture an intermediate
+    // selection and later overwrite it with an older mirror.
+    let _uci_guard = uci_mutex().lock().await;
+    CoreManager::save_selector_choice(effective_group, proxy);
+    {
+        let mut store = state.data.write().await;
+        let base_id = group
+            .strip_prefix("sel-")
+            .or_else(|| group.strip_suffix("-out"))
+            .unwrap_or(group);
+        if let Some(section) = store.sections.iter_mut().find(|section| {
+            section.id == group
+                || section.id == base_id
+                || format!("sel-{}", section.id) == effective_group
+                || effective_group.starts_with(&format!("bal-{}-", section.id))
+        }) {
+            section.active_selected_tag = proxy.to_string();
+        }
+    }
+    let _ = state.save().await;
+    sync_app_state_to_json_and_cache_uci_locked(state).await;
+}
+
 async fn handle_clash_set_group_proxy(
     rest: &[String],
     state: &Arc<AppState>,
@@ -7114,24 +7588,7 @@ async fn handle_clash_set_group_proxy(
         return Some((1, format!("{s}\n"), String::new()));
     }
     invalidate_clash_proxies_mem_cache();
-    CoreManager::save_selector_choice(&effective_group, proxy);
-    {
-        let mut d = state.data.write().await;
-        let base_id = group
-            .strip_prefix("sel-")
-            .or_else(|| group.strip_suffix("-out"))
-            .unwrap_or(group);
-        if let Some(sec) = d.sections.iter_mut().find(|s| {
-            s.id == group
-                || s.id == base_id
-                || format!("sel-{}", s.id) == effective_group
-                || effective_group.starts_with(&format!("bal-{}-", s.id))
-        }) {
-            sec.active_selected_tag = proxy.to_string();
-        }
-    }
-    let _ = state.save().await;
-    sync_app_state_to_json_and_cache(state).await;
+    persist_clash_group_selection(state, group, &effective_group, proxy).await;
     Some((0, "{\"success\":true}\n".to_string(), String::new()))
 }
 
@@ -24642,6 +25099,145 @@ mod mirror_sync_snapshot_tests {
 
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[tokio::test]
+    async fn store_and_json_seed_capture_waits_for_uci_transaction_gate() {
+        let _test_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-capture-uci-gate-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let uci_guard = uci_mutex().lock().await;
+
+        let capture_state = Arc::clone(&state);
+        let store_capture =
+            tokio::spawn(async move { capture_store_and_json_sections_seed(&capture_state).await });
+        let json_state = Arc::clone(&state);
+        let json_capture =
+            tokio::spawn(async move { capture_json_sections_seed(&json_state).await });
+        tokio::task::yield_now().await;
+        assert!(
+            !store_capture.is_finished() && !json_capture.is_finished(),
+            "Store and JSON seed captures must not observe a half-applied UCI transaction"
+        );
+
+        drop(uci_guard);
+        tokio::time::timeout(std::time::Duration::from_secs(2), store_capture)
+            .await
+            .expect("Store capture should acquire the UCI gate")
+            .expect("Store capture task should complete");
+        tokio::time::timeout(std::time::Duration::from_secs(2), json_capture)
+            .await
+            .expect("JSON capture should acquire the UCI gate")
+            .expect("JSON capture task should complete");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn cache_only_refresh_skips_uci_gate_without_pending_seed() {
+        let _test_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-cache-no-uci-gate-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let uci_guard = uci_mutex().lock().await;
+
+        tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            sync_app_state_section_cache(&state),
+        )
+        .await
+        .expect("cache-only refresh must not wait for the UCI transaction gate");
+        drop(uci_guard);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn pending_seed_cache_refresh_waits_for_uci_transaction_gate() {
+        let _test_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-pending-cache-uci-gate-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let original_sections = get_json_sections_snapshot();
+        let mut sections = Map::new();
+        sections.insert(
+            "settings".to_string(),
+            json!({ ".type": "settings", ".name": "settings", "ui_prefs_json": "pending" }),
+        );
+        let seed = state
+            .new_mirror_sections_seed(sections.clone())
+            .with_sections(sections);
+        let mirror_guard = state.mirror_sync_lock.lock().await;
+        state.register_mirror_sections_seed(seed);
+        drop(mirror_guard);
+
+        let uci_guard = uci_mutex().lock().await;
+        let refresh_state = Arc::clone(&state);
+        let refresh = tokio::spawn(async move {
+            sync_app_state_section_cache(&refresh_state).await;
+        });
+        tokio::task::yield_now().await;
+        assert!(
+            !refresh.is_finished(),
+            "a pending seed refresh publishes JSON and must wait for UCI serialization"
+        );
+
+        drop(uci_guard);
+        tokio::time::timeout(std::time::Duration::from_secs(2), refresh)
+            .await
+            .expect("pending seed refresh should acquire the UCI gate")
+            .expect("refresh task should complete");
+        set_json_sections_snapshot(original_sections);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn clash_group_selection_persistence_waits_for_uci_gate() {
+        let _test_guard = test_uci_snapshot_lock().lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-clash-selection-uci-gate-{}-{}",
+            std::process::id(),
+            crate::crypto_gen::generate_hex(4)
+        ));
+        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+        let section_id = state.data.read().await.sections[0].id.clone();
+        let uci_guard = uci_mutex().lock().await;
+        let persist_state = Arc::clone(&state);
+        let effective_group = format!("sel-{section_id}");
+        let persist = tokio::spawn(async move {
+            persist_clash_group_selection(
+                &persist_state,
+                &section_id,
+                &effective_group,
+                "proxy-test",
+            )
+            .await;
+        });
+        tokio::task::yield_now().await;
+        assert!(
+            !persist.is_finished(),
+            "Clash group selection must serialize with UCI imports"
+        );
+
+        drop(uci_guard);
+        tokio::time::timeout(std::time::Duration::from_secs(2), persist)
+            .await
+            .expect("Clash selection should acquire UCI gate")
+            .expect("Clash selection task should complete");
+        assert_eq!(
+            state.data.read().await.sections[0].active_selected_tag,
+            "proxy-test"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
 
     #[tokio::test]
     async fn store_and_json_seed_capture_share_the_mirror_gate() {
