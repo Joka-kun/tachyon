@@ -37,7 +37,7 @@ Last updated: 2026-12-06 (UTC)
 
 ## Exact-tree hygiene audit
 
-- Recursive tree: **745 entries**, **647 tracked files**, **28,806,674 bytes**.
+- Recursive tree: **745 entries**, **647 tracked files**, **28,807,328 bytes**.
 - Source inventory: 42 Rust files, 373 TypeScript/TSX files and 82 JavaScript files.
 - Cargo manifest: 10 direct dependencies; Cargo.lock: 58 package records.
 - Duplicate blob groups: 0. No suspicious temporary/backup paths or tracked `node_modules`, `target`, `dist` or `coverage` directories were found.
@@ -45,6 +45,6 @@ Last updated: 2026-12-06 (UTC)
 
 ## Verification and release boundary
 
-- Exact-head workflow: [run 47702331033](https://github.com/Joka-kun/tachyon/actions/runs/47702331033), for source baseline `4ab8ce5`. ShellCheck/packager passed; frontend CI is running and Rust qualification is pending.
+- Exact-head workflow: [run 47702331033](https://github.com/Joka-kun/tachyon/actions/runs/47702331033), for source baseline `4ab8ce5`. ShellCheck/packager and frontend/locale checks passed; Rust checks and tests are running, ARM64 qualification is pending.
 - The prior `f6ba629` run exposed a compile error in the WARP compact-snapshot failure hint; commit `74efa1d` fixes the stale field access.
 - No release, package promotion, installation or deployment was performed.

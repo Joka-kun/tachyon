@@ -42,7 +42,7 @@ Last updated: 2026-12-06
 - [x] Heap-box the AI Doctor v4 async analysis future at its entry points so the large future does not overflow the 512 KiB test stack.
 - [x] Fix the Clippy notification fixture to use struct-update initialization rather than field reassignment.
 - [x] Fix the WARP compact-snapshot failure hint to use `raw_target`, not the removed Store settings field.
-- [ ] Confirm the final conclusion and qualified ARMv6/ARMv7 package result for exact-head workflow [47702331033](https://github.com/Joka-kun/tachyon/actions/runs/47702331033). ShellCheck/packager passed; frontend CI is running, with Rust qualification still pending.
+- [ ] Confirm the final conclusion and qualified ARMv6/ARMv7 package result for exact-head workflow [47702331033](https://github.com/Joka-kun/tachyon/actions/runs/47702331033). ShellCheck/packager and frontend/locale checks passed; Rust checks and tests are running, with ARM64 qualification pending.
 - [x] Consolidate the Store/Runtime integration into `product`; preserve the closed PR #273 head in branch history and remove the obsolete open-PR stack.
 
 ## P1 — Reduce copying and simplify hot paths
@@ -68,7 +68,7 @@ Last updated: 2026-12-06
 
 ## P2 — Repository hygiene and branch consolidation
 
-- [x] Re-audit the exact integrated product tree: 647 tracked files / 28,806,674 bytes; 42 Rust, 373 TypeScript/TSX and 82 JavaScript files.
+- [x] Re-audit the exact integrated product tree: 647 tracked files / 28,807,328 bytes; 42 Rust, 373 TypeScript/TSX and 82 JavaScript files.
 - [x] Check duplicate blobs, temporary/backup names and tracked build-output directories; no safe file deletion candidate was identified.
 - [x] Integrate the config-plan `startup_projection` and full/projected output parity tests into `product` (`70a7edf`). Qualification run `47699377570` passed; retain the single staging ref because the CI workflow still uses it for generated frontend commits and ARM64 package qualification.
 - [x] Verify PR #286 merged and PR #273's head is preserved in `product` history despite being closed unmerged.

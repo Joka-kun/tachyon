@@ -20,7 +20,7 @@ Exact source baseline: `4ab8ce53c5e62b714057c1ed134456c99c8aac84`.
 - src/config_gen.rs — `01f55e4b1001173c5b5bff1777d0ef502f63274e`
 - src/core_mgr.rs — `89e33ba807218f33618172d355e85f72785033fd`
 - src/api.rs — `e8193d9675fd92c66292ae5bc1118ee5b0056483`
-- src/ubus_bridge.rs — `51d32eae0a48b79e0f52c2e42f5a3aa77390581a`
+- src/ubus_bridge.rs — `d7d9874cb239069abe8380075e59ca7b50e5253d`
 - src/snapshots.rs — `56b2e1eed0524726bd19903d8b3631a32f22c595`
 - src/diagnostics.rs — `37478db4afe630f6c1c4ed3b2e220c57772fd0a9`
 - src/net_stack.rs — `08ab2ec492f4111282e52e99ef468e821ba60345`
@@ -121,7 +121,7 @@ Current line counts from the exact product source baseline `4ab8ce53c5e62b714057
 | File | Lines |
 |---|---:|
 | src/config_gen.rs | 36,228 |
-| src/ubus_bridge.rs | 27,214 |
+| src/ubus_bridge.rs | 27,215 |
 | src/store.rs | 17,592 |
 | src/diagnostics.rs | 14,347 |
 | src/core_mgr.rs | 13,237 |
