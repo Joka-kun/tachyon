@@ -23476,165 +23476,165 @@ tls=TLSv1.3
     #[test]
     fn ubus_batch_uci_set_coalesces_sync_and_skips_noop_transactions() {
         run_on_large_test_stack(|| async move {
-        Box::pin(async move {
-            let _test_uci_guard = test_uci_snapshot_lock().lock().await;
-        let dir =
-            std::env::temp_dir().join(format!("tachyon_ubus_batch_test_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("create temp dir");
-        let state = AppState::load_or_create(dir.join("tachyon.json")).expect("load state");
-        let core = CoreManager::new(Arc::clone(&state));
-        {
-            let d = state.data.read().await.clone();
-            set_json_sections_snapshot(Map::new());
-            sync_from_store_to_json_and_cache(&d);
-        }
-        // Complete initial store/uci baseline sync (marks legacy_uci_imported), then clear events.
-        sync_uci_to_rust_store_inner(&state, &core, false, false)
-            .await
-            .expect("initial uci baseline sync");
-        PENDING_CORE_RELOAD.store(false, std::sync::atomic::Ordering::Release);
-        state.live.write().await.events.clear();
-
-        // 1. No-op uci.set batch setting values equal to existing store must commit 0 transactions.
-        let cur_interval = {
-            let d = state.data.read().await;
-            d.settings.update_interval.clone()
-        };
-        let noop_batch = serde_json::to_vec(&json!([
+            Box::pin(async move {
+                let _test_uci_guard = test_uci_snapshot_lock().lock().await;
+            let dir =
+                std::env::temp_dir().join(format!("tachyon_ubus_batch_test_{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).expect("create temp dir");
+            let state = AppState::load_or_create(dir.join("tachyon.json")).expect("load state");
+            let core = CoreManager::new(Arc::clone(&state));
             {
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "call",
-                "params": [
-                    "00000000000000000000000000000000",
-                    "uci",
-                    "set",
-                    { "config": "tachyon", "section": "settings", "values": { "update_interval": cur_interval } }
-                ]
-            },
-            {
-                "jsonrpc": "2.0",
-                "id": 2,
-                "method": "call",
-                "params": [
-                    "00000000000000000000000000000000",
-                    "uci",
-                    "set",
-                    { "config": "tachyon", "section": "telegram", "values": { "enabled": "0" } }
-                ]
+                let d = state.data.read().await.clone();
+                set_json_sections_snapshot(Map::new());
+                sync_from_store_to_json_and_cache(&d);
             }
-        ]))
-        .unwrap();
-        let noop_resp = handle_ubus_post(&noop_batch, &state, &core).await;
-        assert!(noop_resp.as_array().is_some_and(|a| a.len() == 2));
-        assert!(
-            !PENDING_CORE_RELOAD.load(std::sync::atomic::Ordering::Acquire),
-            "no-op uci.set batch must not mark a pending core reload"
-        );
-        let noop_tx_count = {
-            let live = state.live.read().await;
-            live.events
-                .iter()
-                .filter(|e| e.subsystem == "transaction")
-                .count()
-        };
-        assert_eq!(
-            noop_tx_count, 0,
-            "no-op uci.set batch must not commit redundant transactions"
-        );
-
-        // 2. Real multi-section uci.set batch followed by uci.get must coalesce into at most 1 transaction
-        // and expose updated values to subsequent uci.get in the same batch.
-        let mut_batch = serde_json::to_vec(&json!([
-            {
-                "jsonrpc": "2.0",
-                "id": 10,
-                "method": "call",
-                "params": [
-                    "00000000000000000000000000000000",
-                    "uci",
-                    "set",
-                    { "config": "tachyon", "section": "settings", "values": { "update_interval": "12h" } }
-                ]
-            },
-            {
-                "jsonrpc": "2.0",
-                "id": 11,
-                "method": "call",
-                "params": [
-                    "00000000000000000000000000000000",
-                    "uci",
-                    "set",
-                    { "config": "tachyon", "section": "guest_mode", "values": { "enabled": "1" } }
-                ]
-            },
-            {
-                "jsonrpc": "2.0",
-                "id": 12,
-                "method": "call",
-                "params": [
-                    "00000000000000000000000000000000",
-                    "uci",
-                    "get",
-                    { "config": "tachyon", "section": "settings", "option": "update_interval" }
-                ]
-            }
-        ]))
-        .unwrap();
-        let mut_resp = handle_ubus_post(&mut_batch, &state, &core).await;
-        let arr = mut_resp.as_array().expect("batch array response");
-        assert_eq!(arr.len(), 3);
-        assert_eq!(arr[2]["result"][1]["value"], "12h");
-
-        let mut_tx_count = {
-            let live = state.live.read().await;
-            live.events
-                .iter()
-                .filter(|e| e.subsystem == "transaction")
-                .count()
-        };
-        assert_eq!(
-            mut_tx_count, 1,
-            "multi-section uci.set batch must coalesce into a single transaction"
-        );
-        {
-            let d = state.data.read().await;
-            assert_eq!(d.settings.update_interval, "12h");
-            #[cfg(feature = "parental")]
-            assert!(d.guest_mode.enabled);
-        }
-        assert!(
-            PENDING_CORE_RELOAD.load(std::sync::atomic::Ordering::Acquire),
-            "real uci.set batch with trigger_reload=false must mark a pending core reload"
-        );
-
-        // 3. Follow-up apply (trigger_reload=true) on unchanged store consumes PENDING_CORE_RELOAD
-        // without committing an extra transaction.
-        Box::pin(async {
-            let _ = Box::pin(core.stop()).await;
-            Box::pin(sync_uci_to_rust_store_inner(&state, &core, true, false))
+            // Complete initial store/uci baseline sync (marks legacy_uci_imported), then clear events.
+            sync_uci_to_rust_store_inner(&state, &core, false, false)
                 .await
-                .expect("follow-up apply sync");
-        })
-        .await;
-        assert!(
-            !PENDING_CORE_RELOAD.load(std::sync::atomic::Ordering::Acquire),
-            "trigger_reload=true must consume PENDING_CORE_RELOAD even when store is unchanged"
-        );
-        let after_apply_tx_count = {
-            let live = state.live.read().await;
-            live.events
-                .iter()
-                .filter(|e| e.subsystem == "transaction")
-                .count()
-        };
-        assert_eq!(after_apply_tx_count, 1);
-        let _ = std::fs::remove_file(core.manual_stop_marker_path());
+                .expect("initial uci baseline sync");
+            PENDING_CORE_RELOAD.store(false, std::sync::atomic::Ordering::Release);
+            state.live.write().await.events.clear();
 
-        let _ = std::fs::remove_dir_all(&dir);
-        })
-        .await;
+            // 1. No-op uci.set batch setting values equal to existing store must commit 0 transactions.
+            let cur_interval = {
+                let d = state.data.read().await;
+                d.settings.update_interval.clone()
+            };
+            let noop_batch = serde_json::to_vec(&json!([
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "call",
+                    "params": [
+                        "00000000000000000000000000000000",
+                        "uci",
+                        "set",
+                        { "config": "tachyon", "section": "settings", "values": { "update_interval": cur_interval } }
+                    ]
+                },
+                {
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "call",
+                    "params": [
+                        "00000000000000000000000000000000",
+                        "uci",
+                        "set",
+                        { "config": "tachyon", "section": "telegram", "values": { "enabled": "0" } }
+                    ]
+                }
+            ]))
+            .unwrap();
+            let noop_resp = handle_ubus_post(&noop_batch, &state, &core).await;
+            assert!(noop_resp.as_array().is_some_and(|a| a.len() == 2));
+            assert!(
+                !PENDING_CORE_RELOAD.load(std::sync::atomic::Ordering::Acquire),
+                "no-op uci.set batch must not mark a pending core reload"
+            );
+            let noop_tx_count = {
+                let live = state.live.read().await;
+                live.events
+                    .iter()
+                    .filter(|e| e.subsystem == "transaction")
+                    .count()
+            };
+            assert_eq!(
+                noop_tx_count, 0,
+                "no-op uci.set batch must not commit redundant transactions"
+            );
+
+            // 2. Real multi-section uci.set batch followed by uci.get must coalesce into at most 1 transaction
+            // and expose updated values to subsequent uci.get in the same batch.
+            let mut_batch = serde_json::to_vec(&json!([
+                {
+                    "jsonrpc": "2.0",
+                    "id": 10,
+                    "method": "call",
+                    "params": [
+                        "00000000000000000000000000000000",
+                        "uci",
+                        "set",
+                        { "config": "tachyon", "section": "settings", "values": { "update_interval": "12h" } }
+                    ]
+                },
+                {
+                    "jsonrpc": "2.0",
+                    "id": 11,
+                    "method": "call",
+                    "params": [
+                        "00000000000000000000000000000000",
+                        "uci",
+                        "set",
+                        { "config": "tachyon", "section": "guest_mode", "values": { "enabled": "1" } }
+                    ]
+                },
+                {
+                    "jsonrpc": "2.0",
+                    "id": 12,
+                    "method": "call",
+                    "params": [
+                        "00000000000000000000000000000000",
+                        "uci",
+                        "get",
+                        { "config": "tachyon", "section": "settings", "option": "update_interval" }
+                    ]
+                }
+            ]))
+            .unwrap();
+            let mut_resp = handle_ubus_post(&mut_batch, &state, &core).await;
+            let arr = mut_resp.as_array().expect("batch array response");
+            assert_eq!(arr.len(), 3);
+            assert_eq!(arr[2]["result"][1]["value"], "12h");
+
+            let mut_tx_count = {
+                let live = state.live.read().await;
+                live.events
+                    .iter()
+                    .filter(|e| e.subsystem == "transaction")
+                    .count()
+            };
+            assert_eq!(
+                mut_tx_count, 1,
+                "multi-section uci.set batch must coalesce into a single transaction"
+            );
+            {
+                let d = state.data.read().await;
+                assert_eq!(d.settings.update_interval, "12h");
+                #[cfg(feature = "parental")]
+                assert!(d.guest_mode.enabled);
+            }
+            assert!(
+                PENDING_CORE_RELOAD.load(std::sync::atomic::Ordering::Acquire),
+                "real uci.set batch with trigger_reload=false must mark a pending core reload"
+            );
+
+            // 3. Follow-up apply (trigger_reload=true) on unchanged store consumes PENDING_CORE_RELOAD
+            // without committing an extra transaction.
+            Box::pin(async {
+                let _ = Box::pin(core.stop()).await;
+                Box::pin(sync_uci_to_rust_store_inner(&state, &core, true, false))
+                    .await
+                    .expect("follow-up apply sync");
+            })
+            .await;
+            assert!(
+                !PENDING_CORE_RELOAD.load(std::sync::atomic::Ordering::Acquire),
+                "trigger_reload=true must consume PENDING_CORE_RELOAD even when store is unchanged"
+            );
+            let after_apply_tx_count = {
+                let live = state.live.read().await;
+                live.events
+                    .iter()
+                    .filter(|e| e.subsystem == "transaction")
+                    .count()
+            };
+            assert_eq!(after_apply_tx_count, 1);
+            let _ = std::fs::remove_file(core.manual_stop_marker_path());
+
+            let _ = std::fs::remove_dir_all(&dir);
+            })
+            .await;
         });
     }
 
@@ -26239,104 +26239,104 @@ mod ubus_mutation_cancellation_tests {
     #[test]
     fn cancelled_ubus_uci_batch_finishes_json_to_store_import() {
         run_on_large_test_stack(|| async move {
-        let _test_guard = test_uci_snapshot_lock().lock().await;
-        clear_uci_rollback_baseline();
+            let _test_guard = test_uci_snapshot_lock().lock().await;
+            clear_uci_rollback_baseline();
 
-        let dir = std::env::temp_dir().join(format!(
-            "tachyon-uci-cancel-ubus-{}-{}",
-            std::process::id(),
-            crate::crypto_gen::generate_hex(4)
-        ));
-        let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
-        let core = CoreManager::new(Arc::clone(&state));
-        core.set_manual_stop(true);
+            let dir = std::env::temp_dir().join(format!(
+                "tachyon-uci-cancel-ubus-{}-{}",
+                std::process::id(),
+                crate::crypto_gen::generate_hex(4)
+            ));
+            let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+            let core = CoreManager::new(Arc::clone(&state));
+            core.set_manual_stop(true);
 
-        let original_sections = get_json_sections_snapshot();
-        let _restore = RestoreSections(original_sections);
-        set_json_sections_snapshot(settings_sections("1420"));
-        {
-            let mut store = state.data.write().await;
-            store.settings.tun_mtu = 1420;
-        }
-        {
-            let _uci_guard = uci_mutex().lock().await;
-            capture_uci_rollback_baseline(&state).await;
-        }
-
-        // Hold Store after the baseline is captured. The UCI batch can mutate
-        // JSON, then blocks at Store import while still owning the UCI gate.
-        let store_guard = state.data.write().await;
-        let request = json!([{
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "call",
-            "params": [
-                "00000000000000000000000000000000",
-                "uci",
-                "set",
-                {
-                    "config": "tachyon",
-                    "section": "settings",
-                    "values": { "tun_mtu": "1380" }
-                }
-            ]
-        }]);
-        let body = serde_json::to_vec(&request).unwrap();
-        let task_state = Arc::clone(&state);
-        let task_core = Arc::clone(&core);
-        let caller =
-            tokio::spawn(async move { handle_ubus_post(&body, &task_state, &task_core).await });
-
-        tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                let snapshot = get_json_sections_snapshot();
-                if snapshot
-                    .get("settings")
-                    .and_then(|section| section.get("tun_mtu"))
-                    .and_then(Value::as_str)
-                    == Some("1380")
-                {
-                    break;
-                }
-                tokio::task::yield_now().await;
+            let original_sections = get_json_sections_snapshot();
+            let _restore = RestoreSections(original_sections);
+            set_json_sections_snapshot(settings_sections("1420"));
+            {
+                let mut store = state.data.write().await;
+                store.settings.tun_mtu = 1420;
             }
-        })
-        .await
-        .expect("UCI edit should reach JSON before Store import");
-
-        assert!(
-            uci_mutex().try_lock().is_err(),
-            "the detached batch must retain the UCI gate while Store import is blocked"
-        );
-        caller.abort();
-        let _ = caller.await;
-        assert!(
-            uci_mutex().try_lock().is_err(),
-            "cancelling the HTTP caller must not cancel the UCI transaction"
-        );
-
-        drop(store_guard);
-        tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                if state.data.read().await.settings.tun_mtu == 1380 {
-                    break;
-                }
-                tokio::task::yield_now().await;
+            {
+                let _uci_guard = uci_mutex().lock().await;
+                capture_uci_rollback_baseline(&state).await;
             }
-        })
-        .await
-        .expect("detached UCI batch should finish Store import");
 
-        wait_for_uci_gate_release().await;
-        let sections = get_json_sections_snapshot();
-        assert_eq!(sections["settings"]["tun_mtu"], "1380");
-        assert!(
-            serialize_json_sections_to_uci(&sections).contains("option tun_mtu '1380'"),
-            "JSON and UCI serialization should agree after the detached transaction"
-        );
+            // Hold Store after the baseline is captured. The UCI batch can mutate
+            // JSON, then blocks at Store import while still owning the UCI gate.
+            let store_guard = state.data.write().await;
+            let request = json!([{
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "call",
+                "params": [
+                    "00000000000000000000000000000000",
+                    "uci",
+                    "set",
+                    {
+                        "config": "tachyon",
+                        "section": "settings",
+                        "values": { "tun_mtu": "1380" }
+                    }
+                ]
+            }]);
+            let body = serde_json::to_vec(&request).unwrap();
+            let task_state = Arc::clone(&state);
+            let task_core = Arc::clone(&core);
+            let caller =
+                tokio::spawn(async move { handle_ubus_post(&body, &task_state, &task_core).await });
 
-        clear_uci_rollback_baseline();
-        let _ = std::fs::remove_dir_all(&dir);
+            tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    let snapshot = get_json_sections_snapshot();
+                    if snapshot
+                        .get("settings")
+                        .and_then(|section| section.get("tun_mtu"))
+                        .and_then(Value::as_str)
+                        == Some("1380")
+                    {
+                        break;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("UCI edit should reach JSON before Store import");
+
+            assert!(
+                uci_mutex().try_lock().is_err(),
+                "the detached batch must retain the UCI gate while Store import is blocked"
+            );
+            caller.abort();
+            let _ = caller.await;
+            assert!(
+                uci_mutex().try_lock().is_err(),
+                "cancelling the HTTP caller must not cancel the UCI transaction"
+            );
+
+            drop(store_guard);
+            tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    if state.data.read().await.settings.tun_mtu == 1380 {
+                        break;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("detached UCI batch should finish Store import");
+
+            wait_for_uci_gate_release().await;
+            let sections = get_json_sections_snapshot();
+            assert_eq!(sections["settings"]["tun_mtu"], "1380");
+            assert!(
+                serialize_json_sections_to_uci(&sections).contains("option tun_mtu '1380'"),
+                "JSON and UCI serialization should agree after the detached transaction"
+            );
+
+            clear_uci_rollback_baseline();
+            let _ = std::fs::remove_dir_all(&dir);
         });
     }
 
