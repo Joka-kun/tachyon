@@ -2824,11 +2824,6 @@ pub async fn execute_tachyon_cli(
         return fast;
     }
 
-    // 1b. Thin boxed dispatcher for engine / config / doctor CLI commands (keeps stack < 512 KiB)
-    if let Some(eng) = execute_cli_engine_commands_boxed(method, rest, state, core).await {
-        return eng;
-    }
-
     // 2. All remaining CLI / RPC methods are handled 100% in pure Rust without ucode
     execute_pure_rust_tachyon_cli_boxed(method, rest, state, core).await
 }
@@ -12637,6 +12632,10 @@ async fn execute_pure_rust_tachyon_cli(
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
 ) -> CliExecOutput {
+    // Keep engine/config/doctor dispatch ahead of all Store snapshots and on the boxed boundary.
+    if let Some(res) = execute_cli_engine_commands_boxed(method, rest, state, core).await {
+        return res;
+    }
     if let Some(res) = execute_cli_store_independent_methods(method, rest, state).await {
         return res;
     }
@@ -12650,9 +12649,6 @@ async fn execute_pure_rust_tachyon_cli(
     }
     // Resolve commands that do not need store/live state before allocating snapshots.
     if let Some(res) = execute_cli_part_dns_fuzzer_boxed(method, rest, state, core).await {
-        return res;
-    }
-    if let Some(res) = execute_cli_engine_commands(method, rest, state, core).await {
         return res;
     }
 
@@ -24901,7 +24897,7 @@ mod cli_early_store_independent_tests {
 
         let service = tokio::time::timeout(
             std::time::Duration::from_secs(2),
-            execute_pure_rust_tachyon_cli(
+            execute_pure_rust_tachyon_cli_boxed(
                 "service_action_status",
                 &["missing-service-job".to_string()],
                 &state,
@@ -24915,7 +24911,7 @@ mod cli_early_store_independent_tests {
 
         let latency = tokio::time::timeout(
             std::time::Duration::from_secs(2),
-            execute_pure_rust_tachyon_cli(
+            execute_pure_rust_tachyon_cli_boxed(
                 "latency_test_status",
                 &["missing-latency-job".to_string()],
                 &state,
@@ -24929,7 +24925,7 @@ mod cli_early_store_independent_tests {
 
         let ack = tokio::time::timeout(
             std::time::Duration::from_secs(2),
-            execute_pure_rust_tachyon_cli("ui_action_ack", &[], &state, &core),
+            execute_pure_rust_tachyon_cli_boxed("ui_action_ack", &[], &state, &core),
         )
         .await
         .expect("UI acknowledgement must not wait for a detached Store snapshot");
@@ -24938,7 +24934,7 @@ mod cli_early_store_independent_tests {
 
         let engine = tokio::time::timeout(
             std::time::Duration::from_secs(2),
-            execute_pure_rust_tachyon_cli("get_engine_info", &[], &state, &core),
+            execute_pure_rust_tachyon_cli_boxed("get_engine_info", &[], &state, &core),
         )
         .await
         .expect("engine info must not wait for a detached Store snapshot");
@@ -24947,7 +24943,12 @@ mod cli_early_store_independent_tests {
 
         let set_engine = tokio::time::timeout(
             std::time::Duration::from_secs(2),
-            execute_pure_rust_tachyon_cli("set_engine", &["native".to_string()], &state, &core),
+            execute_pure_rust_tachyon_cli_boxed(
+                "set_engine",
+                &["native".to_string()],
+                &state,
+                &core,
+            ),
         )
         .await
         .expect("set_engine must not wait for a detached Store snapshot");
