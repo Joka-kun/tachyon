@@ -250,10 +250,7 @@ async fn reload_core_boxed(core: &Arc<CoreManager>) {
     let _ = tokio::spawn(async move { Box::pin(core.apply_or_reload()).await }).await;
 }
 
-async fn update_telegram_cfg<F>(
-    state: &Arc<AppState>,
-    mutator: F,
-) -> anyhow::Result<()>
+async fn update_telegram_cfg<F>(state: &Arc<AppState>, mutator: F) -> anyhow::Result<()>
 where
     F: FnOnce(&mut TgBotConfig) -> anyhow::Result<()>,
 {
@@ -2736,7 +2733,11 @@ async fn render_bot_settings(state: &Arc<AppState>) -> BotReply {
         escape_html(&quiet_end),
         if in_quiet { " · active" } else { "" },
         tr(ru, "Токен", "Token"),
-        if token_present { "configured" } else { "missing" },
+        if token_present {
+            "configured"
+        } else {
+            "missing"
+        },
         tr(ru, "Интервал", "Poll"),
         poll_interval,
         admin_count,
