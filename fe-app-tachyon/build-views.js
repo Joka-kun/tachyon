@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import Module from 'node:module';
 import ts from 'typescript';
 import * as esbuild from 'esbuild';
+import { extractTranslationKeys } from './translation-keys.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -63,6 +64,10 @@ async function buildViews() {
     }
   }
 
+  // Reuse translation keys from the exact generated view text instead of
+  // reopening every view from disk during Light locale generation.
+  const generatedViews = new Set();
+  const usedKeys = new Set();
   for (const tsFile of tsFiles) {
     const srcPath = path.join(viewsSrcDir, tsFile);
     const outFile = tsFile.replace(/\.ts$/, '.js');
@@ -106,12 +111,6 @@ async function buildViews() {
     });
 
     let cleanedJs = minifiedJs.replace(/\n*\/\/# sourceURL=[^\n]+\n*/g, '\n');
-    if (isLightEdition) {
-      rawTs = rawTs.replace(
-        /\/\*\s*@tachyon-full-only:start\s*\*\/[\s\S]*?\/\*\s*@tachyon-full-only:end\s*\*\//g,
-        '',
-      );
-    }
     if (isLightEdition && tsFile === 'tachyon.ts') {
       cleanedJs = cleanedJs.replace(
         /(['"])require view\.tachyon\.(?:server|parental) as [^'"]+\1;?/g,
@@ -145,6 +144,10 @@ async function buildViews() {
     const existing = await fs.readFile(outPath, 'utf8').catch(() => null);
     if (existing !== luciJs) {
       await fs.writeFile(outPath, luciJs, 'utf8');
+    }
+    if (isLightEdition && outFile !== 'i18n_ru.js') {
+      generatedViews.add(outFile);
+      for (const key of extractTranslationKeys(luciJs, outFile)) usedKeys.add(key);
     }
   }
 
@@ -192,16 +195,16 @@ async function buildViews() {
     let finalTrMap = trMap;
     if (isLightEdition) {
       const outFiles = await fs.readdir(viewsOutDir);
-      const chunks = [];
       for (const fname of outFiles) {
-        if (!fname.endsWith('.js') || fname === 'i18n_ru.js') continue;
-        chunks.push(await fs.readFile(path.join(viewsOutDir, fname), 'utf8'));
+        if (!fname.endsWith('.js') || fname === 'i18n_ru.js' || generatedViews.has(fname)) continue;
+        const generated = await fs.readFile(path.join(viewsOutDir, fname), 'utf8');
+        for (const key of extractTranslationKeys(generated, fname)) {
+          usedKeys.add(key);
+        }
       }
-      const combinedJs = chunks.join('\n');
       finalTrMap = {};
       for (const [k, v] of Object.entries(trMap)) {
-        const trimmed = k.trim();
-        if (combinedJs.includes(k) || (trimmed && combinedJs.includes(trimmed))) {
+        if (usedKeys.has(k.trim())) {
           finalTrMap[k] = v;
         }
       }
