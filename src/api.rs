@@ -867,12 +867,14 @@ async fn dispatch_api(
     match (method, path) {
         ("GET", "/api/bootstrap") => {
             state.touch_telemetry_access();
-            let (store, live) = {
-                let d_guard = state.data.read().await;
-                let l_guard = state.live.read().await;
-                (Box::new(d_guard.clone()), Box::new(l_guard.clone()))
+            let redacted_store = {
+                let store = state.data.read().await;
+                redact_store_for_bootstrap(&store)
             };
-            let redacted_store = redact_store_for_bootstrap(&store);
+            let live = {
+                let live = state.live.read().await;
+                json!(&*live)
+            };
             let (sys_res, doctor, updates) = tokio::join!(
                 tokio::task::spawn_blocking(sys_info::collect_host_info),
                 Box::pin(diagnostics::run_local_doctor_with_core(state, core)),
@@ -885,7 +887,7 @@ async fn dispatch_api(
                 &json!({
                     "system": sys,
                     "store": redacted_store,
-                    "live": &*live,
+                    "live": live,
                     "doctor": doctor,
                     "updates": updates,
                 }),
@@ -895,13 +897,16 @@ async fn dispatch_api(
         ("GET", "/api/telemetry") => {
             state.touch_telemetry_access();
             let sys = sys_info::collect_host_info();
-            let live = state.live.read().await;
+            let live = {
+                let live = state.live.read().await;
+                json!(&*live)
+            };
             send_json(
                 stream,
                 200,
                 &json!({
                     "system": sys,
-                    "live": *live,
+                    "live": live,
                 }),
             )
             .await
@@ -3334,6 +3339,8 @@ fn redact_store_for_bootstrap(store: &RouterStoreData) -> Value {
             "agent_api_token",
             "ai_doctor_api_key",
             "server_subscription_token",
+            "yacd_secret_key",
+            "github_token",
         ] {
             mask_if_non_empty(settings, secret_key);
         }
@@ -5870,6 +5877,8 @@ mod tests {
         store.settings.agent_api_token = "agent123".to_string();
         store.settings.ai_doctor_api_key = "ai123".to_string();
         store.settings.server_subscription_token = "sub123".to_string();
+        store.settings.yacd_secret_key = "yacd123".to_string();
+        store.settings.github_token = "ghp_fixture123".to_string();
         #[cfg(feature = "tg-bot")]
         {
             store.telegram.bot_token = "123:ABC".to_string();
@@ -5902,6 +5911,8 @@ mod tests {
             redacted["settings"]["server_subscription_token"],
             "[REDACTED]"
         );
+        assert_eq!(redacted["settings"]["yacd_secret_key"], "[REDACTED]");
+        assert_eq!(redacted["settings"]["github_token"], "[REDACTED]");
         assert_eq!(redacted["telegram"]["bot_token"], "[REDACTED]");
         assert_eq!(redacted["telegram"]["webhook_secret"], "[REDACTED]");
         assert_eq!(
