@@ -13901,8 +13901,7 @@ async fn execute_cli_part_dns_fuzzer(
                 }
                 persist_json_sections(&store);
             }
-            if let Err(err) =
-                sync_uci_to_rust_store_inner_uci_locked(state, core, true, true).await
+            if let Err(err) = sync_uci_to_rust_store_inner_uci_locked(state, core, true, true).await
             {
                 json!({
                     "success": false,
@@ -14117,8 +14116,8 @@ async fn execute_cli_part_dns_fuzzer(
                 match apply_res {
                     Ok(applied_section) => {
                         if let Err(err) =
-                sync_uci_to_rust_store_inner_uci_locked(state, core, true, true).await
-            {
+                            sync_uci_to_rust_store_inner_uci_locked(state, core, true, true).await
+                        {
                             json!({
                                 "success": false,
                                 "error": err
@@ -15913,7 +15912,9 @@ async fn handle_watchdog_command(
         let target = method == "watchdog_start";
         let mut candidate = d.clone();
         candidate.settings.enable_watchdog = target;
-        let committed = transaction::commit_transaction(state, candidate).await.is_ok();
+        let committed = transaction::commit_transaction(state, candidate)
+            .await
+            .is_ok();
         if committed && target {
             core.set_manual_stop(false);
         }
@@ -19018,11 +19019,7 @@ pub(crate) async fn sync_app_state_to_json_and_cache_uci_locked(state: &AppState
     let pending = state.pending_mirror_sections_seed();
     let pending_generation = pending.as_ref().map(|seed| seed.generation);
     let result = run_mirror_sync_blocking_with_guard(mirror_guard, move || {
-        sync_from_store_to_json_and_cache_with_seed(
-            &snapshot,
-            pending.as_ref(),
-            &base_sections,
-        )
+        sync_from_store_to_json_and_cache_with_seed(&snapshot, pending.as_ref(), &base_sections)
     })
     .await;
     if let Some((published, mirror_guard)) = result {
@@ -24703,11 +24700,11 @@ mod mirror_sync_snapshot_tests {
         let uci_guard = uci_mutex().lock().await;
 
         let capture_state = Arc::clone(&state);
-        let store_capture = tokio::spawn(async move {
-            capture_store_and_json_sections_seed(&capture_state).await
-        });
+        let store_capture =
+            tokio::spawn(async move { capture_store_and_json_sections_seed(&capture_state).await });
         let json_state = Arc::clone(&state);
-        let json_capture = tokio::spawn(async move { capture_json_sections_seed(&json_state).await });
+        let json_capture =
+            tokio::spawn(async move { capture_json_sections_seed(&json_state).await });
         tokio::task::yield_now().await;
         assert!(
             !store_capture.is_finished() && !json_capture.is_finished(),
