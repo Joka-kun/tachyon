@@ -2593,12 +2593,31 @@ async fn dispatch_other_api(
             send_json(stream, 200, &json!({"latencies": res})).await
         }
         ("GET", "/api/diagnostics/config-plan") | ("POST", "/api/agent/v1/config/plan") => {
-            let (plan, mut core_cfg, nft_txt) = {
-                let d = state.data.read().await;
-                let (plan, compiled_core) = transaction::analyze_config_plan_with_compiled(&d);
+            // Snapshot quickly, then run CPU-heavy compilation outside the async runtime
+            // and without holding the Store read lock. Config-plan requests must not stall
+            // unrelated API work or keep writers waiting for the compiler.
+            let snapshot = state.data.read().await.clone();
+            let compiled = tokio::task::spawn_blocking(move || {
+                let (plan, compiled_core) =
+                    transaction::analyze_config_plan_with_compiled(&snapshot);
                 let core_cfg = compiled_core.unwrap_or_else(|| json!({}));
-                let nft_txt = net_stack::compile_nftables_ruleset(&d);
+                let nft_txt = net_stack::compile_nftables_ruleset(&snapshot);
                 (plan, core_cfg, nft_txt)
+            })
+            .await;
+            let (plan, mut core_cfg, nft_txt) = match compiled {
+                Ok(result) => result,
+                Err(err) => {
+                    return send_json(
+                        stream,
+                        500,
+                        &json!({
+                            "ok": false,
+                            "error": format!("config-plan compilation task failed: {err}")
+                        }),
+                    )
+                    .await;
+                }
             };
             crypto_gen::redact_json_value_in_place(&mut core_cfg);
             let response = json!({
