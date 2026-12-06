@@ -40,6 +40,17 @@ pub(crate) fn sanitize_probe_host(raw: &str) -> Option<String> {
     Some(lower)
 }
 
+fn parse_probe_time(value: Option<&str>) -> f64 {
+    let Some(value) = value.map(str::trim) else {
+        return 0.0;
+    };
+    if value.contains(',') {
+        value.replace(',', ".").parse().unwrap_or(0.0)
+    } else {
+        value.parse().unwrap_or(0.0)
+    }
+}
+
 fn service_http_outcome(http_code: u16, exit_code: i32) -> (bool, String) {
     if exit_code == 0 && (200..300).contains(&http_code) {
         return (true, format!("OK {http_code}"));
@@ -60,7 +71,21 @@ fn service_http_outcome(http_code: u16, exit_code: i32) -> (bool, String) {
 
 #[cfg(test)]
 mod service_http_outcome_tests {
-    use super::service_http_outcome;
+    use super::{parse_probe_time, service_http_outcome};
+
+    #[test]
+    fn probe_time_accepts_decimal_formats_and_defaults() {
+        for (input, expected) in [
+            (Some(" 0.125 "), 0.125),
+            (Some("0,125"), 0.125),
+            (Some(""), 0.0),
+            (Some("bad"), 0.0),
+            (Some("1,2,3"), 0.0),
+            (None, 0.0),
+        ] {
+            assert_eq!(parse_probe_time(input), expected);
+        }
+    }
 
     #[test]
     fn complete_successful_http_response_is_reachable() {
@@ -425,32 +450,20 @@ pub(crate) async fn probe_service_target(
     match last_out.expect("at least one attempt") {
         Ok(Ok(out)) => {
             let stdout = String::from_utf8_lossy(&out.stdout);
-            let parts: Vec<&str> = stdout.trim().split('|').collect();
+            let mut parts = stdout.trim().split('|');
             let http_code: u16 = parts
-                .first()
+                .next()
                 .and_then(|s| s.trim().parse().ok())
                 .unwrap_or(0);
             let remote_ip = parts
-                .get(1)
-                .map(|s| s.trim())
+                .next()
+                .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .unwrap_or("-");
-            let t_dns: f64 = parts
-                .get(2)
-                .and_then(|s| s.trim().replace(',', ".").parse().ok())
-                .unwrap_or(0.0);
-            let t_tcp: f64 = parts
-                .get(3)
-                .and_then(|s| s.trim().replace(',', ".").parse().ok())
-                .unwrap_or(0.0);
-            let t_tls: f64 = parts
-                .get(4)
-                .and_then(|s| s.trim().replace(',', ".").parse().ok())
-                .unwrap_or(0.0);
-            let t_ttfb: f64 = parts
-                .get(5)
-                .and_then(|s| s.trim().replace(',', ".").parse().ok())
-                .unwrap_or(0.0);
+            let t_dns = parse_probe_time(parts.next());
+            let t_tcp = parse_probe_time(parts.next());
+            let t_tls = parse_probe_time(parts.next());
+            let t_ttfb = parse_probe_time(parts.next());
 
             let dns_ms = if t_dns > 0.0 {
                 (t_dns * 1000.0).round().max(1.0) as u64
@@ -504,27 +517,25 @@ pub(crate) async fn probe_service_target(
         Ok(Err(_)) => {
             // TCP evidence alone does not establish HTTP availability.
             let dns_start = std::time::Instant::now();
-            let addrs = tokio::time::timeout(
+            let addr = tokio::time::timeout(
                 Duration::from_secs(2),
                 tokio::net::lookup_host((clean_domain.as_str(), 443)),
             )
             .await
             .ok()
             .and_then(Result::ok)
-            .map(|it| it.collect::<Vec<_>>())
-            .unwrap_or_default();
-            let dns_ms = if addrs.is_empty() {
+            .and_then(|mut it| it.next());
+            let dns_ms = if addr.is_none() {
                 0
             } else {
                 (dns_start.elapsed().as_millis() as u64).max(1)
             };
-            let ip_str = addrs
-                .first()
+            let ip_str = addr
                 .map(|a| a.ip().to_string())
                 .unwrap_or_else(|| "-".to_string());
             let mut tcp_ms = 0u64;
             let mut reachable = false;
-            if let Some(&sock) = addrs.first() {
+            if let Some(sock) = addr {
                 let tcp_start = std::time::Instant::now();
                 if let Ok(Ok(_)) = tokio::time::timeout(
                     Duration::from_secs(3),
