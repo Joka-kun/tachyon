@@ -3482,7 +3482,6 @@ async fn handle_logout(
     Ok(())
 }
 
-
 #[derive(Clone, PartialEq, Eq)]
 struct PanelAuthFields {
     enabled: bool,
@@ -6284,7 +6283,6 @@ mod tests {
     }
 }
 
-
 #[cfg(test)]
 mod panel_auth_edit_tests {
     use super::*;
@@ -6337,7 +6335,10 @@ mod panel_auth_edit_tests {
         );
         {
             let d = state.data.read().await;
-            assert_eq!(PanelAuthFields::capture(&d.settings), expected);
+            assert!(
+                PanelAuthFields::capture(&d.settings) == expected,
+                "authentication fields must be rolled back"
+            );
         }
         assert_eq!(state.store_generation(), generation);
         assert!(state.path.is_dir());
