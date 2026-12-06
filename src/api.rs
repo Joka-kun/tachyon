@@ -1070,14 +1070,10 @@ async fn handle_dns_block_stats(
         .await
         {
             Ok(stats) => {
-                let body =
-                    serde_json::to_value(&stats).unwrap_or_else(|_| json!({ "ok": false }));
+                let body = serde_json::to_value(&stats).unwrap_or_else(|_| json!({ "ok": false }));
                 send_json(stream, 200, &body).await
             }
-            Err(e) => {
-                send_json(stream, 400, &json!({ "ok": false, "error": e.to_string() }))
-                    .await
-            }
+            Err(e) => send_json(stream, 400, &json!({ "ok": false, "error": e.to_string() })).await,
         }
     }
 }
