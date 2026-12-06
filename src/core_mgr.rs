@@ -7409,14 +7409,44 @@ impl CoreManager {
                     _ => !candidate.settings.torrserver_direct_enabled,
                 };
                 let new_state = candidate.settings.torrserver_direct_enabled;
-                let _ = transaction::commit_transaction(&self.state, candidate).await;
-                let _ = self.apply_or_reload().await;
-                json!({ "ok": true, "component": component, "enabled": new_state, "message": if new_state { "TorrServer Direct включён" } else { "TorrServer Direct выключен" } })
+                if let Err(error) = transaction::commit_transaction(&self.state, candidate).await {
+                    json!({
+                        "ok": false,
+                        "component": component,
+                        "action": action,
+                        "error": format!("Не удалось сохранить настройки TorrServer Direct: {error}")
+                    })
+                } else if let Err(error) = self.apply_or_reload().await {
+                    json!({
+                        "ok": false,
+                        "component": component,
+                        "enabled": new_state,
+                        "persisted": true,
+                        "error": format!("Настройки TorrServer Direct сохранены, но не применены: {error}")
+                    })
+                } else {
+                    json!({
+                        "ok": true,
+                        "component": component,
+                        "enabled": new_state,
+                        "message": if new_state { "TorrServer Direct включён" } else { "TorrServer Direct выключен" }
+                    })
+                }
             }
-            ("tachyon-core", "stop") => {
-                let _ = self.stop().await;
-                json!({ "ok": true, "component": component, "action": "stop", "message": "Ядро tachyon-core остановлено" })
-            }
+            ("tachyon-core", "stop") => match self.stop().await {
+                Ok(()) => json!({
+                    "ok": true,
+                    "component": component,
+                    "action": "stop",
+                    "message": "Ядро tachyon-core остановлено"
+                }),
+                Err(error) => json!({
+                    "ok": false,
+                    "component": component,
+                    "action": "stop",
+                    "error": format!("Не удалось остановить tachyon-core: {error}")
+                }),
+            },
             ("tachyon-core", "set_variant") => {
                 let mut candidate = self.state.data.read().await.clone();
                 candidate.settings.core_bin_path = crate::platform::paths()
@@ -7424,9 +7454,30 @@ impl CoreManager {
                     .join("tachyon-core")
                     .to_string_lossy()
                     .into_owned();
-                let _ = transaction::commit_transaction(&self.state, candidate).await;
-                let _ = self.apply_or_reload().await;
-                json!({ "ok": true, "component": component, "variant": variant.unwrap_or("tachyon-core"), "message": "Ядро tachyon-core активировано" })
+                if let Err(error) = transaction::commit_transaction(&self.state, candidate).await {
+                    json!({
+                        "ok": false,
+                        "component": component,
+                        "action": action,
+                        "variant": variant.unwrap_or("tachyon-core"),
+                        "error": format!("Не удалось сохранить путь tachyon-core: {error}")
+                    })
+                } else if let Err(error) = self.apply_or_reload().await {
+                    json!({
+                        "ok": false,
+                        "component": component,
+                        "variant": variant.unwrap_or("tachyon-core"),
+                        "persisted": true,
+                        "error": format!("Путь tachyon-core сохранён, но применить конфигурацию не удалось: {error}")
+                    })
+                } else {
+                    json!({
+                        "ok": true,
+                        "component": component,
+                        "variant": variant.unwrap_or("tachyon-core"),
+                        "message": "Ядро tachyon-core активировано"
+                    })
+                }
             }
             (comp @ ("tachyon" | "tachyon-core" | "sing_box" | "sing-box"), "backup") => {
                 let (src_bin, ver) = if comp == "tachyon" {
