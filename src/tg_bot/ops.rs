@@ -1604,8 +1604,23 @@ async fn stop_fuzzer_reply(state: &Arc<AppState>) -> BotReply {
 }
 
 async fn render_fuzzer_apply_menu(state: &Arc<AppState>, rank: usize) -> BotReply {
-    let d = state.data.read().await.clone();
-    let ru = is_ru(&d);
+    let (ru, desync_secs) = {
+        let data = state.data.read().await;
+        let desync_secs = data
+            .sections
+            .iter()
+            .filter(|section| section.enabled && is_desync_section(section))
+            .map(|section| {
+                let label = if section.label.trim().is_empty() {
+                    section.id.clone()
+                } else {
+                    section.label.clone()
+                };
+                (section.id.clone(), label)
+            })
+            .collect::<Vec<_>>();
+        (is_ru(&data), desync_secs)
+    };
     let st = fuzzer::get_status();
     let winners = collect_fuzzer_winners(&st);
     let Some(winner) = winners.get(rank) else {
@@ -1622,22 +1637,11 @@ async fn render_fuzzer_apply_menu(state: &Arc<AppState>, rank: usize) -> BotRepl
         );
     };
 
-    let desync_secs: Vec<&RoutingSection> = d
-        .sections
-        .iter()
-        .filter(|s| s.enabled && is_desync_section(s))
-        .collect();
-
     let mut rows: Vec<Vec<Value>> = Vec::new();
-    for sec in &desync_secs {
-        let lbl = if sec.label.trim().is_empty() {
-            sec.id.as_str()
-        } else {
-            sec.label.as_str()
-        };
+    for (section_id, label) in &desync_secs {
         rows.push(vec![cb_btn(
-            &format!("-> {lbl} ({})", sec.id),
-            &format!("fuz_apply {rank} {}", sec.id),
+            &format!("-> {label} ({section_id})"),
+            &format!("fuz_apply {rank} {section_id}"),
         )]);
     }
     rows.push(vec![
@@ -2670,22 +2674,45 @@ fn describe_bot_proxy(d: &RouterStoreData, core_running: bool, ru: bool) -> Stri
 }
 
 async fn render_bot_settings(state: &Arc<AppState>) -> BotReply {
-    let (d, core_running) = {
-        let data = state.data.read().await.clone();
+    let (
+        ru,
+        router_name,
+        bot_proxy,
+        quiet_enabled,
+        quiet_start,
+        quiet_end,
+        in_quiet,
+        token_present,
+        poll_interval,
+        admin_count,
+        admins_str,
+    ) = {
+        let data = state.data.read().await;
         let live = state.live.read().await;
-        (data, live.core_running)
-    };
-    let ru = is_ru(&d);
-    let tg = &d.telegram;
-    let in_quiet = is_quiet_hours_now(tg);
-    let admins_str = if tg.admin_ids.is_empty() {
-        "-".to_string()
-    } else {
-        tg.admin_ids
-            .iter()
-            .map(i64::to_string)
-            .collect::<Vec<_>>()
-            .join(", ")
+        let tg = &data.telegram;
+        let ru = is_ru(&data);
+        let admins_str = if tg.admin_ids.is_empty() {
+            "-".to_string()
+        } else {
+            tg.admin_ids
+                .iter()
+                .map(i64::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        (
+            ru,
+            tg.router_name.clone(),
+            describe_bot_proxy(&data, live.core_running, ru),
+            tg.quiet_hours_enabled,
+            tg.quiet_hours_start.clone(),
+            tg.quiet_hours_end.clone(),
+            is_quiet_hours_now(tg),
+            !tg.bot_token.trim().is_empty(),
+            tg.poll_interval,
+            tg.admin_ids.len(),
+            admins_str,
+        )
     };
 
     let text = format!(
@@ -2698,29 +2725,21 @@ async fn render_bot_settings(state: &Arc<AppState>) -> BotReply {
          Admin IDs ({}): <code>{}</code>",
         tr(ru, "Настройки Telegram-бота", "Telegram Bot Settings"),
         tr(ru, "Имя роутера", "Router Name"),
-        escape_html(&tg.router_name),
+        escape_html(&router_name),
         tr(ru, "Язык", "Language"),
         if ru { "ru" } else { "en" },
         tr(ru, "Прокси бота", "Bot Proxy"),
-        escape_html(&describe_bot_proxy(&d, core_running, ru)),
+        escape_html(&bot_proxy),
         tr(ru, "Тихие часы", "Quiet Hours"),
-        if tg.quiet_hours_enabled {
-            "[ON]"
-        } else {
-            "[OFF]"
-        },
-        escape_html(&tg.quiet_hours_start),
-        escape_html(&tg.quiet_hours_end),
+        if quiet_enabled { "[ON]" } else { "[OFF]" },
+        escape_html(&quiet_start),
+        escape_html(&quiet_end),
         if in_quiet { " · active" } else { "" },
         tr(ru, "Токен", "Token"),
-        if tg.bot_token.trim().is_empty() {
-            "missing"
-        } else {
-            "configured"
-        },
+        if token_present { "configured" } else { "missing" },
         tr(ru, "Интервал", "Poll"),
-        tg.poll_interval,
-        tg.admin_ids.len(),
+        poll_interval,
+        admin_count,
         escape_html(&admins_str)
     );
 
@@ -2735,7 +2754,7 @@ async fn render_bot_settings(state: &Arc<AppState>) -> BotReply {
         ],
         vec![
             cb_btn(
-                if tg.quiet_hours_enabled {
+                if quiet_enabled {
                     tr(ru, "Тихие часы: ON", "Quiet Hours: ON")
                 } else {
                     tr(ru, "Тихие часы: OFF", "Quiet Hours: OFF")
