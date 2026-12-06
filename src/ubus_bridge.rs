@@ -24837,47 +24837,6 @@ mod mirror_sync_snapshot_tests {
         }
     }
 
-    fn delayed_mirror_publish_hook() -> (
-        MirrorSnapshotPublishFn,
-        tokio::sync::oneshot::Receiver<()>,
-        std::sync::mpsc::Sender<()>,
-    ) {
-        struct HookState {
-            started: Option<tokio::sync::oneshot::Sender<()>>,
-            release: Option<std::sync::mpsc::Receiver<()>>,
-            first_call: bool,
-        }
-
-        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
-        let (release_tx, release_rx) = std::sync::mpsc::channel();
-        let hook = Arc::new(std::sync::Mutex::new(HookState {
-            started: Some(started_tx),
-            release: Some(release_rx),
-            first_call: true,
-        }));
-        let publish: MirrorSnapshotPublishFn = Arc::new(move |snapshot, pending, base| {
-            if let Ok(mut state) = hook.lock()
-                && state.first_call
-            {
-                state.first_call = false;
-                state
-                    .started
-                    .take()
-                    .expect("publish start sender")
-                    .send(())
-                    .expect("signal blocking publish");
-                state
-                    .release
-                    .take()
-                    .expect("publish release receiver")
-                    .recv()
-                    .expect("release blocking publish");
-            }
-            sync_from_store_to_json_and_cache_with_seed(snapshot, pending, base)
-        });
-        (publish, started_rx, release_tx)
-    }
-
     #[test]
     fn no_pending_seed_rebases_store_fields_and_preserves_json_extensions() {
         let mut store = crate::store::RouterStoreData::default();
