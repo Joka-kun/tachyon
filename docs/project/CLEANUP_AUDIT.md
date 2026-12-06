@@ -18,7 +18,7 @@ Last audited: 2026-12-06 (UTC)
 - Temporary/backup/scratch/old/unused/deprecated/log/archive path matches: **0**
 - Tracked `node_modules/`, `target/`, `dist/` or `coverage/` directories: **0**
 - Remote branches: **3** (`main`, `product`, `qualification/product-upstream-config-plan-projection-20261206`).
-- The workflow-managed qualification branch has no PR; its config-plan `startup_projection` change is integrated into `product` at `70a7edf`. Validation run `47699377570` completed successfully. The CI workflow still uses qualification refs for generated frontend commits and ARMv6/ARMv7 package qualification, so retain this workflow-managed staging ref; do not create another one.
+- The workflow-managed qualification branch has no PR; its config-plan `startup_projection` change is integrated into `product` at `70a7edf`. Validation run `47699377570` completed successfully. Its two unique commits are content-equivalent to the integrated `product` config-plan projection and parity test; no active run depends on this specific ref. The workflow supports qualification refs by pattern, but this ref is stale and safe to delete. The current GitHub connection exposes no delete-ref operation, so it remains until branch deletion is available; do not create another one.
 - Open pull requests: **0**
 - Default branch: `main`; retained because its history is separate from the integrated `product` line.
 - No safe tracked-file deletion candidate was established. **No tracked file was deleted.**
