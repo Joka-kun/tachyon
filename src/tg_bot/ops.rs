@@ -253,7 +253,7 @@ async fn reload_core_boxed(core: &Arc<CoreManager>) {
 async fn update_telegram_cfg<F>(
     state: &Arc<AppState>,
     mutator: F,
-) -> anyhow::Result<Box<RouterStoreData>>
+) -> anyhow::Result<()>
 where
     F: FnOnce(&mut TgBotConfig) -> anyhow::Result<()>,
 {
@@ -261,7 +261,7 @@ where
     mutator(&mut candidate.telegram)?;
     commit_tx_boxed_store(state, candidate).await?;
     notify_bot_wakeup();
-    Ok(Box::new(state.data.read().await.clone()))
+    Ok(())
 }
 
 fn format_bytes_human(bytes: u64) -> String {
@@ -2908,7 +2908,7 @@ async fn render_quiet_hours_view(state: &Arc<AppState>) -> BotReply {
     let kb = inline_kb(vec![
         vec![
             cb_btn(
-                if tg.quiet_hours_enabled {
+                if enabled {
                     tr(ru, "Выключить", "Disable")
                 } else {
                     tr(ru, "Включить", "Enable")
