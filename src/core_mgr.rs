@@ -5981,7 +5981,7 @@ impl CoreManager {
                 self.state.live.write().await.push_event(
                     "warn",
                     "subscription",
-                    &format!("Subscription state commit skipped (in-memory timestamp kept): {e:#}"),
+                    &format!("Subscription state commit skipped: {e:#}"),
                 );
                 return Err(e);
             }
