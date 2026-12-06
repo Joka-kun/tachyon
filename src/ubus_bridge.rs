@@ -22006,8 +22006,12 @@ ipv4 2 tcp 6 431999 ESTABLISHED src=192.168.1.50 dst=93.184.216.36 sport=51005 d
         let state = AppState::load_or_create(dir.join("store.json")).expect("load state");
         let core = CoreManager::new(Arc::clone(&state));
 
-        let (code, stdout, _) =
-            Box::pin(execute_tachyon_cli(&["show-version".to_string()], &state, &core)).await;
+        let (code, stdout, _) = Box::pin(execute_tachyon_cli(
+            &["show-version".to_string()],
+            &state,
+            &core,
+        ))
+        .await;
         assert_eq!(code, 0);
         assert_eq!(stdout.trim(), crate::store::TACHYON_VERSION);
 
