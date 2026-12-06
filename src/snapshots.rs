@@ -1263,6 +1263,8 @@ pub async fn snapshot_restore(
     let dir = snapshots_dir(state);
     let path = resolve_snapshot_path(&dir, file_arg)
         .ok_or_else(|| anyhow::anyhow!("Снапшот '{file_arg}' не найден"))?;
+    // Capture the optimistic precondition before reading the replacement profile.
+    let base_revision = state.data.revision();
     let mut prof = load_snapshot_profile_from_disk(&path)?;
     if prof.store_data.sections.is_empty() && !prof.config_sections.is_empty() {
         prof.store_data
@@ -1270,7 +1272,6 @@ pub async fn snapshot_restore(
     }
     // Keep UCI edits from interleaving between the extension-field capture and commit.
     let uci_guard = crate::ubus_bridge::lock_uci_transaction().await;
-    let base_revision = state.data.revision();
     let sections = crate::ubus_bridge::capture_json_sections_seed_uci_locked(state)
         .await
         .with_sections(prof.config_sections.clone());
@@ -3580,14 +3581,17 @@ mod tests {
     async fn uci_transaction_gate_serializes_replacement_and_native_writers() {
         let _test_uci_guard = crate::ubus_bridge::test_uci_snapshot_lock().lock().await;
         let uci_guard = crate::ubus_bridge::lock_uci_transaction().await;
+        let (attempt_tx, attempt_rx) = tokio::sync::oneshot::channel();
         let (acquired_tx, mut acquired_rx) = tokio::sync::oneshot::channel();
 
         let writer = tokio::spawn(async move {
-            let _writer_guard = crate::ubus_bridge::lock_uci_transaction().await;
+            let gate = crate::ubus_bridge::lock_uci_transaction();
+            let _ = attempt_tx.send(());
+            let _writer_guard = gate.await;
             let _ = acquired_tx.send(());
         });
 
-        tokio::task::yield_now().await;
+        attempt_rx.await.expect("competing UCI writer should start");
         assert!(
             acquired_rx.try_recv().is_err(),
             "a native UCI writer must wait while a replacement owns the transaction gate"
