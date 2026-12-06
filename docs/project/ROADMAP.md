@@ -6,7 +6,7 @@ Last updated: 2026-12-07
 
 - Repository: `Joka-kun/tachyon`; active fork branch: `product`.
 - Verified source/generated baseline: `d8113bbb7bbbf83b644caa26d52142a11ba1e1b9` (generated frontend assets are synchronized; this status update is documentation-only).
-- Remote branch inventory: `main`, `product`, and `qualification/product-upstream-config-plan-projection-20261206`; **0 open PRs**. The qualification ref has two unique commits and is 44 commits behind `product`; its config-plan projection and parity test are content-equivalent to the change integrated into `product` at `70a7edf`. Qualification run `47699377570` passed 4/4 jobs, and no active run depends on this ref. It is stale and safe to delete, but the current GitHub connection exposes no delete-ref operation; leave it untouched until a supported deletion path is available. Do not create a replacement branch.
+- Remote branch inventory: `main`, `product`, and `qualification/product-upstream-config-plan-projection-20261206`; **0 open PRs**. The qualification ref has two unique commits and is 50 commits behind `product`. Its `src/api.rs` `startup_projection` change and `src/store.rs` parity assertions are superseded by the current product implementation, which retains the projection path and adds config-validation projection parity; its only other differing path is an older `ROADMAP.md`. Qualification run `47699377570` passed 4/4 jobs, and no active run depends on this ref. It is safe to delete, but the current GitHub connection exposes no delete-ref operation; leave it until a supported deletion path is available. Do not create a replacement branch.
 - `main` remains the default branch and is retained because its history is separate from `product`.
 - PR #286 is merged. PR #273 is closed unmerged, but its head commit `f083b28a8ab719e768c534476ba48633587626ba` remains in `product` history.
 - The old qualification/stacked-PR queue is consolidated. Do not recreate it or delete `main`.
@@ -46,7 +46,7 @@ Last updated: 2026-12-07
 - [x] Heap-box the AI Doctor v4 async analysis future at its entry points so the large future does not overflow the 512 KiB test stack.
 - [x] Fix the Clippy notification fixture to use struct-update initialization rather than field reassignment.
 - [x] Fix the WARP compact-snapshot failure hint to use `raw_target`, not the removed Store settings field.
-- [x] Re-run exact-head CI after the rustfmt correction and routing changes: [run 47707661691](https://github.com/Joka-kun/tachyon/actions/runs/47707661691) passed Frontend CI/locale sync, ShellCheck/packager, Rust formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust musl dependency checks, MIPS32 atomic checks and all six musl cross-compilation targets. The ARMv6/ARMv7 package step is still running; the separate ARM64 package job is not triggered by a push.
+- [ ] Finish exact product CI run [47707661691](https://github.com/Joka-kun/tachyon/actions/runs/47707661691). Frontend/locale sync, generated asset commit (`d8113bbb`), ShellCheck/packager, Rust formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust dependency audit, MIPS32 atomic checks and all six musl cross-target checks have passed. ARMv6/ARMv7 package build is still in progress; the separate ARM64 package job is qualification-ref-only and did not run on `product`. Do not claim full package qualification until ARMv6/ARMv7 finishes.
 - [x] Consolidate the Store/Runtime integration into `product`; preserve the closed PR #273 head in branch history and remove the obsolete open-PR stack.
 
 ## P1 — Reduce copying and simplify hot paths
@@ -66,7 +66,7 @@ Last updated: 2026-12-07
 - [x] Build the Smart Detect probe plan once per tick and reuse the outbound-name set; resolve live leaf outbounds with one `/proxies` request per cycle.
 - [x] Move LKG file persistence off Tokio workers while preserving revision-stable promotion semantics.
 - [x] Use Tokio filesystem reads for Telegram snapshot downloads.
-- [x] Complete the remaining full-Store clone audit across API, UBUS, diagnostics and Telegram. API/menu clones are versioned mutation candidates; diagnostics retains config-change rollback snapshots; UBUS retains full-config export and revision-stable mirror-sync snapshots; Telegram route trace still needs fields outside the route-matching projection and LKG promotion serializes the full config. No safe read-only clone removal was found; keep transaction checks intact.
+- [x] Complete the remaining full-Store clone audit across API, UBUS, diagnostics and Telegram. API full snapshots are versioned mutation candidates; diagnostics retains config-change rollback snapshots; UBUS keeps full Store for UCI mutation candidates and explicit full-config export, while background mirror sync uses `mirror_sync_projection`; Telegram route trace still needs fields outside the route-matching projection and LKG promotion serializes the full config. No safe read-only full-Store clone removal remains; keep transaction checks intact.
 - [x] Replace full-Store subscription-selector and service-health CLI snapshots with field-level projections; cover resolver parity and full-vs-projected service-health target parity.
 - [ ] Measure lock wait/hold time before adopting borrow-based serialization or extending lock scopes.
 - [ ] Benchmark CPU, peak RSS and allocation counts on the same target hardware and configuration before claiming speedups.
@@ -75,7 +75,7 @@ Last updated: 2026-12-07
 
 - [x] Re-audit the exact integrated product tree: 647 tracked files / 28,808,977 bytes; 42 Rust, 373 TypeScript/TSX and 82 JavaScript files.
 - [x] Check duplicate blobs, temporary/backup names and tracked build-output directories; no safe file deletion candidate was identified.
-- [x] Integrate the config-plan `startup_projection` and full/projected output parity tests into `product` (`70a7edf`). Qualification run `47699377570` passed 4/4. The remaining qualification ref is stale and has no active run dependency; it is safe to delete, but deletion is unavailable through the current GitHub connection. Do not create another staging ref.
+- [x] Integrate the config-plan `startup_projection` and full/projected output parity tests into `product` (`70a7edf`). Current `product` retains the endpoint projection and full/projected parity tests, extended with config-validation projection parity. The remaining qualification ref's two unique commits are superseded; it is 50 commits behind, has no PR or active run dependency, and is safe to delete. Deletion is unavailable through the current GitHub connection. Do not create another staging ref.
 - [x] Verify PR #286 merged and PR #273's head is preserved in `product` history despite being closed unmerged.
 - [ ] Remove a file only after proving it is not referenced by source, generators, scripts, packaging, CI, docs, tests or downstream consumers.
 
