@@ -43,7 +43,7 @@ describe('connectionWizard Quick Start Presets', () => {
       expect.arrayContaining([
         'gemini.google.com',
         'aistudio.google.com',
-        'antigravity.googleapis.com',
+        'apis.google.com',
         'notebooklm.google.com',
         'firebaseinstallations.googleapis.com',
       ]),
