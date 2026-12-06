@@ -1039,7 +1039,46 @@ fn dispatch_api<'a>(
             Box::pin(handle_store_replacement(stream, state, core, body))
         }
         ("POST", "/api/restore") => Box::pin(handle_restore(stream, state, core, body)),
+        ("GET", "/api/dns/block-stats") => {
+            Box::pin(handle_dns_block_stats(stream, state, core, query))
+        }
         _ => dispatch_other_api_boxed(stream, state, core, method, path, query, body, host_hdr),
+    }
+}
+
+#[inline(never)]
+async fn handle_dns_block_stats(
+    stream: &mut TcpStream,
+    state: &Arc<AppState>,
+    core: &Arc<CoreManager>,
+    query: &str,
+) -> anyhow::Result<()> {
+    #[cfg(not(feature = "adguard-hosts"))]
+    {
+        let _ = (query, state, core);
+        send_requires_full(stream).await
+    }
+    #[cfg(feature = "adguard-hosts")]
+    {
+        let period = query
+            .split('&')
+            .find_map(|kv| kv.strip_prefix("period="))
+            .unwrap_or("24h");
+        match Box::pin(crate::adguard_hosts::query_dns_block_stats_for_state(
+            state, core, period,
+        ))
+        .await
+        {
+            Ok(stats) => {
+                let body =
+                    serde_json::to_value(&stats).unwrap_or_else(|_| json!({ "ok": false }));
+                send_json(stream, 200, &body).await
+            }
+            Err(e) => {
+                send_json(stream, 400, &json!({ "ok": false, "error": e.to_string() }))
+                    .await
+            }
+        }
     }
 }
 
@@ -3121,35 +3160,6 @@ async fn dispatch_other_api(
         ("GET", "/api/agent/v1/snapshot") => {
             let bundle = diagnostics::build_support_bundle_with_core(state, core).await;
             send_json(stream, 200, &bundle).await
-        }
-        ("GET", "/api/dns/block-stats") => {
-            #[cfg(not(feature = "adguard-hosts"))]
-            {
-                let _ = (query, state, core);
-                send_requires_full(stream).await
-            }
-            #[cfg(feature = "adguard-hosts")]
-            {
-                let period = query
-                    .split('&')
-                    .find_map(|kv| kv.strip_prefix("period="))
-                    .unwrap_or("24h");
-                match Box::pin(crate::adguard_hosts::query_dns_block_stats_for_state(
-                    state, core, period,
-                ))
-                .await
-                {
-                    Ok(stats) => {
-                        let body =
-                            serde_json::to_value(&stats).unwrap_or_else(|_| json!({ "ok": false }));
-                        send_json(stream, 200, &body).await
-                    }
-                    Err(e) => {
-                        send_json(stream, 400, &json!({ "ok": false, "error": e.to_string() }))
-                            .await
-                    }
-                }
-            }
         }
         ("POST", "/api/dns/block-stats/clear") => {
             #[cfg(not(feature = "adguard-hosts"))]
