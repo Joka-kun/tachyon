@@ -2647,12 +2647,17 @@ async fn dispatch_other_api(
             send_json(stream, 200, &response).await
         }
         ("POST", "/api/diagnostics/known-good/promote") | ("POST", "/api/lkg/confirm") => {
-            let promote_res = {
-                let d = state.data.read().await;
-                transaction::promote_to_known_good(&state.lkg_path, &d)
-            };
+            // Persist the LKG snapshot on the blocking pool. The Store lock is
+            // released before filesystem I/O so a manual promotion cannot stall
+            // asynchronous API work or hold up concurrent configuration writers.
+            let snapshot = state.data.read().await.clone();
+            let lkg_path = state.lkg_path.clone();
+            let promote_res = tokio::task::spawn_blocking(move || {
+                transaction::promote_to_known_good(&lkg_path, &snapshot)
+            })
+            .await;
             match promote_res {
-                Ok(_) => {
+                Ok(Ok(_)) => {
                     let active_id = {
                         let mut live = state.live.write().await;
                         live.lkg_observing = false;
@@ -2679,8 +2684,16 @@ async fn dispatch_other_api(
                     );
                     send_json(stream, 200, &json!({"ok": true})).await
                 }
-                Err(e) => {
+                Ok(Err(e)) => {
                     send_json(stream, 400, &json!({"ok": false, "error": e.to_string()})).await
+                }
+                Err(e) => {
+                    send_json(
+                        stream,
+                        500,
+                        &json!({"ok": false, "error": format!("LKG snapshot task failed: {e}")}),
+                    )
+                    .await
                 }
             }
         }
