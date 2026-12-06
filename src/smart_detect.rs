@@ -702,6 +702,92 @@ async fn resolve_live_leaf_outbounds(
     resolved
 }
 
+
+#[derive(Debug, Clone)]
+struct SmartDetectProbePair {
+    section_id: String,
+    outbound_tag: String,
+    probe_tag: String,
+}
+
+#[derive(Debug, Clone)]
+struct SmartDetectProbePlan {
+    probe_pairs: Vec<SmartDetectProbePair>,
+    names: Vec<String>,
+}
+
+fn build_smart_detect_probe_plan(
+    targets: &[String],
+    tag_map: &HashMap<String, String>,
+    leaf_map: &HashMap<String, String>,
+) -> anyhow::Result<SmartDetectProbePlan> {
+    let mut probe_pairs = Vec::new();
+    let mut names = vec!["direct".to_string()];
+    let mut seen_names = HashSet::from(["direct".to_string()]);
+
+    for section_id in targets {
+        let Some(outbound_tag) = tag_map.get(section_id) else {
+            continue;
+        };
+        if outbound_tag.is_empty()
+            || is_direct_outbound_tag(outbound_tag)
+            || outbound_tag.eq_ignore_ascii_case("block")
+        {
+            continue;
+        }
+
+        let probe_tag = leaf_map
+            .get(outbound_tag)
+            .cloned()
+            .unwrap_or_else(|| outbound_tag.clone());
+        if is_direct_outbound_tag(&probe_tag) || probe_tag.eq_ignore_ascii_case("block") {
+            continue;
+        }
+
+        if seen_names.insert(probe_tag.clone()) {
+            names.push(probe_tag.clone());
+        }
+        probe_pairs.push(SmartDetectProbePair {
+            section_id: section_id.clone(),
+            outbound_tag: outbound_tag.clone(),
+            probe_tag,
+        });
+    }
+
+    if probe_pairs.is_empty() {
+        anyhow::bail!("Выбранные целевые секции не имеют активного outbound в tachyon-core");
+    }
+
+    Ok(SmartDetectProbePlan { probe_pairs, names })
+}
+
+async fn prepare_smart_detect_probe_plan(
+    data: &RouterStoreData,
+    core: &Arc<CoreManager>,
+) -> anyhow::Result<SmartDetectProbePlan> {
+    let targets = resolve_target_sections(data);
+    if targets.is_empty() {
+        anyhow::bail!("Нет активных прокси-секций для проверки Smart Detect");
+    }
+
+    let tag_map = config_gen::resolve_section_outbound_tags(data);
+    let mut raw_tags = Vec::new();
+    let mut seen_raw_tags = HashSet::new();
+    for section_id in &targets {
+        if let Some(tag) = tag_map.get(section_id)
+            && !tag.is_empty()
+            && !is_direct_outbound_tag(tag)
+            && !tag.eq_ignore_ascii_case("block")
+            && seen_raw_tags.insert(tag.clone())
+        {
+            raw_tags.push(tag.clone());
+        }
+    }
+
+    let leaf_map = resolve_live_leaf_outbounds(core, &raw_tags).await;
+    build_smart_detect_probe_plan(&targets, &tag_map, &leaf_map)
+}
+
 async fn run_delay_batch_probe(
     core: &Arc<CoreManager>,
     domain: &str,
@@ -909,55 +995,27 @@ pub async fn probe_single_domain(
     raw_domain: &str,
     apply: bool,
 ) -> anyhow::Result<SmartDetectProbeOutcome> {
+    let data = {
+        let store = state.data.read().await;
+        store.core_config_projection()
+    };
+    let plan = prepare_smart_detect_probe_plan(&data, core).await?;
+    probe_single_domain_with_plan(state, core, raw_domain, apply, &data, &plan).await
+}
+
+async fn probe_single_domain_with_plan(
+    state: &Arc<AppState>,
+    core: &Arc<CoreManager>,
+    raw_domain: &str,
+    apply: bool,
+    data: &RouterStoreData,
+    plan: &SmartDetectProbePlan,
+) -> anyhow::Result<SmartDetectProbeOutcome> {
     let Some(domain) = normalize_candidate_host(raw_domain) else {
         anyhow::bail!("Некорректное или локальное доменное имя: '{raw_domain}'");
     };
-    let data = state.data.read().await.clone();
-    let targets = resolve_target_sections(&data);
-    if targets.is_empty() {
-        anyhow::bail!("Нет активных прокси-секций для проверки Smart Detect");
-    }
 
-    let tag_map = config_gen::resolve_section_outbound_tags(&data);
-    let mut raw_pairs: Vec<(String, String)> = Vec::new();
-    let mut raw_tags: Vec<String> = Vec::new();
-    for sec_id in &targets {
-        if let Some(tag) = tag_map.get(sec_id)
-            && !tag.is_empty()
-            && !is_direct_outbound_tag(tag)
-            && !tag.eq_ignore_ascii_case("block")
-        {
-            raw_pairs.push((sec_id.clone(), tag.clone()));
-            if !raw_tags.contains(tag) {
-                raw_tags.push(tag.clone());
-            }
-        }
-    }
-    if raw_pairs.is_empty() {
-        anyhow::bail!("Выбранные целевые секции не имеют активного outbound в tachyon-core");
-    }
-
-    let leaf_map = resolve_live_leaf_outbounds(core, &raw_tags).await;
-    let mut probe_pairs: Vec<(String, String, String)> = Vec::new();
-    let mut names = vec!["direct".to_string()];
-    for (sec_id, sec_tag) in raw_pairs {
-        let probe_tag = leaf_map
-            .get(&sec_tag)
-            .cloned()
-            .unwrap_or_else(|| sec_tag.clone());
-        if is_direct_outbound_tag(&probe_tag) || probe_tag.eq_ignore_ascii_case("block") {
-            continue;
-        }
-        probe_pairs.push((sec_id, sec_tag, probe_tag.clone()));
-        if !names.contains(&probe_tag) {
-            names.push(probe_tag);
-        }
-    }
-    if probe_pairs.is_empty() {
-        anyhow::bail!("Выбранные целевые секции не имеют активного outbound в tachyon-core");
-    }
-
-    let batch = run_delay_batch_probe(core, &domain, &names, 5000).await?;
+    let batch = run_delay_batch_probe(core, &domain, &plan.names, 5000).await?;
     let mut direct_ms = delay_from_batch(&batch, "direct");
 
     // Always confirm an apparent direct failure with a second short probe so transient
@@ -975,20 +1033,20 @@ pub async fn probe_single_domain(
     let mut matched_section: Option<String> = None;
     let mut matched_outbound: Option<String> = None;
     let mut proxy_ms: Option<u64> = None;
-    for (sec_id, sec_tag, probe_tag) in &probe_pairs {
-        let ms = delay_from_batch(&batch, probe_tag);
+    for pair in &plan.probe_pairs {
+        let ms = delay_from_batch(&batch, &pair.probe_tag);
         tested_sections.push(json!({
-            "section_id": sec_id,
-            "outbound_tag": sec_tag,
-            "resolved_outbound": probe_tag,
+            "section_id": pair.section_id,
+            "outbound_tag": pair.outbound_tag,
+            "resolved_outbound": pair.probe_tag,
             "ok": ms.is_some(),
             "delay_ms": ms,
         }));
         if matched_section.is_none()
             && let Some(d_ms) = ms
         {
-            matched_section = Some(sec_id.clone());
-            matched_outbound = Some(probe_tag.clone());
+            matched_section = Some(pair.section_id.clone());
+            matched_outbound = Some(pair.probe_tag.clone());
             proxy_ms = Some(d_ms);
         }
     }
@@ -1002,8 +1060,8 @@ pub async fn probe_single_domain(
     if direct_ms.is_none() && matched_section.is_some() && saved_rule != domain {
         // Never expand a failing subdomain (e.g. a dead tracker host) onto a root domain
         // that is either directly reachable itself or covered by an exclusion list.
-        let expanded_excluded = is_domain_excluded_or_routed(&saved_rule, &data)
-            || domain_matches_exclusion_trs_lists(core, &saved_rule, &data).await;
+        let expanded_excluded = is_domain_excluded_or_routed(&saved_rule, data)
+            || domain_matches_exclusion_trs_lists(core, &saved_rule, data).await;
         if expanded_excluded {
             saved_rule = domain.clone();
         } else if let Ok(root_probe) =
@@ -1014,14 +1072,14 @@ pub async fn probe_single_domain(
         }
     }
 
-    let exclude_reason = if let Some(reason) = explain_domain_exclusion(&domain, &data) {
+    let exclude_reason = if let Some(reason) = explain_domain_exclusion(&domain, data) {
         Some(reason)
-    } else if let Some(reason) = explain_domain_exclusion(&saved_rule, &data) {
+    } else if let Some(reason) = explain_domain_exclusion(&saved_rule, data) {
         Some(reason)
-    } else if let Some(reason) = explain_exclusion_trs_match(core, &domain, &data).await {
+    } else if let Some(reason) = explain_exclusion_trs_match(core, &domain, data).await {
         Some(reason)
     } else if saved_rule != domain {
-        explain_exclusion_trs_match(core, &saved_rule, &data).await
+        explain_exclusion_trs_match(core, &saved_rule, data).await
     } else {
         None
     };
@@ -1399,6 +1457,19 @@ pub async fn run_smart_detect_tick(state: &Arc<AppState>, core: &Arc<CoreManager
     }
     let mut pending_batch: Vec<PendingDetect> = Vec::new();
 
+    let probe_data = if ready_to_probe.is_empty() {
+        None
+    } else {
+        Some({
+            let store = state.data.read().await;
+            store.core_config_projection()
+        })
+    };
+    let probe_plan = match probe_data.as_ref() {
+        Some(data) => Some(prepare_smart_detect_probe_plan(data, core).await),
+        None => None,
+    };
+
     for host in ready_to_probe {
         if domain_matches_exclusion_trs_lists(core, &host, &data_snap).await {
             let mut rt = runtime_state().write().await;
@@ -1406,7 +1477,14 @@ pub async fn run_smart_detect_tick(state: &Arc<AppState>, core: &Arc<CoreManager
             rt.cooldowns.insert(host, unix_now_secs());
             continue;
         }
-        match Box::pin(probe_single_domain(state, core, &host, false)).await {
+        let probe_result = match (&probe_data, &probe_plan) {
+            (Some(data), Some(Ok(plan))) => {
+                probe_single_domain_with_plan(state, core, &host, false, data, plan).await
+            }
+            (Some(_), Some(Err(err))) => Err(anyhow::anyhow!("{err:#}")),
+            _ => continue,
+        };
+        match probe_result {
             Ok(outcome) => {
                 if outcome.verdict == "proxy_confirmed"
                     && let Some(ref sec_id) = outcome.matched_section
@@ -1531,6 +1609,25 @@ mod tests {
             outbound_source_refs: source_refs.iter().map(|s| s.to_string()).collect(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn smart_detect_probe_plan_deduplicates_outbound_checks() {
+        let targets = vec!["main".to_string(), "backup".to_string()];
+        let tag_map = HashMap::from([
+            ("main".to_string(), "proxy-a".to_string()),
+            ("backup".to_string(), "proxy-a".to_string()),
+        ]);
+        let leaf_map = HashMap::from([("proxy-a".to_string(), "node-a".to_string())]);
+
+        let plan = build_smart_detect_probe_plan(&targets, &tag_map, &leaf_map)
+            .expect("build probe plan");
+
+        assert_eq!(plan.names, vec!["direct".to_string(), "node-a".to_string()]);
+        assert_eq!(plan.probe_pairs.len(), 2);
+        assert_eq!(plan.probe_pairs[0].section_id, "main");
+        assert_eq!(plan.probe_pairs[1].section_id, "backup");
+        assert!(plan.probe_pairs.iter().all(|pair| pair.probe_tag == "node-a"));
     }
 
     #[tokio::test]
