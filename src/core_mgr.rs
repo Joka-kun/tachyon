@@ -5074,7 +5074,10 @@ impl CoreManager {
         target_url: &str,
         timeout_ms: u64,
     ) -> HashMap<String, Option<u64>> {
-        let mut delays: HashMap<String, Option<u64>> = HashMap::new();
+        let mut delays: HashMap<String, Option<u64>> = HashMap::with_capacity(targets.len());
+        if targets.is_empty() {
+            return delays;
+        }
         let eff_timeout = timeout_ms.clamp(1000, 10_000);
         let encoded_url = crate::store::url_encode_component(target_url);
 
