@@ -25202,10 +25202,7 @@ mod cli_component_projection_tests {
         assert!(health.outbound_groups.is_empty());
         assert!(health.outbound_sources[0].password.is_empty());
         assert!(health.outbound_sources[0].cached_nodes.is_empty());
-        assert_eq!(
-            health.settings.fakeip_enabled,
-            projection_default_fakeip
-        );
+        assert_eq!(health.settings.fakeip_enabled, projection_default_fakeip);
         assert_ne!(
             health.settings.fakeip_enabled,
             store.settings.fakeip_enabled
