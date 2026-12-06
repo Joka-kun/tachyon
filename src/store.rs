@@ -4082,6 +4082,18 @@ impl RouterStoreData {
         projection
     }
 
+    /// Detached inputs required by the JSON two-mode route tracer.
+    ///
+    /// The analyzer reads only conditions, sections and balancer labels. Avoid
+    /// cloning unrelated settings, subscriptions, server state and telemetry.
+    pub(crate) fn trace_rules_projection(&self) -> Self {
+        let mut projection = Self::empty_base();
+        projection.sections.clone_from(&self.sections);
+        projection.conditions.clone_from(&self.conditions);
+        projection.balancers.clone_from(&self.balancers);
+        projection
+    }
+
     fn base_with_settings(settings: GlobalSettings) -> Self {
         Self {
             settings,
