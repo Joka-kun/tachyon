@@ -16733,9 +16733,7 @@ async fn sync_uci_to_rust_store_inner(
 
 // Compare only fields that the UCI importer and its migration passes can mutate.
 // device_registry is intentionally excluded: import_from_json_sections never touches it.
-fn uci_import_comparison_value(
-    store: &crate::store::RouterStoreData,
-) -> Option<Value> {
+fn uci_import_comparison_value(store: &crate::store::RouterStoreData) -> Option<Value> {
     serde_json::to_value((
         &store.settings,
         &store.sections,
