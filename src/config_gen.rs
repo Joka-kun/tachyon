@@ -462,8 +462,8 @@ fn split_mieru_host_optional_port(hp: &str) -> Option<(String, Option<u16>)> {
     Some((trimmed.to_string(), None))
 }
 
-fn first_port_from_specs(specs: &[String]) -> Option<u16> {
-    specs.iter().find_map(|spec| {
+fn first_port_from_specs<'a>(mut specs: impl Iterator<Item = &'a str>) -> Option<u16> {
+    specs.find_map(|spec| {
         let first = spec.split(['-', ':']).next()?.trim();
         first.parse::<u16>().ok().filter(|&p| p >= 1)
     })
@@ -621,7 +621,7 @@ fn build_mieru_parsed_node(
     }
 
     let summary_port = single_port
-        .or_else(|| first_port_from_specs(&port_ranges))
+        .or_else(|| first_port_from_specs(port_ranges.iter().map(String::as_str)))
         .unwrap_or(0);
     let out_val = Value::Object(obj);
     let raw_uri = if full_uri.is_empty() {
@@ -3814,12 +3814,8 @@ where
             if server_port == 0
                 && let Some(arr) = item.get("server_ports").and_then(Value::as_array)
             {
-                let specs: Vec<String> = arr
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_string)
-                    .collect();
-                server_port = first_port_from_specs(&specs).unwrap_or(0);
+                server_port =
+                    first_port_from_specs(arr.iter().filter_map(Value::as_str)).unwrap_or(0);
             }
             nodes.push(ParsedProxyNode {
                 tag,
@@ -18131,6 +18127,38 @@ mod bug005_config_gen_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn json_port_ranges_preserve_first_valid_port_and_explicit_port() {
+        let items = [
+            json!({
+                "type": "mieru",
+                "server_ports": [null, 123, "invalid", "0-10", "65536", " 443:445 ", "8443"]
+            }),
+            json!({
+                "type": "mieru",
+                "server_port": 8443,
+                "server_ports": ["443-445"]
+            }),
+            json!({
+                "type": "mieru",
+                "server_ports": ["", "0", "invalid"]
+            }),
+        ];
+        let nodes = normalize_singbox_json_outbounds(&items);
+        assert_eq!(
+            nodes.iter().map(|node| node.server_port).collect::<Vec<_>>(),
+            vec![443, 8443, 0]
+        );
+        assert_eq!(
+            nodes[0].outbound_json["server_ports"],
+            items[0]["server_ports"]
+        );
+        assert_eq!(
+            first_port_from_specs(["bad", "2012-2022"].into_iter()),
+            Some(2012)
+        );
+    }
 
     #[test]
     fn dns_remote_group_mode_respects_dns_upstream_mode_setting() {
