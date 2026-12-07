@@ -281,3 +281,8 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - Apply the same capability rules to outbound JSON, inbound endpoint JSON, server WireGuard .conf and share URI serialization.
 - A server with v3.1 fields but no Jc still emits the AWG block; a v2.0 server must omit all v3-only fields.
 - Regression coverage includes v2.0, v3.0, v3.1, legacy unspecified version and inbound server serialization.
+## Config generator module boundary — 2026-12-07
+
+- Move Tailscale endpoint parameter extraction, endpoint JSON generation and imported-endpoint normalization into src/config_gen/tailscale.rs.
+- Keep the existing parent-module API through narrow pub(super) re-exports; tests and call sites remain stable.
+- This is a behavior-preserving boundary extraction. No Tachyon Core source, schema or runtime engine changes.
