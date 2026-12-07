@@ -2532,28 +2532,28 @@ mod tests {
 
         assert_eq!(
             explain_exclusion_trs_match_with_rt(&core, "ru-bank.example", &data_snap, &rt_lock,)
-            .await
-            .as_deref(),
+                .await
+                .as_deref(),
             Some("excluded_trs:russia_outside")
         );
         assert_eq!(spawn_count(), 1);
         assert_eq!(
             explain_exclusion_trs_match_with_rt(&core, "ru-bank.example", &data_snap, &rt_lock,)
-            .await
-            .as_deref(),
+                .await
+                .as_deref(),
             Some("excluded_trs:russia_outside")
         );
         assert_eq!(spawn_count(), 1);
 
         assert_eq!(
             explain_exclusion_trs_match_with_rt(&core, "other.example", &data_snap, &rt_lock,)
-            .await,
+                .await,
             None
         );
         assert_eq!(spawn_count(), 2);
         assert_eq!(
             explain_exclusion_trs_match_with_rt(&core, "other.example", &data_snap, &rt_lock,)
-            .await,
+                .await,
             None
         );
         assert_eq!(spawn_count(), 2);
@@ -2562,8 +2562,8 @@ mod tests {
         std::fs::write(&trs_path, "ru-bank.example\nother.example\n").unwrap();
         assert_eq!(
             explain_exclusion_trs_match_with_rt(&core, "other.example", &data_snap, &rt_lock,)
-            .await
-            .as_deref(),
+                .await
+                .as_deref(),
             Some("excluded_trs:russia_outside")
         );
         assert_eq!(spawn_count(), 3);
