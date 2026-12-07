@@ -13628,12 +13628,8 @@ mod subscription_memory_update_tests {
         std::fs::set_permissions(&script, permissions).unwrap();
 
         let cfg_path = dir.join("config.json");
-        let result = CoreManager::spawn_and_verify_core(
-            script.to_str().unwrap(),
-            &cfg_path,
-            0,
-        )
-        .await;
+        let result =
+            CoreManager::spawn_and_verify_core(script.to_str().unwrap(), &cfg_path, 0).await;
         match result {
             Err(err) => assert!(err.contains("exited immediately"), "{err}"),
             Ok(mut child) => {
@@ -13645,6 +13641,4 @@ mod subscription_memory_update_tests {
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
-
-
 }
