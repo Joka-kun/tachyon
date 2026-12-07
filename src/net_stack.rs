@@ -773,6 +773,7 @@ fn collect_community_subnet_tokens_for_selective(
     }
 }
 
+#[cfg(test)]
 pub(crate) fn collect_selective_tproxy_targets(store: &RouterStoreData) -> SelectiveTproxyTargets {
     collect_selective_tproxy_targets_with_ipv6(store, true)
 }
@@ -8052,6 +8053,7 @@ pub async fn check_nft_table_active() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::RoutingSection;
 
     #[test]
     fn startup_projection_preserves_compiled_network_outputs() {
