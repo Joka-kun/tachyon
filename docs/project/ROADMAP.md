@@ -5,7 +5,7 @@ Last updated: 2026-12-07
 ## Current baseline
 
 - Repository: `Joka-kun/tachyon`; active working branch: `product`.
-- Latest source baseline: `6c460e13db9ce3ab95929a9f56a727dc1c0cadf5`. Server inbound endpoint generation is isolated in `src/config_gen/server_inbounds.rs` behind the existing `server-inbounds` feature; XHTTP transport parsing, normalization and sanitization are isolated in `src/config_gen/xhttp.rs`; the LuCI shell/translation/static-asset block remains in `src/ubus_bridge/ui.rs`; UBUS filesystem/command handlers remain in `src/ubus_bridge/files.rs` with one directory scan; Tailscale endpoint generation/import remains in `src/config_gen/tailscale.rs`; merged-subscription generation avoids cloning the full `OutboundSource` and cloning its node vector twice; Full and Safe Minimal honor `dns_upstream_mode`; empty subscription saves preserve the last successful-update timestamp; AWG 2.0/3.0/3.1 fields are version-gated; REST route metadata is bundled in `ApiRequest`. Amnezia/Xray normalization borrows outbound arrays and source text where no transformation is required; FPTN token handling is isolated in `src/config_gen/fptn.rs`; section preview reuses the canonical telemetry normalizer after removal of its 324-line duplicate fallback (`f233038`, `4327f7d`, `58c5a44`, `37ad9a5`, `6c460e1`). Exact-source CI [47852558263](https://github.com/Joka-kun/tachyon/actions/runs/47852558263) is pending on this source baseline.
+- Latest source baseline: `e6bc71d320f42be1ad3fdf79c5bcf7eb1fad73dc`. Desync argument parsing, UDP helpers and outbound generation are isolated in `src/config_gen/desync.rs`; Amnezia, FPTN, server-inbound, XHTTP and Tailscale logic remain in focused modules. Amnezia/Xray and FPTN paths borrow existing JSON/source data instead of cloning whole subtrees; section preview reuses the shared telemetry normalizer. UBUS UI/files, Store transaction, DNS, AWG and REST dispatch improvements remain. Exact-source CI [47853463395](https://github.com/Joka-kun/tachyon/actions/runs/47853463395) is running on workflow-fix successor `8dea725` (same source baseline); generated frontend assets were synced in `09a4ae3`.
 - Fork package version remains `2.0.0`. The latest reviewed upstream baseline is `v2.0.1-rc.15` at `57f3d38ac021db2b8a62de2cfe7f79d35ce66950`, the current upstream default branch `main` (no upstream `2.0` branch). Selected RC14 stack-safety and OpenVPN UCI-import changes are backported; do not bump the package version or merge upstream blindly.
 - Git ancestry against upstream `main`: `product` is 1042 commits ahead and 104 behind; merge base `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`. These are graph counts, not a recommendation to merge; only selectively backport relevant fixes.
 - Branches: `main`, `product`, and `qualification/product-upstream-config-plan-projection-20261206`. Open PRs: **0**. No new branches or PRs were created.
@@ -63,8 +63,8 @@ Last updated: 2026-12-07
 
 ## Current CI qualification
 
-- Current product source baseline: `6c460e13db9ce3ab95929a9f56a727dc1c0cadf5`. Exact-source workflow [47852558263](https://github.com/Joka-kun/tachyon/actions/runs/47852558263) is pending on this baseline. The older run [47848418823](https://github.com/Joka-kun/tachyon/actions/runs/47848418823) covers `b4091cc` only and cannot qualify the current source tree.
-- Do not claim the current tree qualified until workflow `47852558263` completes successfully on this source or a documentation-only successor.
+- Current product source baseline: `e6bc71d320f42be1ad3fdf79c5bcf7eb1fad73dc`. Exact-source workflow [47853463395](https://github.com/Joka-kun/tachyon/actions/runs/47853463395) is running on `8dea725`, which adds a safe fetch/rebase/retry path for generated frontend assets without changing the source tree. Generated assets were synced by `09a4ae3`.
+- Do not claim the current tree qualified until workflow `47853463395` completes successfully. The earlier run `47852558263` failed while publishing generated frontend assets after a concurrent branch update; its Rust and ARM64 jobs were skipped. The new workflow retry fix is under qualification.
 - The earlier source baseline `3341d3e` passed all 4 jobs, including ARM64 package qualification. This result does not qualify the later Tailscale, UBUS filesystem or REST dispatch changes.
 - CI does not replace same-device runtime benchmarking for throughput, latency, CPU, peak RSS or allocation claims.
 - No release, package promotion, installation or deployment was performed.
@@ -83,6 +83,7 @@ Last updated: 2026-12-07
 
 ## P1 — Performance and architecture
 - [x] Extract FPTN token normalization, decoding, outbound expansion and server-IP discovery into `src/config_gen/fptn.rs`; retain the parent-module API and cover preferred-server ordering (`58c5a44`, `37ad9a5`).
+- [x] Extract Desync argument parsing, UDP option normalization, per-source/section outbound generation and settings application into `src/config_gen/desync.rs`; retain the parent-module compatibility surface (`e6bc71d`).
 - [x] Borrow Amnezia/Xray outbound arrays and source text where possible, using owned strings only for transformed VPN blocks (`4327f7d`, `6c460e1`).
 - [x] Gate test-only imports behind the matching feature/test conditions after module extraction (`69d72e3`).
 - [x] Remove the duplicate section-preview telemetry fallback parser (324 lines) and reuse canonical `main.stripDynamicServerTelemetry` from `src/helpers/serverFilterName.ts`; preserve local filter-list comparison (`f233038`).
@@ -107,7 +108,7 @@ Last updated: 2026-12-07
 
 ## P2 — Hygiene and branch consolidation
 
-- [x] Scan the exact `product` tree at `a0d15ee`: 648 tracked blobs, 28,915,756 bytes; 0 duplicate blob groups, no suspicious temporary/backup/old/scratch paths and no tracked build-output directories. No additional safe file deletion candidate was established.
+- [x] Scan the exact product tree at `09a4ae3`: 651 tracked blobs, 28,912,419 bytes; 0 duplicate blob groups, no suspicious temporary/backup/old/scratch paths and no tracked build-output directories. No additional safe file deletion candidate was established.
 - [x] Verify there are no open PRs.
 - [x] Consolidate ARM64 qualification onto `product`; the old qualification ref is inert and has no CI dependency.
 - [x] Run the exact-tree deletion gate across source, generators, scripts, packaging, CI, docs, tests and downstream consumers. Remove the stale `docs/project/tasks/WORKER_CYCLE_2_20261205.md` snapshot: it was not referenced by current Roadmap/Engineering Notes, build scripts or CI and duplicated the live project-status source. No runtime source or test files were deleted.

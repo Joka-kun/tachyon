@@ -323,3 +323,10 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - `expand_fptn_token_outbounds` borrows server objects from the decoded payload rather than deep-cloning each JSON object. Capture the server count before consuming the iterator; preserve duplicate-tag suffixing and stable preferred-server ordering.
 - Match preferred names/hosts with `eq_ignore_ascii_case` to avoid temporary lowercase allocations during sorting. Regression coverage verifies case-insensitive matching and stable order for non-preferred servers.
 - Treat this as a source-level allocation reduction, not a measured runtime speedup. Do not claim throughput, latency, CPU or RSS percentages without same-device OpenWrt measurements. Tachyon Core source and schema remain unchanged.
+
+## Desync module boundary — 2026-12-07
+
+- `src/config_gen/desync.rs` owns Desync argument parsing, split-position normalization, UDP option insertion, GT UDP profiles, outbound JSON construction and global Desync settings application.
+- Keep the parent `config_gen.rs` API narrow: retain the public `parse_desync_args_to_outbound` re-export and crate-scoped UDP field helpers; source/section builders remain internal to the parent module.
+- Preserve the existing JSON contract for presets, explicit modes, sandbox routing marks, GT1–GT4 UDP defaults and source-versus-section defaults. Keep the existing Core-facing schema unchanged.
+- This is a behavior-preserving module extraction; do not infer a runtime performance gain without same-device OpenWrt measurements.
