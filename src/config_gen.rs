@@ -3803,10 +3803,13 @@ fn build_source_outbounds_inner(
                 obj.insert("persistent_keepalive_interval".into(), ka_val);
             }
 
+            let ver = src.awg_version.trim();
+            let allow_v3 = ver == "3.0" || ver == "3.1" || ver.is_empty();
+            let allow_v31 = ver == "3.1" || ver.is_empty();
             let hpk = src.awg_header_protection_key.trim();
-            let has_hpk = is_valid_non_zero_awg_hpk(hpk);
+            let has_hpk = allow_v3 && is_valid_non_zero_awg_hpk(hpk);
             let has_awg = src.source_type.eq_ignore_ascii_case("awg")
-                || !src.awg_version.trim().is_empty()
+                || !ver.is_empty()
                 || src.awg_jc > 0
                 || src.awg_jmin > 0
                 || src.awg_jmax > 0
@@ -3816,9 +3819,8 @@ fn build_source_outbounds_inner(
                 || src.awg_s4 > 0
                 || src.awg_itime > 0
                 || has_hpk
-                || !src.awg_content_padding_addition.trim().is_empty()
-                || src.awg_random_trailers
-                || src.awg_disable_cookies
+                || (allow_v3 && !src.awg_content_padding_addition.trim().is_empty())
+                || (allow_v31 && (src.awg_random_trailers || src.awg_disable_cookies))
                 || [&src.awg_h1, &src.awg_h2, &src.awg_h3, &src.awg_h4]
                     .iter()
                     .any(|s| !s.trim().is_empty() && s.trim() != "0")
@@ -3831,14 +3833,19 @@ fn build_source_outbounds_inner(
                     &src.awg_j1,
                     &src.awg_j2,
                     &src.awg_j3,
-                    &src.awg_rekey_after_time,
-                    &src.awg_rekey_timeout,
-                    &src.awg_reject_after_time,
-                    &src.awg_keepalive_timeout,
-                    &src.awg_max_handshake_attempts,
                 ]
                 .iter()
-                .any(|s| !s.trim().is_empty() && s.trim() != "0");
+                .any(|s| !s.trim().is_empty() && s.trim() != "0")
+                || (allow_v31
+                    && [
+                        &src.awg_rekey_after_time,
+                        &src.awg_rekey_timeout,
+                        &src.awg_reject_after_time,
+                        &src.awg_keepalive_timeout,
+                        &src.awg_max_handshake_attempts,
+                    ]
+                    .iter()
+                    .any(|s| !s.trim().is_empty() && s.trim() != "0"));
 
             if has_awg {
                 let (eff_jmin, eff_jmax) = normalize_awg_jmin_jmax(src.awg_jmin, src.awg_jmax);
@@ -3901,35 +3908,39 @@ fn build_source_outbounds_inner(
                 if src.awg_itime > 0 {
                     obj.insert("itime".into(), json!(src.awg_itime));
                 }
-                if has_hpk {
-                    obj.insert("header_protection_key".into(), json!(hpk));
-                }
-                let cpa = src.awg_content_padding_addition.trim();
-                if !cpa.is_empty()
-                    && cpa != "0"
-                    && let Some(val) = parse_awg_int_or_range(cpa)
-                {
-                    obj.insert("content_padding_addition".into(), val);
-                }
-                if src.awg_random_trailers {
-                    obj.insert("random_trailers".into(), json!(true));
-                }
-                if src.awg_disable_cookies {
-                    obj.insert("disable_cookies".into(), json!(true));
-                }
-                for (r_key, r_raw) in [
-                    ("rekey_after_time", &src.awg_rekey_after_time),
-                    ("rekey_timeout", &src.awg_rekey_timeout),
-                    ("reject_after_time", &src.awg_reject_after_time),
-                    ("keepalive_timeout", &src.awg_keepalive_timeout),
-                    ("max_handshake_attempts", &src.awg_max_handshake_attempts),
-                ] {
-                    let trimmed = r_raw.trim();
-                    if !trimmed.is_empty()
-                        && trimmed != "0"
-                        && let Some(val) = parse_awg_int_or_range(trimmed)
+                if allow_v3 {
+                    if has_hpk {
+                        obj.insert("header_protection_key".into(), json!(hpk));
+                    }
+                    let cpa = src.awg_content_padding_addition.trim();
+                    if !cpa.is_empty()
+                        && cpa != "0"
+                        && let Some(val) = parse_awg_int_or_range(cpa)
                     {
-                        obj.insert(r_key.into(), val);
+                        obj.insert("content_padding_addition".into(), val);
+                    }
+                }
+                if allow_v31 {
+                    if src.awg_random_trailers {
+                        obj.insert("random_trailers".into(), json!(true));
+                    }
+                    if src.awg_disable_cookies {
+                        obj.insert("disable_cookies".into(), json!(true));
+                    }
+                    for (r_key, r_raw) in [
+                        ("rekey_after_time", &src.awg_rekey_after_time),
+                        ("rekey_timeout", &src.awg_rekey_timeout),
+                        ("reject_after_time", &src.awg_reject_after_time),
+                        ("keepalive_timeout", &src.awg_keepalive_timeout),
+                        ("max_handshake_attempts", &src.awg_max_handshake_attempts),
+                    ] {
+                        let trimmed = r_raw.trim();
+                        if !trimmed.is_empty()
+                            && trimmed != "0"
+                            && let Some(val) = parse_awg_int_or_range(trimmed)
+                        {
+                            obj.insert(r_key.into(), val);
+                        }
                     }
                 }
             }
@@ -22412,14 +22423,14 @@ fn build_endpoint_server(srv: &InboundServer) -> Option<Value> {
                 {
                     ep["content_padding_addition"] = val;
                 }
+            }
+            if allow_v31 {
                 if srv.awg_random_trailers {
                     ep["random_trailers"] = json!(true);
                 }
                 if srv.awg_disable_cookies {
                     ep["disable_cookies"] = json!(true);
                 }
-            }
-            if allow_v31 {
                 for (r_key, r_raw) in [
                     ("rekey_after_time", &srv.awg_rekey_after_time),
                     ("rekey_timeout", &srv.awg_rekey_timeout),
@@ -23461,7 +23472,7 @@ pub fn build_server_share_uri(srv: &InboundServer, host_override: Option<&str>) 
             let allow_v3 = ver == "3.0" || ver == "3.1" || ver.is_empty();
             let allow_v31 = ver == "3.1" || ver.is_empty();
             let hpk = srv.awg_header_protection_key.trim();
-            let has_hpk = allow_v3 && !hpk.is_empty();
+            let has_hpk = allow_v3 && is_valid_non_zero_awg_hpk(hpk);
             let bump_s = |val: u16| if has_hpk && val < 12 { 20 } else { val };
 
             let mut extra = String::new();
@@ -23498,14 +23509,14 @@ pub fn build_server_share_uri(srv: &InboundServer, host_override: Option<&str>) 
                 if !cpa.is_empty() && cpa != "0" {
                     extra.push_str(&format!("&content_padding_addition={cpa}"));
                 }
+            }
+            if allow_v31 {
                 if srv.awg_random_trailers {
                     extra.push_str("&random_trailers=1");
                 }
                 if srv.awg_disable_cookies {
                     extra.push_str("&disable_cookies=1");
                 }
-            }
-            if allow_v31 {
                 for (k, v) in [
                     ("rekey_after_time", &srv.awg_rekey_after_time),
                     ("rekey_timeout", &srv.awg_rekey_timeout),
@@ -23613,31 +23624,88 @@ pub fn build_server_wg_conf(srv: &InboundServer, host_override: Option<&str>) ->
         ),
         format!("MTU = {}", srv.awg_mtu.max(1280)),
     ];
-    if srv.protocol == "awg" && srv.awg_jc > 0 {
-        let ver = srv.awg_version.trim();
-        let allow_v3 = ver == "3.0" || ver == "3.1" || ver.is_empty();
-        let allow_v31 = ver == "3.1" || ver.is_empty();
-        let hpk = srv.awg_header_protection_key.trim();
-        let has_hpk = allow_v3 && !hpk.is_empty();
+    let ver = srv.awg_version.trim();
+    let allow_v3 = ver == "3.0" || ver == "3.1" || ver.is_empty();
+    let allow_v31 = ver == "3.1" || ver.is_empty();
+    let hpk = srv.awg_header_protection_key.trim();
+    let has_hpk = allow_v3 && is_valid_non_zero_awg_hpk(hpk);
+    let cpa = srv.awg_content_padding_addition.trim();
+    let has_cpa = allow_v3 && !cpa.is_empty() && cpa != "0";
+    let has_v31_timers = allow_v31
+        && [
+            &srv.awg_rekey_after_time,
+            &srv.awg_rekey_timeout,
+            &srv.awg_reject_after_time,
+            &srv.awg_keepalive_timeout,
+            &srv.awg_max_handshake_attempts,
+        ]
+        .iter()
+        .any(|s| !s.trim().is_empty() && s.trim() != "0");
+    let has_tags = [
+        &srv.awg_i1,
+        &srv.awg_i2,
+        &srv.awg_i3,
+        &srv.awg_i4,
+        &srv.awg_i5,
+        &srv.awg_j1,
+        &srv.awg_j2,
+        &srv.awg_j3,
+    ]
+    .iter()
+    .any(|s| !s.trim().is_empty());
+    let has_awg_block = srv.awg_jc > 0
+        || srv.awg_jmin > 0
+        || srv.awg_jmax > 0
+        || srv.awg_s1 > 0
+        || srv.awg_s2 > 0
+        || srv.awg_s3 > 0
+        || srv.awg_s4 > 0
+        || srv.awg_h1 > 0
+        || srv.awg_h2 > 0
+        || srv.awg_h3 > 0
+        || srv.awg_h4 > 0
+        || srv.awg_itime > 0
+        || has_tags
+        || has_hpk
+        || has_cpa
+        || (allow_v31 && (srv.awg_random_trailers || srv.awg_disable_cookies))
+        || has_v31_timers;
+    if srv.protocol == "awg" && has_awg_block {
         let bump_s = |val: u16| if has_hpk && val < 12 { 20 } else { val };
 
-        lines.push(format!("Jc = {}", srv.awg_jc));
-        lines.push(format!("Jmin = {}", srv.awg_jmin));
-        lines.push(format!("Jmax = {}", srv.awg_jmax));
-        lines.push(format!("S1 = {}", bump_s(srv.awg_s1)));
-        lines.push(format!("S2 = {}", bump_s(srv.awg_s2)));
+        if srv.awg_jc > 0 || srv.awg_jmin > 0 || srv.awg_jmax > 0 {
+            lines.push(format!("Jc = {}", srv.awg_jc));
+            lines.push(format!("Jmin = {}", srv.awg_jmin));
+            lines.push(format!("Jmax = {}", srv.awg_jmax));
+        }
+        let s1_eff = bump_s(srv.awg_s1);
+        let s2_eff = bump_s(srv.awg_s2);
         let s3_eff = bump_s(srv.awg_s3);
         let s4_eff = bump_s(srv.awg_s4);
+        if s1_eff > 0 || srv.awg_jc > 0 {
+            lines.push(format!("S1 = {s1_eff}"));
+        }
+        if s2_eff > 0 || srv.awg_jc > 0 {
+            lines.push(format!("S2 = {s2_eff}"));
+        }
         if s3_eff > 0 {
             lines.push(format!("S3 = {s3_eff}"));
         }
         if s4_eff > 0 {
             lines.push(format!("S4 = {s4_eff}"));
         }
-        lines.push(format!("H1 = {}", srv.awg_h1));
-        lines.push(format!("H2 = {}", srv.awg_h2));
-        lines.push(format!("H3 = {}", srv.awg_h3));
-        lines.push(format!("H4 = {}", srv.awg_h4));
+        if srv.awg_h1 > 0 || srv.awg_jc > 0 {
+            lines.push(format!("H1 = {}", srv.awg_h1));
+        }
+        if srv.awg_h2 > 0 || srv.awg_jc > 0 {
+            lines.push(format!("H2 = {}", srv.awg_h2));
+        }
+        if srv.awg_h3 > 0 || srv.awg_jc > 0 {
+            lines.push(format!("H3 = {}", srv.awg_h3));
+        }
+        if srv.awg_h4 > 0 || srv.awg_jc > 0 {
+            lines.push(format!("H4 = {}", srv.awg_h4));
+        }
         for (k, v) in [
             ("I1", &srv.awg_i1),
             ("I2", &srv.awg_i2),
@@ -23659,12 +23727,17 @@ pub fn build_server_wg_conf(srv: &InboundServer, host_override: Option<&str>) ->
             if has_hpk {
                 lines.push(format!("HeaderProtectionKey = {hpk}"));
             }
-            let cpa = srv.awg_content_padding_addition.trim();
-            if !cpa.is_empty() && cpa != "0" {
+            if has_cpa {
                 lines.push(format!("ContentPaddingAddition = {cpa}"));
             }
         }
         if allow_v31 {
+            if srv.awg_random_trailers {
+                lines.push("RandomTrailers = 1".to_string());
+            }
+            if srv.awg_disable_cookies {
+                lines.push("DisableCookies = 1".to_string());
+            }
             for (conf_key, raw) in [
                 ("RekeyAfterTime", &srv.awg_rekey_after_time),
                 ("RekeyTimeout", &srv.awg_rekey_timeout),
@@ -36823,5 +36896,172 @@ mod reserved_outbound_tag_tests {
             .find(|(tag, _, _)| tag == "relay-via-block")
             .expect("block relay node must remain present");
         assert_eq!(block_relay.1["detour"], "block-1");
+    }
+}
+
+
+#[cfg(test)]
+mod awg_version_gating_tests {
+    use super::*;
+
+    fn make_awg_source(ver: &str, hpk: &str) -> OutboundSource {
+        OutboundSource {
+            id: format!("src_v_{ver}"),
+            enabled: true,
+            source_type: "awg".to_string(),
+            wg_endpoint: "198.51.100.44:51820".to_string(),
+            wg_private_key: "cGFzc3dvcmRwYXNzd29yZHBhc3N3b3JkcGFzc3dvcmQ=".to_string(),
+            wg_peer_public_key: "QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI=".to_string(),
+            wg_local_address: "10.8.0.2/32".to_string(),
+            awg_version: ver.to_string(),
+            awg_jc: 4,
+            awg_jmin: 16,
+            awg_jmax: 64,
+            awg_s1: 4,
+            awg_s2: 8,
+            awg_h1: "10".to_string(),
+            awg_h2: "20".to_string(),
+            awg_h3: "30".to_string(),
+            awg_h4: "40".to_string(),
+            awg_i1: "<b 0x1122>".to_string(),
+            awg_header_protection_key: hpk.to_string(),
+            awg_content_padding_addition: "10-100".to_string(),
+            awg_random_trailers: true,
+            awg_disable_cookies: true,
+            awg_rekey_after_time: "100-120".to_string(),
+            awg_rekey_timeout: "3-7".to_string(),
+            awg_reject_after_time: "150-180".to_string(),
+            awg_keepalive_timeout: "5-15".to_string(),
+            awg_max_handshake_attempts: "15-20".to_string(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn outbound_awg_fields_follow_version_capabilities() {
+        let hpk = "QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE=";
+        let (_, v2, _) = build_source_outbounds(&make_awg_source("2.0", hpk))
+            .into_iter()
+            .next()
+            .unwrap();
+        assert_eq!(v2["jc"], json!(4));
+        assert_eq!(v2["s1"], json!(4));
+        assert_eq!(v2["s2"], json!(8));
+        assert_eq!(v2["i1"], json!("<b 0x1122>"));
+        for key in [
+            "header_protection_key",
+            "content_padding_addition",
+            "random_trailers",
+            "disable_cookies",
+            "rekey_after_time",
+        ] {
+            assert!(v2.get(key).is_none(), "v2.0 must not emit {key}");
+        }
+
+        let (_, v30, _) = build_source_outbounds(&make_awg_source("3.0", hpk))
+            .into_iter()
+            .next()
+            .unwrap();
+        assert_eq!(v30["s1"], json!(20));
+        assert_eq!(v30["header_protection_key"], json!(hpk));
+        assert_eq!(v30["content_padding_addition"], json!("10-100"));
+        assert!(v30.get("random_trailers").is_none());
+        assert!(v30.get("disable_cookies").is_none());
+        assert!(v30.get("rekey_after_time").is_none());
+
+        for ver in ["3.1", ""] {
+            let (_, v31, _) = build_source_outbounds(&make_awg_source(ver, hpk))
+                .into_iter()
+                .next()
+                .unwrap();
+            assert_eq!(v31["header_protection_key"], json!(hpk));
+            assert_eq!(v31["random_trailers"], json!(true));
+            assert_eq!(v31["disable_cookies"], json!(true));
+            assert_eq!(v31["rekey_after_time"], json!("100-120"));
+        }
+    }
+
+    #[cfg(feature = "server-inbounds")]
+    #[test]
+    fn server_awg31_without_jc_keeps_v31_fields_and_v2_omits_them() {
+        let hpk = "QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE=".to_string();
+        let srv = InboundServer {
+            id: "srv_no_jc".to_string(),
+            enabled: true,
+            protocol: "awg".to_string(),
+            listen_port: 51820,
+            awg_version: "3.1".to_string(),
+            awg_jc: 0,
+            awg_i1: "<b 0x1122>".to_string(),
+            awg_header_protection_key: hpk.clone(),
+            awg_content_padding_addition: "16-64".to_string(),
+            awg_random_trailers: true,
+            awg_disable_cookies: true,
+            awg_rekey_after_time: "100-120".to_string(),
+            awg_client_private_key: "CLI_PRIV".to_string(),
+            awg_server_public_key: "SRV_PUB".to_string(),
+            ..Default::default()
+        };
+        let wg_conf = build_server_wg_conf(&srv, Some("198.51.100.1"));
+        assert!(wg_conf.contains("S1 = 20\n"));
+        assert!(wg_conf.contains("I1 = <b 0x1122>"));
+        assert!(wg_conf.contains(&format!("HeaderProtectionKey = {hpk}")));
+        assert!(wg_conf.contains("ContentPaddingAddition = 16-64"));
+        assert!(wg_conf.contains("RandomTrailers = 1"));
+        assert!(wg_conf.contains("DisableCookies = 1"));
+        assert!(wg_conf.contains("RekeyAfterTime = 100-120"));
+
+        let mut srv_v2 = srv.clone();
+        srv_v2.awg_version = "2.0".to_string();
+        srv_v2.awg_jc = 4;
+        let wg_conf_v2 = build_server_wg_conf(&srv_v2, Some("198.51.100.1"));
+        for forbidden in [
+            "HeaderProtectionKey",
+            "ContentPaddingAddition",
+            "RandomTrailers",
+            "DisableCookies",
+            "RekeyAfterTime",
+        ] {
+            assert!(
+                !wg_conf_v2.contains(forbidden),
+                "v2.0 .conf must not emit {forbidden}"
+            );
+        }
+
+        let mut store = RouterStoreData::factory_defaults();
+        store.servers.push(srv_v2.clone());
+        let cfg = compile_core_config_with_wan6(&store, false).expect("compile v2 server");
+        let ep = cfg["endpoints"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["type"] == "wireguard")
+            .expect("wireguard endpoint");
+        for forbidden in [
+            "header_protection_key",
+            "content_padding_addition",
+            "random_trailers",
+            "disable_cookies",
+            "rekey_after_time",
+        ] {
+            assert!(
+                ep.get(forbidden).is_none(),
+                "v2.0 endpoint must not emit {forbidden}"
+            );
+        }
+
+        let uri = build_server_share_uri(&srv_v2, Some("198.51.100.1"));
+        for forbidden in [
+            "header_protection_key=",
+            "content_padding_addition=",
+            "random_trailers=1",
+            "disable_cookies=1",
+            "rekey_after_time=",
+        ] {
+            assert!(
+                !uri.contains(forbidden),
+                "v2.0 share URI must not emit {forbidden}"
+            );
+        }
     }
 }
