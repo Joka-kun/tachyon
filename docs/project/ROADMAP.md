@@ -5,7 +5,7 @@ Last updated: 2026-12-07
 ## Current baseline
 
 - Repository: `Joka-kun/tachyon`; active working branch: `product`.
-- Latest source baseline: `8bc8b90adb3814439e15b489d04194ff6591c643`. The focused parser modules, borrowed JSON subscription normalization, Amnezia ownership optimization and Full/Light import fixes are retained. The port-range parser now reads borrowed string slices directly, without allocating an intermediate vector or copying each string; regression coverage preserves explicit-port precedence, first-valid-range selection and invalid-input handling. Exact-source CI [47875481266](https://github.com/Joka-kun/tachyon/actions/runs/47875481266) is running. The preceding source baseline `69d20a4b2dde781e1a227ed24b2950bdf34d3aa7` passed the complete CI workflow [47866956965](https://github.com/Joka-kun/tachyon/actions/runs/47866956965).
+- Latest source baseline: `c40491fbf0ca2f665c20105e8f061840168aeaf1`. Retains the qualified parser consolidation and borrowed JSON subscription normalization. Port-range parsing now consumes borrowed strings, and the URLTest membership index borrows both member tags and group labels from the original JSON rather than allocating strings for each membership. Regression tests cover explicit-port precedence, malformed ranges, last-group label precedence and hidden-node metadata. Exact-source CI [47875606407](https://github.com/Joka-kun/tachyon/actions/runs/47875606407) status at review: pending. The preceding fully qualified baseline `69d20a4` passed [47866956965](https://github.com/Joka-kun/tachyon/actions/runs/47866956965). No runtime performance percentages are established.
 - Fork package version remains `2.0.0`. The latest reviewed upstream baseline is `v2.0.1-rc.15` at `57f3d38ac021db2b8a62de2cfe7f79d35ce66950`, the current upstream default branch `main` (no upstream `2.0` branch). Selected RC14 stack-safety and OpenVPN UCI-import changes are backported; do not bump the package version or merge upstream blindly.
 - Git ancestry against upstream `main`: `product` is 1042 commits ahead and 104 behind; merge base `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`. These are graph counts, not a recommendation to merge; only selectively backport relevant fixes.
 - Branches: `main`, `product`, and `qualification/product-upstream-config-plan-projection-20261206`. Open PRs: **0**. No new branches or PRs were created.
@@ -85,6 +85,8 @@ Last updated: 2026-12-07
 - [ ] Keep Tachyon Core and the live router unchanged until a separately approved qualification and deployment step.
 
 ## P1 — Performance and architecture
+
+- [x] Replace owned URLTest membership keys and labels with borrowed string slices; retain last-group-wins behavior and hidden-node metadata, with a regression test (`c40491f`). Exact-source CI must qualify this change before release.
 - [x] Eliminate temporary owned port-spec strings and vector allocation in JSON outbound normalization; retain the shared Mieru range parser and add regression coverage (`8bc8b90`). Exact-source CI pending.
 - [x] Audit the pre-change product tree at `a811ca2`: 652 tracked blobs, 28,922,791 bytes, zero identical-blob groups and no matching temporary/build-output paths. No safe deletion candidate established by this scan.
 - [x] Extract FPTN token normalization, decoding, outbound expansion and server-IP discovery into `src/config_gen/fptn.rs`; retain the parent-module API and cover preferred-server ordering (`58c5a44`, `37ad9a5`).
