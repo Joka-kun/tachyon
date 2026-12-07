@@ -1130,6 +1130,7 @@ fn compile_tproxy_family_ruleset(
     ipv6_active: bool,
     dns_port: u16,
     caps: &EntwareNetCaps,
+    selective_targets: Option<&crate::net_stack::SelectiveTproxyTargets>,
 ) -> String {
     let (_, _, excl_mac) = split_excluded_client_entries(&store.settings.excluded_ips);
     let has_excl_mac = !excl_mac.is_empty();
@@ -1378,8 +1379,7 @@ fn compile_tproxy_family_ruleset(
     append_local_dst_returns(&mut out, target_pre_chain, ipv6, caps);
 
     // TPROXY interception: selective (FakeIP + explicit subnets/sources) or catch-all
-    if !ipv6 && crate::net_stack::selective_tproxy_active(store) {
-        let targets = crate::net_stack::collect_selective_tproxy_targets(store);
+    if !ipv6 && let Some(targets) = selective_targets {
         for dst in &targets.dst_v4 {
             let _ = writeln!(
                 out,
@@ -1418,8 +1418,7 @@ fn compile_tproxy_family_ruleset(
                 "-A {target_pre_chain} -m mark --mark {ROUTER_TPROXY_FWMARK_MASKED} -j MARK --set-xmark 0x0/{ROUTER_TPROXY_FWMARK}"
             );
         }
-    } else if ipv6 && crate::net_stack::selective_tproxy_active(store) {
-        let targets = crate::net_stack::collect_selective_tproxy_targets(store);
+    } else if ipv6 && let Some(targets) = selective_targets {
         for dst in &targets.dst_v6 {
             let _ = writeln!(
                 out,
@@ -1553,8 +1552,7 @@ fn compile_tproxy_family_ruleset(
     }
     append_local_dst_returns(&mut out, "TACHYON_OUTPUT", ipv6, caps);
     if store.settings.route_router_traffic {
-        if crate::net_stack::selective_tproxy_active(store) {
-            let targets = crate::net_stack::collect_selective_tproxy_targets(store);
+        if let Some(targets) = selective_targets {
             let dsts = if ipv6 {
                 &targets.dst_v6
             } else {
@@ -1658,9 +1656,27 @@ pub fn compile_iptables_tproxy_ruleset_with_caps(
     dns_port: u16,
     caps: &EntwareNetCaps,
 ) -> (String, Option<String>) {
-    let v4 = compile_tproxy_family_ruleset(store, false, ipv6_active, dns_port, caps);
-    let v6 = ipv6_active
-        .then(|| compile_tproxy_family_ruleset(store, true, ipv6_active, dns_port, caps));
+    let selective_targets =
+        crate::net_stack::selective_tproxy_targets_if_complete(store, ipv6_active);
+    let selective_targets = selective_targets.as_ref();
+    let v4 = compile_tproxy_family_ruleset(
+        store,
+        false,
+        ipv6_active,
+        dns_port,
+        caps,
+        selective_targets,
+    );
+    let v6 = ipv6_active.then(|| {
+        compile_tproxy_family_ruleset(
+            store,
+            true,
+            ipv6_active,
+            dns_port,
+            caps,
+            selective_targets,
+        )
+    });
     (v4, v6)
 }
 
@@ -1682,6 +1698,54 @@ pub fn compile_iptables_tproxy_ruleset(
 mod p5_bug011_iptables_tests {
     use super::*;
     use crate::store::RoutingSection;
+
+    #[test]
+    fn test_iptables_selective_tproxy_falls_back_when_cidr_targets_are_incomplete() {
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-iptables-selective-incomplete-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create isolated rulesets directory");
+
+        let mut store = RouterStoreData::default();
+        store.settings.proxy_mode = "tproxy".into();
+        store.settings.routing_strategy = "split".into();
+        store.settings.fakeip_enabled = true;
+        store.settings.selective_tproxy = true;
+        store.settings.route_router_traffic = true;
+        store.settings.rulesets_dir = dir.to_string_lossy().into_owned();
+        store.sections.push(RoutingSection {
+            id: "sec_incomplete_subnets".into(),
+            enabled: true,
+            action: "proxy".into(),
+            connection_type: "proxy".into(),
+            community_lists: vec![format!(
+                "missing-selective-subnets-{}",
+                std::process::id()
+            )],
+            community_subnets: true,
+            ..Default::default()
+        });
+
+        assert!(
+            !crate::net_stack::selective_tproxy_active(&store),
+            "an unavailable community CIDR list must disable selective TProxy"
+        );
+        let targets = crate::net_stack::collect_selective_tproxy_targets(&store);
+        assert!(!targets.complete);
+        let (v4, _) = compile_iptables_tproxy_ruleset(&store, false, 1053);
+        assert!(
+            v4.contains("-p tcp -j TPROXY"),
+            "iptables must use catch-all TProxy when CIDR targets are incomplete"
+        );
+        assert!(
+            v4.contains("-A TACHYON_OUTPUT -p tcp -j MARK --set-mark 0x10000000"),
+            "router-originated traffic must also use the full-TProxy mark path"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn test_bug011_iptables_selective_tproxy_clears_router_mark() {

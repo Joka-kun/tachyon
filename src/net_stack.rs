@@ -244,11 +244,8 @@ fn selective_tproxy_has_unmaterialized_targets(store: &RouterStoreData) -> bool 
     false
 }
 
-/// True when selective TProxy bypass is active: only FakeIP destinations, embedded Tailscale,
-/// explicit routed subnets, and `fully_routed_ips`/MACs enter TProxy `:1602`; direct WAN
-/// connections traverse `inet fw4 forward` and keep Hardware/Software Flow Offloading.
-/// Yields to full TProxy when `full_tunnel`, `smart_detect`, or unmaterialized IP targets are active.
-pub fn selective_tproxy_active(store: &RouterStoreData) -> bool {
+/// Base eligibility before materializing the selective kernel target set.
+fn selective_tproxy_requested(store: &RouterStoreData) -> bool {
     if !store.settings.selective_tproxy
         || store.settings.proxy_mode != "tproxy"
         || !store.settings.fakeip_enabled
@@ -274,6 +271,24 @@ pub fn selective_tproxy_active(store: &RouterStoreData) -> bool {
             )
     }) && !selective_tproxy_has_unmaterialized_targets(store)
 }
+
+/// Build selective targets once and reject incomplete CIDR sets.
+pub(crate) fn selective_tproxy_targets_if_complete(
+    store: &RouterStoreData,
+    include_v6: bool,
+) -> Option<SelectiveTproxyTargets> {
+    if !selective_tproxy_requested(store) {
+        return None;
+    }
+    let targets = collect_selective_tproxy_targets_with_ipv6(store, include_v6);
+    targets.complete.then_some(targets)
+}
+
+/// True only when selective TProxy can safely intercept every required target.
+pub fn selective_tproxy_active(store: &RouterStoreData) -> bool {
+    selective_tproxy_targets_if_complete(store, true).is_some()
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SelectiveScopedRule {
     pub src_v4: Vec<String>,
@@ -3009,9 +3024,7 @@ fn compile_nftables_ruleset_full_with_opts(
         );
     }
 
-    let selective_targets = selective_tproxy_active(store)
-        .then(|| collect_selective_tproxy_targets_with_ipv6(store, ipv6_active))
-        .filter(|targets| targets.complete);
+    let selective_targets = selective_tproxy_targets_if_complete(store, ipv6_active);
     const INLINE_DST_LIMIT: usize = 8;
     if let Some(ref targets) = selective_targets {
         if targets.dst_v4.len() > INLINE_DST_LIMIT {
