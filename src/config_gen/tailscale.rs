@@ -1,6 +1,6 @@
-use crate::store::{OutboundSource, RoutingSection};
 #[cfg(feature = "server-inbounds")]
 use crate::store::InboundServer;
+use crate::store::{OutboundSource, RoutingSection};
 use serde_json::{Map, Value, json};
 
 pub(super) fn safe_tailscale_id(value: &str) -> String {

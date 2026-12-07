@@ -34,11 +34,11 @@ use self::masque::{
 #[cfg(test)]
 use self::masque::{is_valid_masque_private_key_b64, is_valid_masque_public_key_b64};
 pub use self::proxy_uri::parse_proxy_uri;
-pub(crate) use self::uri_common::url_decode_percent;
 pub(super) use self::tailscale::{
-    build_tailscale_endpoint_json, normalize_imported_tailscale_endpoint, safe_tailscale_id,
-    TailscaleEndpointDnsMeta, TailscaleEndpointParams,
+    TailscaleEndpointDnsMeta, TailscaleEndpointParams, build_tailscale_endpoint_json,
+    normalize_imported_tailscale_endpoint, safe_tailscale_id,
 };
+pub(crate) use self::uri_common::url_decode_percent;
 pub(super) use self::uri_common::{
     decode_b64_flex, parse_query_params, split_host_port, url_decode,
 };
@@ -36574,7 +36574,6 @@ mod reserved_outbound_tag_tests {
         assert_eq!(block_relay.1["detour"], "block-1");
     }
 }
-
 
 #[cfg(test)]
 mod awg_version_gating_tests {
