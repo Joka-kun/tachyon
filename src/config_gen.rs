@@ -8710,6 +8710,19 @@ fn compile_core_config_with_rt_dir(
                 "server": main_host,
                 "server_port": extract_url_port(main_dns, 53)
             })
+        } else if lower_dns.starts_with("h3://")
+            || (lower_dns.starts_with("https://")
+                && store.settings.dns_type.trim().eq_ignore_ascii_case("h3"))
+            || (!has_explicit_scheme
+                && store.settings.dns_type.trim().eq_ignore_ascii_case("h3"))
+        {
+            let mut o = build_dns_server_entry(&tag, "h3", main_dns, None);
+            if store.settings.dns_doq_ech
+                && let Some(tls_obj) = o.get_mut("tls").and_then(Value::as_object_mut)
+            {
+                tls_obj.insert("ech".into(), json!({ "enabled": true }));
+            }
+            o
         } else if lower_dns.starts_with("https://")
             || lower_dns.starts_with("doh://")
             || (!has_explicit_scheme && store.settings.dns_type == "doh")
@@ -8756,7 +8769,7 @@ fn compile_core_config_with_rt_dir(
             obj["detour"] = json!(det);
         } else if matches!(
             obj.get("type").and_then(Value::as_str),
-            Some("https" | "tls" | "quic")
+            Some("https" | "tls" | "quic" | "h3")
         ) && let Some(desync_det) = desync_dns_detour
         {
             obj["detour"] = json!(desync_det);
@@ -8774,7 +8787,7 @@ fn compile_core_config_with_rt_dir(
         }
         if matches!(
             obj.get("type").and_then(Value::as_str),
-            Some("https" | "tls" | "quic")
+            Some("https" | "tls" | "quic" | "h3")
         ) {
             has_encrypted_primary = true;
             let enc_key = format!(
@@ -8816,7 +8829,7 @@ fn compile_core_config_with_rt_dir(
             let mut fb_idx = 0usize;
             for raw_fb in &fallback_candidates {
                 let enc_type = infer_dns_entry_type(raw_fb, "");
-                if !matches!(enc_type, "doh" | "dot" | "doq" | "tdns") {
+                if !matches!(enc_type, "doh" | "dot" | "doq" | "tdns" | "h3") {
                     continue;
                 }
                 let fb_tag = format!("dns-fallback-{}", fb_idx + 1);
@@ -9875,7 +9888,7 @@ pub fn compile_safe_minimal_core_config_with_wan6(
     let mut enc_idx = 0usize;
     for raw in &configured_primary {
         let eff_type = infer_dns_entry_type(raw, &store.settings.dns_type);
-        if !matches!(eff_type, "doh" | "dot" | "doq") {
+        if !matches!(eff_type, "doh" | "dot" | "doq" | "h3") {
             continue;
         }
         let host = extract_host_only(raw);
@@ -11144,7 +11157,7 @@ fn build_section_routed_dns_entries(
         if ech_enabled
             && matches!(
                 obj.get("type").and_then(Value::as_str),
-                Some("https" | "tls" | "quic")
+                Some("https" | "tls" | "quic" | "h3")
             )
             && let Some(tls_obj) = obj.get_mut("tls").and_then(Value::as_object_mut)
         {
@@ -11186,13 +11199,13 @@ fn build_section_routed_dns_entries(
     let has_encrypted_global = entries.iter().any(|e| {
         matches!(
             e.get("type").and_then(Value::as_str),
-            Some("https" | "tls" | "quic")
+            Some("https" | "tls" | "quic" | "h3")
         )
     });
     if has_encrypted_global {
         for raw_fb in &fallbacks {
             let enc_type = infer_dns_entry_type(raw_fb, "");
-            if matches!(enc_type, "doh" | "dot" | "doq") {
+            if matches!(enc_type, "doh" | "dot" | "doq" | "h3") {
                 push_entry(&mut entries, &mut seen_keys, enc_type, raw_fb);
             }
         }
@@ -11206,7 +11219,7 @@ fn build_section_routed_dns_entries(
             }
         }
         for raw_boot in collect_dns_tokens(&settings.bootstrap_dns_servers) {
-            if !matches!(infer_dns_entry_type(&raw_boot, ""), "doh" | "dot" | "doq") {
+            if !matches!(infer_dns_entry_type(&raw_boot, ""), "doh" | "dot" | "doq" | "h3") {
                 push_entry(&mut entries, &mut seen_keys, "udp", &raw_boot);
             }
         }
@@ -16848,6 +16861,120 @@ mod bug005_config_gen_tests {
         assert!(
             custom_rule < fakeip_rule,
             "custom DNS rules must run before the FakeIP fallback: {rules:?}"
+        );
+    }
+
+    #[test]
+    fn test_global_h3_dns_transport_and_encrypted_fallback() {
+        let mut store = RouterStoreData::factory_defaults();
+        store.settings.dns_type = "h3".to_string();
+        store.settings.dns_servers = vec![
+            "https://dns.cloudflare.com/dns-query".to_string(),
+            "h3://dns.google/dns-query".to_string(),
+        ];
+        store.settings.dns_fallback_servers = vec![
+            "h3://dns.quad9.net/dns-query".to_string(),
+            "9.9.9.9".to_string(),
+        ];
+        store.settings.fallback_dns_server.clear();
+        store.settings.dns_doq_ech = true;
+
+        let cfg = compile_core_config_with_wan6(&store, false).expect("compile global H3 DNS");
+        let servers = cfg["dns"]["servers"].as_array().expect("DNS servers");
+        for (tag, host) in [
+            ("dns-remote-1", "dns.cloudflare.com"),
+            ("dns-remote-2", "dns.google"),
+            ("dns-fallback-1", "dns.quad9.net"),
+        ] {
+            let server = servers
+                .iter()
+                .find(|server| server["tag"] == tag)
+                .unwrap_or_else(|| panic!("missing H3 DNS server {tag}: {servers:?}"));
+            assert_eq!(server["type"], "h3");
+            assert_eq!(server["server"], host);
+            assert_eq!(server["server_port"], 443);
+            assert_eq!(server["path"], "/dns-query");
+            assert_eq!(server["method"], "POST");
+            assert_eq!(server["headers"]["accept"], "application/dns-message");
+            assert_eq!(server["tls"]["server_name"], host);
+            assert_eq!(server["tls"]["ech"]["enabled"], true);
+        }
+        assert!(
+            !servers
+                .iter()
+                .any(|server| server["tag"].as_str().is_some_and(|tag| tag.starts_with("dns-fallback-"))
+                    && server["server"] == "9.9.9.9"),
+            "plain UDP fallback must not join an encrypted H3 resolver group: {servers:?}"
+        );
+    }
+
+    #[test]
+    fn test_safe_minimal_global_h3_dns_transport_and_bootstrap_rule() {
+        let mut store = RouterStoreData::factory_defaults();
+        store.settings.dns_type = "h3".to_string();
+        store.settings.dns_servers =
+            vec!["https://dns.cloudflare.com/dns-query".to_string()];
+        store.settings.bootstrap_dns_servers = vec!["77.88.8.8".to_string()];
+        store.settings.dns_doq_ech = true;
+
+        let cfg = compile_safe_minimal_core_config_with_wan6(&store, false);
+        let servers = cfg["dns"]["servers"].as_array().expect("DNS servers");
+        let h3 = servers
+            .iter()
+            .find(|server| server["tag"] == "dns-remote-1")
+            .expect("safe-minimal H3 resolver");
+        assert_eq!(h3["type"], "h3");
+        assert_eq!(h3["server"], "dns.cloudflare.com");
+        assert_eq!(h3["server_port"], 443);
+        assert_eq!(h3["path"], "/dns-query");
+        assert_eq!(h3["tls"]["server_name"], "dns.cloudflare.com");
+        assert_eq!(h3["tls"]["ech"]["enabled"], true);
+        assert_eq!(h3["domain_resolver"], "dns-bootstrap");
+
+        let rules = cfg["dns"]["rules"].as_array().expect("DNS rules");
+        assert!(
+            rules.iter().any(|rule| {
+                rule["action"] == "route"
+                    && rule["server"] == "dns-bootstrap"
+                    && rule["domain"] == json!(["dns.cloudflare.com"])
+            }),
+            "safe-minimal H3 hostname must resolve through bootstrap DNS: {rules:?}"
+        );
+    }
+
+    #[test]
+    fn test_routed_h3_dns_keeps_encrypted_fallbacks_only() {
+        let mut store = RouterStoreData::factory_defaults();
+        store.settings.dns_type = "h3".to_string();
+        store.settings.dns_servers =
+            vec!["https://dns.cloudflare.com/dns-query".to_string()];
+        store.settings.dns_fallback_servers = vec![
+            "h3://dns.quad9.net/dns-query".to_string(),
+            "9.9.9.9".to_string(),
+        ];
+        store.settings.fallback_dns_server.clear();
+        store.settings.dns_doq_ech = true;
+        let section = RoutingSection {
+            routed_dns_use_global: true,
+            ..Default::default()
+        };
+
+        let entries = build_section_routed_dns_entries(&section, &store.settings, None, false, &[]);
+        let primary = entries
+            .iter()
+            .find(|entry| entry["server"] == "dns.cloudflare.com")
+            .expect("routed H3 primary");
+        let fallback = entries
+            .iter()
+            .find(|entry| entry["server"] == "dns.quad9.net")
+            .expect("routed H3 fallback");
+        assert_eq!(primary["type"], "h3");
+        assert_eq!(fallback["type"], "h3");
+        assert_eq!(primary["tls"]["ech"]["enabled"], true);
+        assert_eq!(fallback["tls"]["ech"]["enabled"], true);
+        assert!(
+            !entries.iter().any(|entry| entry["server"] == "9.9.9.9"),
+            "plain fallback must not be added beside encrypted routed DNS: {entries:?}"
         );
     }
 
