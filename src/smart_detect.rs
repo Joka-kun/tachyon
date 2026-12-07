@@ -150,10 +150,12 @@ fn cooldown_load_lock() -> &'static tokio::sync::Mutex<()> {
 const NON_TUNNEL_ACTIONS: &[&str] = &[
     "block", "reject", "direct", "bypass", "dns", "desync", "hosts", "zapret", "zapret2", "byedpi",
 ];
-const NON_TUNNEL_CONNECTION_TYPES: &[&str] =
-    &["block", "reject", "direct", "bypass", "dns", "desync", "hosts"];
-const NON_TUNNEL_SOURCE_TYPES: &[&str] =
-    &["desync", "direct", "block", "reject", "zapret", "zapret2", "byedpi"];
+const NON_TUNNEL_CONNECTION_TYPES: &[&str] = &[
+    "block", "reject", "direct", "bypass", "dns", "desync", "hosts",
+];
+const NON_TUNNEL_SOURCE_TYPES: &[&str] = &[
+    "desync", "direct", "block", "reject", "zapret", "zapret2", "byedpi",
+];
 
 type SourceEligibilityIndex<'a> = HashMap<&'a str, bool>;
 
@@ -517,8 +519,7 @@ fn lookup_trs_match_cache(
 ) -> Option<bool> {
     let key = (host.to_string(), path.to_path_buf());
     if let Some(entry) = st.trs_match_cache.get_mut(&key) {
-        let file_unchanged =
-            (entry.mtime_secs, entry.mtime_nanos, entry.file_len) == file_fp;
+        let file_unchanged = (entry.mtime_secs, entry.mtime_nanos, entry.file_len) == file_fp;
         let matcher_unchanged = entry.matcher_path.as_path() == matcher_path
             && (
                 entry.matcher_mtime_secs,
@@ -595,14 +596,7 @@ async fn explain_exclusion_trs_match_with_rt(
             if let (Some(file_fp), Some(matcher_fp)) = (file_fp, matcher_fp) {
                 let cached = {
                     let mut rt = rt_lock.write().await;
-                    lookup_trs_match_cache(
-                        &mut rt,
-                        host,
-                        &path,
-                        file_fp,
-                        &matcher_path,
-                        matcher_fp,
-                    )
+                    lookup_trs_match_cache(&mut rt, host, &path, file_fp, &matcher_path, matcher_fp)
                 };
                 match cached {
                     Some(true) => return Some(format!("excluded_trs:{token}")),
@@ -621,7 +615,9 @@ async fn explain_exclusion_trs_match_with_rt(
                 && out.status.success()
             {
                 let text = String::from_utf8_lossy(&out.stdout);
-                let matched = text.lines().any(|line| line.trim().starts_with("[0] match"));
+                let matched = text
+                    .lines()
+                    .any(|line| line.trim().starts_with("[0] match"));
                 if let (Some(file_fp), Some(matcher_fp)) = (file_fp, matcher_fp) {
                     let mut rt = rt_lock.write().await;
                     insert_trs_match_cache_bounded(
@@ -2441,12 +2437,14 @@ mod tests {
             false,
         );
         assert_eq!(st.trs_match_cache.len(), MAX_TRS_MATCH_CACHE);
-        assert!(st
-            .trs_match_cache
-            .contains_key(&("host-0.example".to_string(), list_path.clone())));
-        assert!(!st
-            .trs_match_cache
-            .contains_key(&("host-1.example".to_string(), list_path.clone())));
+        assert!(
+            st.trs_match_cache
+                .contains_key(&("host-0.example".to_string(), list_path.clone()))
+        );
+        assert!(
+            !st.trs_match_cache
+                .contains_key(&("host-1.example".to_string(), list_path.clone()))
+        );
 
         assert_eq!(
             lookup_trs_match_cache(
@@ -2459,9 +2457,10 @@ mod tests {
             ),
             None
         );
-        assert!(!st
-            .trs_match_cache
-            .contains_key(&("host-0.example".to_string(), list_path.clone())));
+        assert!(
+            !st.trs_match_cache
+                .contains_key(&("host-0.example".to_string(), list_path.clone()))
+        );
 
         insert_trs_match_cache_bounded(
             &mut st,
@@ -2532,24 +2531,14 @@ mod tests {
         };
 
         assert_eq!(
-            explain_exclusion_trs_match_with_rt(
-                &core,
-                "ru-bank.example",
-                &data_snap,
-                &rt_lock,
-            )
+            explain_exclusion_trs_match_with_rt(&core, "ru-bank.example", &data_snap, &rt_lock,)
             .await
             .as_deref(),
             Some("excluded_trs:russia_outside")
         );
         assert_eq!(spawn_count(), 1);
         assert_eq!(
-            explain_exclusion_trs_match_with_rt(
-                &core,
-                "ru-bank.example",
-                &data_snap,
-                &rt_lock,
-            )
+            explain_exclusion_trs_match_with_rt(&core, "ru-bank.example", &data_snap, &rt_lock,)
             .await
             .as_deref(),
             Some("excluded_trs:russia_outside")
@@ -2557,23 +2546,13 @@ mod tests {
         assert_eq!(spawn_count(), 1);
 
         assert_eq!(
-            explain_exclusion_trs_match_with_rt(
-                &core,
-                "other.example",
-                &data_snap,
-                &rt_lock,
-            )
+            explain_exclusion_trs_match_with_rt(&core, "other.example", &data_snap, &rt_lock,)
             .await,
             None
         );
         assert_eq!(spawn_count(), 2);
         assert_eq!(
-            explain_exclusion_trs_match_with_rt(
-                &core,
-                "other.example",
-                &data_snap,
-                &rt_lock,
-            )
+            explain_exclusion_trs_match_with_rt(&core, "other.example", &data_snap, &rt_lock,)
             .await,
             None
         );
@@ -2582,12 +2561,7 @@ mod tests {
         // A length change invalidates both positive/negative results for the changed list.
         std::fs::write(&trs_path, "ru-bank.example\nother.example\n").unwrap();
         assert_eq!(
-            explain_exclusion_trs_match_with_rt(
-                &core,
-                "other.example",
-                &data_snap,
-                &rt_lock,
-            )
+            explain_exclusion_trs_match_with_rt(&core, "other.example", &data_snap, &rt_lock,)
             .await
             .as_deref(),
             Some("excluded_trs:russia_outside")
@@ -2596,6 +2570,4 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir);
     }
-
-
 }
