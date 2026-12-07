@@ -11289,11 +11289,13 @@ table inet TachyonTable {
         store.conditions = vec![
             crate::store::TrafficCondition {
                 id: "root".to_string(),
+                enabled: true,
                 children: vec!["leaf".to_string()],
                 ..Default::default()
             },
             crate::store::TrafficCondition {
                 id: "leaf".to_string(),
+                enabled: true,
                 remote_subnet_lists: vec!["https://example.invalid/remote-subnets.srs".to_string()],
                 ..Default::default()
             },
