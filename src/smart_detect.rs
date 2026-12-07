@@ -8,7 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -25,6 +25,7 @@ use crate::ubus_bridge;
 
 const MAX_STREAKS: usize = 256;
 const MAX_COOLDOWNS: usize = 512;
+const MAX_TRS_MATCH_CACHE: usize = 512;
 const MAX_RECENT_EVENTS: usize = 40;
 const COOLDOWN_SECS: i64 = 300;
 const DEFAULT_CONFIRM_WINDOW_SECS: i64 = 60;
@@ -110,12 +111,27 @@ pub struct SmartDetectEvent {
     pub detail: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TrsMatchCacheEntry {
+    mtime_secs: u64,
+    mtime_nanos: u32,
+    file_len: u64,
+    matcher_path: PathBuf,
+    matcher_mtime_secs: u64,
+    matcher_mtime_nanos: u32,
+    matcher_file_len: u64,
+    matched: bool,
+    last_used_seq: u64,
+}
+
 #[derive(Debug, Default)]
 struct SmartDetectRuntimeState {
     last_tick_unix: i64,
     paused_reason: String,
     streaks: HashMap<String, CandidateStreak>,
     cooldowns: HashMap<String, i64>,
+    trs_match_cache: HashMap<(String, PathBuf), TrsMatchCacheEntry>,
+    trs_cache_seq: u64,
     cooldowns_loaded: bool,
     recent_events: Vec<SmartDetectEvent>,
 }
@@ -485,10 +501,85 @@ fn find_trs_list_paths(data: &RouterStoreData, token: &str) -> Vec<std::path::Pa
     paths
 }
 
-async fn explain_exclusion_trs_match(
+fn trs_file_fingerprint(path: &Path) -> Option<(u64, u32, u64)> {
+    let meta = std::fs::metadata(path).ok()?;
+    let modified = meta.modified().ok()?;
+    let dur = modified
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or(Duration::ZERO);
+    Some((dur.as_secs(), dur.subsec_nanos(), meta.len()))
+}
+
+fn lookup_trs_match_cache(
+    st: &mut SmartDetectRuntimeState,
+    host: &str,
+    path: &Path,
+    file_fp: (u64, u32, u64),
+    matcher_path: &Path,
+    matcher_fp: (u64, u32, u64),
+) -> Option<bool> {
+    let key = (host.to_string(), path.to_path_buf());
+    if let Some(entry) = st.trs_match_cache.get_mut(&key) {
+        let file_unchanged =
+            (entry.mtime_secs, entry.mtime_nanos, entry.file_len) == file_fp;
+        let matcher_unchanged = entry.matcher_path == matcher_path
+            && (
+                entry.matcher_mtime_secs,
+                entry.matcher_mtime_nanos,
+                entry.matcher_file_len,
+            ) == matcher_fp;
+        if file_unchanged && matcher_unchanged {
+            st.trs_cache_seq = st.trs_cache_seq.saturating_add(1);
+            entry.last_used_seq = st.trs_cache_seq;
+            return Some(entry.matched);
+        }
+        st.trs_match_cache.remove(&key);
+    }
+    None
+}
+
+fn insert_trs_match_cache_bounded(
+    st: &mut SmartDetectRuntimeState,
+    host: &str,
+    path: &Path,
+    file_fp: (u64, u32, u64),
+    matcher_path: &Path,
+    matcher_fp: (u64, u32, u64),
+    matched: bool,
+) {
+    let key = (host.to_string(), path.to_path_buf());
+    if !st.trs_match_cache.contains_key(&key)
+        && st.trs_match_cache.len() >= MAX_TRS_MATCH_CACHE
+        && let Some(victim) = st
+            .trs_match_cache
+            .iter()
+            .min_by_key(|(_, entry)| entry.last_used_seq)
+            .map(|(key, _)| key.clone())
+    {
+        st.trs_match_cache.remove(&victim);
+    }
+    st.trs_cache_seq = st.trs_cache_seq.saturating_add(1);
+    st.trs_match_cache.insert(
+        key,
+        TrsMatchCacheEntry {
+            mtime_secs: file_fp.0,
+            mtime_nanos: file_fp.1,
+            file_len: file_fp.2,
+            matcher_path: matcher_path.to_path_buf(),
+            matcher_mtime_secs: matcher_fp.0,
+            matcher_mtime_nanos: matcher_fp.1,
+            matcher_file_len: matcher_fp.2,
+            matched,
+            last_used_seq: st.trs_cache_seq,
+        },
+    );
+}
+
+async fn explain_exclusion_trs_match_with_rt(
     core: &CoreManager,
     host: &str,
     data: &RouterStoreData,
+    rt_lock: &RwLock<SmartDetectRuntimeState>,
 ) -> Option<String> {
     let tokens = collect_exclusion_trs_tokens(data);
     if tokens.is_empty() {
@@ -498,8 +589,31 @@ async fn explain_exclusion_trs_match(
     if bin_path.trim().is_empty() || !Path::new(&bin_path).exists() {
         return None;
     }
+    let matcher_path = Path::new(&bin_path).to_path_buf();
+    let matcher_fp = trs_file_fingerprint(&matcher_path);
+
     for token in tokens {
         for path in find_trs_list_paths(data, &token) {
+            let file_fp = trs_file_fingerprint(&path);
+            if let (Some(file_fp), Some(matcher_fp)) = (file_fp, matcher_fp) {
+                let cached = {
+                    let mut rt = rt_lock.write().await;
+                    lookup_trs_match_cache(
+                        &mut rt,
+                        host,
+                        &path,
+                        file_fp,
+                        &matcher_path,
+                        matcher_fp,
+                    )
+                };
+                match cached {
+                    Some(true) => return Some(format!("excluded_trs:{token}")),
+                    Some(false) => continue,
+                    None => {}
+                }
+            }
+
             let mut cmd = tokio::process::Command::new(&bin_path);
             cmd.args(["rule-set", "match", "--domain", host])
                 .arg(&path)
@@ -510,13 +624,34 @@ async fn explain_exclusion_trs_match(
                 && out.status.success()
             {
                 let text = String::from_utf8_lossy(&out.stdout);
-                if text.lines().any(|l| l.trim().starts_with("[0] match")) {
+                let matched = text.lines().any(|line| line.trim().starts_with("[0] match"));
+                if let (Some(file_fp), Some(matcher_fp)) = (file_fp, matcher_fp) {
+                    let mut rt = rt_lock.write().await;
+                    insert_trs_match_cache_bounded(
+                        &mut rt,
+                        host,
+                        &path,
+                        file_fp,
+                        &matcher_path,
+                        matcher_fp,
+                        matched,
+                    );
+                }
+                if matched {
                     return Some(format!("excluded_trs:{token}"));
                 }
             }
         }
     }
     None
+}
+
+async fn explain_exclusion_trs_match(
+    core: &CoreManager,
+    host: &str,
+    data: &RouterStoreData,
+) -> Option<String> {
+    explain_exclusion_trs_match_with_rt(core, host, data, runtime_state()).await
 }
 
 async fn domain_matches_exclusion_trs_lists(
@@ -2253,4 +2388,215 @@ mod tests {
         );
         assert_eq!(explain_domain_exclusion("unmatched.org", &data), None);
     }
+    #[test]
+    fn trs_match_cache_is_bounded_lru_and_invalidates_file_or_matcher_fingerprints() {
+        let mut st = SmartDetectRuntimeState::default();
+        let list_path = PathBuf::from("/tmp/trs-russia_outside.trs");
+        let matcher_path = PathBuf::from("/usr/bin/tachyon-core");
+        let file_fp = (100, 0, 512);
+        let matcher_fp = (200, 0, 2048);
+
+        for i in 0..MAX_TRS_MATCH_CACHE {
+            let host = format!("host-{i}.example");
+            insert_trs_match_cache_bounded(
+                &mut st,
+                &host,
+                &list_path,
+                file_fp,
+                &matcher_path,
+                matcher_fp,
+                i % 2 == 0,
+            );
+        }
+        assert_eq!(st.trs_match_cache.len(), MAX_TRS_MATCH_CACHE);
+        assert_eq!(
+            lookup_trs_match_cache(
+                &mut st,
+                "host-0.example",
+                &list_path,
+                file_fp,
+                &matcher_path,
+                matcher_fp,
+            ),
+            Some(true)
+        );
+        assert_eq!(
+            lookup_trs_match_cache(
+                &mut st,
+                "host-1.example",
+                &list_path,
+                file_fp,
+                &matcher_path,
+                matcher_fp,
+            ),
+            Some(false)
+        );
+
+        insert_trs_match_cache_bounded(
+            &mut st,
+            "newcomer.example",
+            &list_path,
+            file_fp,
+            &matcher_path,
+            matcher_fp,
+            false,
+        );
+        assert_eq!(st.trs_match_cache.len(), MAX_TRS_MATCH_CACHE);
+        assert!(st
+            .trs_match_cache
+            .contains_key(&("host-0.example".to_string(), list_path.clone())));
+        assert!(!st
+            .trs_match_cache
+            .contains_key(&("host-1.example".to_string(), list_path.clone())));
+
+        assert_eq!(
+            lookup_trs_match_cache(
+                &mut st,
+                "host-0.example",
+                &list_path,
+                (101, 0, 512),
+                &matcher_path,
+                matcher_fp,
+            ),
+            None
+        );
+        assert!(!st
+            .trs_match_cache
+            .contains_key(&("host-0.example".to_string(), list_path.clone())));
+
+        insert_trs_match_cache_bounded(
+            &mut st,
+            "matcher-change.example",
+            &list_path,
+            file_fp,
+            &matcher_path,
+            matcher_fp,
+            true,
+        );
+        assert_eq!(
+            lookup_trs_match_cache(
+                &mut st,
+                "matcher-change.example",
+                &list_path,
+                file_fp,
+                &matcher_path,
+                (201, 0, 2048),
+            ),
+            None
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn trs_match_cache_reuses_positive_and_negative_results_and_invalidates_changed_files() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or_default();
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-sd-trs-cache-{}-{unique}",
+            std::process::id()
+        ));
+        let rules_dir = dir.join("rulesets");
+        std::fs::create_dir_all(&rules_dir).unwrap();
+        let trs_path = rules_dir.join("trs-russia_outside.trs");
+        std::fs::write(&trs_path, "ru-bank.example\\n").unwrap();
+
+        let count_log = dir.join("invocations.log");
+        let mock_bin = dir.join("mock-tachyon-core.sh");
+        let script = format!(
+            "#!/bin/sh\\necho 1 >> \"{}\"\\nif grep -Fxq \"$4\" \"$5\"; then\\n  echo \"[0] match\"\\nfi\\n",
+            count_log.display()
+        );
+        std::fs::write(&mock_bin, script).unwrap();
+        std::fs::set_permissions(&mock_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let state = AppState::load_or_create(dir.join("store.json")).expect("load store");
+        {
+            let mut store = state.data.write().await;
+            store.settings.core_bin_path = mock_bin.to_string_lossy().into_owned();
+            store.settings.rulesets_dir = rules_dir.to_string_lossy().into_owned();
+            store.settings.smart_detect_exclude_lists = vec!["russia_outside".to_string()];
+        }
+        let core = CoreManager::new(Arc::clone(&state));
+        let rt_lock = RwLock::new(SmartDetectRuntimeState::default());
+        let data_snap = {
+            let store = state.data.read().await;
+            snapshot_smart_detect_tick_store(&store)
+        };
+        let spawn_count = || {
+            std::fs::read_to_string(&count_log)
+                .map(|content| content.lines().count())
+                .unwrap_or(0)
+        };
+
+        assert_eq!(
+            explain_exclusion_trs_match_with_rt(
+                &core,
+                "ru-bank.example",
+                &data_snap,
+                &rt_lock,
+            )
+            .await
+            .as_deref(),
+            Some("excluded_trs:russia_outside")
+        );
+        assert_eq!(spawn_count(), 1);
+        assert_eq!(
+            explain_exclusion_trs_match_with_rt(
+                &core,
+                "ru-bank.example",
+                &data_snap,
+                &rt_lock,
+            )
+            .await
+            .as_deref(),
+            Some("excluded_trs:russia_outside")
+        );
+        assert_eq!(spawn_count(), 1);
+
+        assert_eq!(
+            explain_exclusion_trs_match_with_rt(
+                &core,
+                "other.example",
+                &data_snap,
+                &rt_lock,
+            )
+            .await,
+            None
+        );
+        assert_eq!(spawn_count(), 2);
+        assert_eq!(
+            explain_exclusion_trs_match_with_rt(
+                &core,
+                "other.example",
+                &data_snap,
+                &rt_lock,
+            )
+            .await,
+            None
+        );
+        assert_eq!(spawn_count(), 2);
+
+        // A length change invalidates both positive/negative results for the changed list.
+        std::fs::write(&trs_path, "ru-bank.example\\nother.example\\n").unwrap();
+        assert_eq!(
+            explain_exclusion_trs_match_with_rt(
+                &core,
+                "other.example",
+                &data_snap,
+                &rt_lock,
+            )
+            .await
+            .as_deref(),
+            Some("excluded_trs:russia_outside")
+        );
+        assert_eq!(spawn_count(), 3);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+
 }
