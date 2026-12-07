@@ -1446,7 +1446,6 @@ async fn dispatch_other_api(
                 .unwrap_or("");
             match core.select_section_node(section_id, tag).await {
                 Ok(()) => {
-                    ubus_bridge::sync_app_state_to_json_and_cache(state).await;
                     send_json(stream, 200, &json!({"ok": true})).await
                 }
                 Err(e) => {
@@ -1634,7 +1633,6 @@ async fn dispatch_other_api(
                 .unwrap_or_default();
             match core.refresh_subscription_source(&id).await {
                 Ok(cnt) => {
-                    ubus_bridge::sync_app_state_to_json_and_cache(state).await;
                     send_json(stream, 200, &json!({"ok": true, "updated": cnt})).await
                 }
                 Err(e) => {
@@ -1644,7 +1642,6 @@ async fn dispatch_other_api(
         }
         ("POST", "/api/sources/warp-register") => match core.register_warp_source().await {
             Ok(val) => {
-                ubus_bridge::sync_app_state_to_json_and_cache(state).await;
                 send_json(stream, 200, &val).await
             }
             Err(e) => send_json(stream, 400, &json!({"ok": false, "error": e.to_string()})).await,
@@ -2690,7 +2687,6 @@ async fn dispatch_other_api(
         ("POST", "/api/diagnostics/known-good/rollback") | ("POST", "/api/lkg/rollback") => {
             match diagnostics::apply_quick_fix(state, core, "rollback_known_good").await {
                 Ok(msg) => {
-                    ubus_bridge::sync_app_state_to_json_and_cache(state).await;
                     send_json(stream, 200, &json!({"ok": true, "message": msg})).await
                 }
                 Err(e) => {
@@ -2800,7 +2796,6 @@ async fn dispatch_other_api(
             let file_arg = val.get("file").and_then(Value::as_str).unwrap_or("");
             match snapshots::snapshot_restore(state, file_arg).await {
                 Ok(prof) => {
-                    ubus_bridge::sync_app_state_to_json_and_cache(state).await;
                     let _ = apply_reload_boxed(core).await;
                     send_json(
                         stream,
@@ -2851,7 +2846,6 @@ async fn dispatch_other_api(
             match snapshots::snapshot_import(state, None, spec).await {
                 snapshots::ImportOutcome::ResponseOnly(v) => send_json(stream, 200, &v).await,
                 snapshots::ImportOutcome::AppliedState { response } => {
-                    ubus_bridge::sync_app_state_to_json_and_cache(state).await;
                     let _ = apply_reload_boxed(core).await;
                     send_json(stream, 200, &response).await
                 }
@@ -2871,7 +2865,6 @@ async fn dispatch_other_api(
             match snapshots::import_client_transfer_ticket(state, raw_ticket).await {
                 snapshots::ImportOutcome::ResponseOnly(v) => send_json(stream, 200, &v).await,
                 snapshots::ImportOutcome::AppliedState { response } => {
-                    ubus_bridge::sync_app_state_to_json_and_cache(state).await;
                     let _ = apply_reload_boxed(core).await;
                     send_json(stream, 200, &response).await
                 }
@@ -2926,7 +2919,6 @@ async fn dispatch_other_api(
         ("POST", "/api/settings/reset") => {
             match snapshots::reset_settings_to_defaults(state).await {
                 Ok(resp) => {
-                    ubus_bridge::sync_app_state_to_json_and_cache(state).await;
                     let _ = apply_reload_boxed(core).await;
                     send_json(stream, 200, &resp).await
                 }
@@ -5083,8 +5075,24 @@ fn validate_source_proxy_links(proxy_links: &[String]) -> Result<(), String> {
 }
 
 #[inline(never)]
-async fn sync_uci_snapshot_after_rollback(state: &Arc<AppState>) {
-    ubus_bridge::sync_app_state_to_json_and_cache(state).await;
+async fn commit_history_rollback_and_sync(
+    state: &Arc<AppState>,
+    restored: Box<RouterStoreData>,
+    restore_base_revision: u64,
+    hist_dir: Option<std::path::PathBuf>,
+) -> Result<(), String> {
+    let _uci_guard = ubus_bridge::lock_uci_transaction().await;
+    transaction::commit_transaction_boxed_replacement_in_history_dir(
+        state,
+        restored,
+        restore_base_revision,
+        "rollback",
+        hist_dir,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    ubus_bridge::sync_app_state_to_json_and_cache_uci_locked(state).await;
+    Ok(())
 }
 
 // Keep the large Core reload future out of REST handler state and debug stack frames.
@@ -5188,11 +5196,10 @@ fn rollback_config_history_boxed<'a>(
             }
         };
         let prev_active_id = { state.live.read().await.active_revision_id.clone() };
-        if let Err(e) = transaction::commit_transaction_boxed_replacement_in_history_dir(
+        if let Err(e) = commit_history_rollback_and_sync(
             state,
             restored,
             restore_base_revision,
-            "rollback",
             hist_dir,
         )
         .await
@@ -5202,12 +5209,10 @@ fn rollback_config_history_boxed<'a>(
                 json!({
                     "ok": false,
                     "success": false,
-                    "error": e.to_string()
+                    "error": e
                 }),
             );
         }
-
-        sync_uci_snapshot_after_rollback(state).await;
         let reload_ok = if core.is_manually_stopped() {
             true
         } else {
@@ -5872,9 +5877,34 @@ mod tests {
             .await
             .expect("commit drifted store");
             let lkg_body = serde_json::to_vec(&json!({ "target": "lkg" })).unwrap();
-            let (lkg_status, lkg_resp) =
-                rollback_config_history_boxed(&state, &core, &lkg_body, Some(hist_dir.clone()))
-                    .await;
+            let uci_gate = crate::ubus_bridge::lock_uci_transaction().await;
+            let rollback_state = Arc::clone(&state);
+            let rollback_core = Arc::clone(&core);
+            let rollback_hist_dir = hist_dir.clone();
+            let rollback_body = lkg_body.clone();
+            let rollback_task = tokio::spawn(async move {
+                rollback_config_history_boxed(
+                    &rollback_state,
+                    &rollback_core,
+                    &rollback_body,
+                    Some(rollback_hist_dir),
+                )
+                .await
+            });
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            assert!(
+                !rollback_task.is_finished(),
+                "history rollback must wait for the UCI transaction gate"
+            );
+            assert_eq!(
+                state.data.read().await.settings.tun_mtu,
+                1412,
+                "rollback must not publish Store state while another UCI transaction owns the gate"
+            );
+            drop(uci_gate);
+            let (lkg_status, lkg_resp) = rollback_task
+                .await
+                .expect("rollback task should finish after the UCI gate is released");
             assert_eq!(lkg_status, 200);
             assert_eq!(lkg_resp["lkg"], true);
             assert_eq!(state.data.read().await.settings.tun_mtu, initial_mtu);

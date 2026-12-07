@@ -450,10 +450,20 @@ async fn execute_readonly_tool(
             json!({ "hits": diagnostics::search_knowledge_docs(q) })
         }
         "get_config_diff" => {
-            let (plan_valid, plan_errors, plan_warnings) = {
-                let d = state.data.read().await;
-                let plan = transaction::analyze_config_plan(&d);
-                (plan.valid, plan.errors, plan.warnings)
+            // Config planning needs startup inputs only. Snapshot narrowly, release
+            // the Store lock, then compile off the single-thread Tokio executor.
+            let snapshot = Box::new(state.data.read().await.startup_projection());
+            let plan_result = tokio::task::spawn_blocking(move || {
+                transaction::analyze_config_plan(&snapshot)
+            })
+            .await;
+            let (plan_valid, plan_errors, plan_warnings) = match plan_result {
+                Ok(plan) => (plan.valid, plan.errors, plan.warnings),
+                Err(err) => (
+                    false,
+                    vec![format!("Config plan analysis task failed: {err}")],
+                    Vec::new(),
+                ),
             };
             let live = state.live.read().await;
             json!({
@@ -1462,6 +1472,7 @@ mod tests {
             .stack_size(8 * 1024 * 1024)
             .spawn(|| {
                 let runtime = tokio::runtime::Builder::new_current_thread()
+                    .thread_stack_size(512 * 1024)
                     .enable_all()
                     .build()
                     .expect("AI Doctor test runtime");
