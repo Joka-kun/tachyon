@@ -111,7 +111,7 @@ pub struct SmartDetectEvent {
     pub detail: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct TrsMatchCacheEntry {
     mtime_secs: u64,
     mtime_nanos: u32,
@@ -522,7 +522,7 @@ fn lookup_trs_match_cache(
     if let Some(entry) = st.trs_match_cache.get_mut(&key) {
         let file_unchanged =
             (entry.mtime_secs, entry.mtime_nanos, entry.file_len) == file_fp;
-        let matcher_unchanged = entry.matcher_path == matcher_path
+        let matcher_unchanged = entry.matcher_path.as_path() == matcher_path
             && (
                 entry.matcher_mtime_secs,
                 entry.matcher_mtime_nanos,
@@ -2388,6 +2388,7 @@ mod tests {
         );
         assert_eq!(explain_domain_exclusion("unmatched.org", &data), None);
     }
+
     #[test]
     fn trs_match_cache_is_bounded_lru_and_invalidates_file_or_matcher_fingerprints() {
         let mut st = SmartDetectRuntimeState::default();
@@ -2502,12 +2503,12 @@ mod tests {
         let rules_dir = dir.join("rulesets");
         std::fs::create_dir_all(&rules_dir).unwrap();
         let trs_path = rules_dir.join("trs-russia_outside.trs");
-        std::fs::write(&trs_path, "ru-bank.example\\n").unwrap();
+        std::fs::write(&trs_path, "ru-bank.example\n").unwrap();
 
         let count_log = dir.join("invocations.log");
         let mock_bin = dir.join("mock-tachyon-core.sh");
         let script = format!(
-            "#!/bin/sh\\necho 1 >> \"{}\"\\nif grep -Fxq \"$4\" \"$5\"; then\\n  echo \"[0] match\"\\nfi\\n",
+            "#!/bin/sh\necho 1 >> \"{}\"\nif grep -Fxq \"$4\" \"$5\"; then\n  echo \"[0] match\"\nfi\n",
             count_log.display()
         );
         std::fs::write(&mock_bin, script).unwrap();
@@ -2581,7 +2582,7 @@ mod tests {
         assert_eq!(spawn_count(), 2);
 
         // A length change invalidates both positive/negative results for the changed list.
-        std::fs::write(&trs_path, "ru-bank.example\\nother.example\\n").unwrap();
+        std::fs::write(&trs_path, "ru-bank.example\nother.example\n").unwrap();
         assert_eq!(
             explain_exclusion_trs_match_with_rt(
                 &core,
