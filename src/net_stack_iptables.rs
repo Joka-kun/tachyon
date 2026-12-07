@@ -1659,23 +1659,10 @@ pub fn compile_iptables_tproxy_ruleset_with_caps(
     let selective_targets =
         crate::net_stack::selective_tproxy_targets_if_complete(store, ipv6_active);
     let selective_targets = selective_targets.as_ref();
-    let v4 = compile_tproxy_family_ruleset(
-        store,
-        false,
-        ipv6_active,
-        dns_port,
-        caps,
-        selective_targets,
-    );
+    let v4 =
+        compile_tproxy_family_ruleset(store, false, ipv6_active, dns_port, caps, selective_targets);
     let v6 = ipv6_active.then(|| {
-        compile_tproxy_family_ruleset(
-            store,
-            true,
-            ipv6_active,
-            dns_port,
-            caps,
-            selective_targets,
-        )
+        compile_tproxy_family_ruleset(store, true, ipv6_active, dns_port, caps, selective_targets)
     });
     (v4, v6)
 }
@@ -1720,10 +1707,7 @@ mod p5_bug011_iptables_tests {
             enabled: true,
             action: "proxy".into(),
             connection_type: "proxy".into(),
-            community_lists: vec![format!(
-                "missing-selective-subnets-{}",
-                std::process::id()
-            )],
+            community_lists: vec![format!("missing-selective-subnets-{}", std::process::id())],
             community_subnets: true,
             ..Default::default()
         });
