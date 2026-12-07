@@ -61,8 +61,18 @@ AI Doctor v4 assembles a comparatively large async analysis future. Heap-pin tha
 - Device callbacks carry stable IP identity, not a sorted-vector index; missing devices must fail closed.
 - Keep filesystem discovery, Core requests, sorting and expensive rendering outside store/live lock scopes.
 - Do not infer a runtime speedup from source-level clone counts. Record same-device CPU, RSS, allocations and lock wait/hold measurements.
+- FPTN prefix detection uses ASCII-insensitive prefix comparison instead of allocating a lowercased copy of the complete token. Host/port duplicate detection borrows host strings from the decoded JSON for the set lifetime; preserve deduplication semantics by host plus port. Structural allocation reduction only; no runtime percentage measured.
+- Configuration compilation should reuse one `DhcpSplitDnsContext` snapshot across server-isolation and local DNS generation. Keep the read lazy and consume the cached value when the second stage needs it; avoid repeated `/etc/config/dhcp` reads within one compile.
 - Amnezia Xray normalization preserves Xray-first, sing-box fallback order; the fallback borrows the already-owned outbound slice rather than cloning the full JSON array.
 - Amnezia source import iterates source strings by reference and keeps direct JSON/INI blocks as `Cow::Borrowed`; only compacted multiline `vpn://` payloads require owned strings. Detect ASCII section markers without materializing a lowercased copy.
+- AmneziaWG/Phobos parser helpers live in `config_gen/amnezia.rs`; keep `B64_STD`/`B64_URL` and `split_host_port` dependencies explicit, expose only parent-required helpers, and retain exactly one definition of each parser.
+
+## Configuration parser module boundaries — 2026-12-07
+
+- Keep `config_gen.rs` as the orchestration and compatibility surface; protocol-specific parsing and subscription payload formats live in focused child modules.
+- Re-export only functions required by existing parent callers. Keep helper functions `pub(super)` when they are used only by the parent module; do not broaden crate/public visibility without a consumer.
+- AmneziaWG/Phobos parser helpers belong in `config_gen/amnezia.rs` alongside the existing VPN/Xray parser. During extraction, retain exactly one implementation of each function and preserve the old parser entry points.
+- JSON and Clash YAML subscription payload parsing belongs in `config_gen/subscription.rs`; preserve the existing parent API and recursion-depth guard.
 
 ## Cleanup policy
 
