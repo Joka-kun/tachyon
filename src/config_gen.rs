@@ -14346,7 +14346,10 @@ fn compile_core_config_with_rt_dir(
                 continue;
             }
             let dotted = format!(".{clean}");
-            if !suffixes.iter().any(|existing| existing.eq_ignore_ascii_case(&dotted)) {
+            if !suffixes
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(&dotted))
+            {
                 suffixes.push(dotted);
             }
         }
@@ -29428,7 +29431,9 @@ PersistentKeepalive = 25
             .position(|r| {
                 r["action"] == "reject"
                     && r["inbound"] == json!(["srv-ts"])
-                    && r["domain"].as_array().is_some_and(|a| a.contains(&json!("localhost")))
+                    && r["domain"]
+                        .as_array()
+                        .is_some_and(|a| a.contains(&json!("localhost")))
             })
             .expect("local-domain reject");
         let idx_local = iso_rules
@@ -29452,9 +29457,11 @@ PersistentKeepalive = 25
         let idx_excluded = iso_rules
             .iter()
             .position(|r| {
-                r["source_ip_cidr"].as_array().is_some_and(|a| {
-                    a.iter().any(|v| v.as_str() == Some("192.168.1.50/32"))
-                }) && r["outbound"] == "direct"
+                r["source_ip_cidr"]
+                    .as_array()
+                    .is_some_and(|a| {
+                        a.iter().any(|v| v.as_str() == Some("192.168.1.50/32"))
+                    }) && r["outbound"] == "direct"
             })
             .expect("global excluded_ips direct rule");
         let idx_wifi = iso_rules
@@ -29484,10 +29491,17 @@ PersistentKeepalive = 25
             .find(|r| {
                 r["inbound"] == json!(["srv-ts"])
                     && r["action"] == "reject"
-                    && r["ip_cidr"].as_array().is_some_and(|a| a.contains(&json!("::1/128")))
+                    && r["ip_cidr"]
+                        .as_array()
+                        .is_some_and(|a| a.contains(&json!("::1/128")))
             })
             .expect("IPv4/IPv6 private CIDR reject");
-        assert!(cidr_rule["ip_cidr"].as_array().unwrap().contains(&json!("198.18.0.0/15")));
+        assert!(
+            cidr_rule["ip_cidr"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("198.18.0.0/15"))
+        );
     }
 
     #[test]

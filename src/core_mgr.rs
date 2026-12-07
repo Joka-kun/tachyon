@@ -6048,13 +6048,12 @@ impl CoreManager {
                 }
                 attempted_ids.push(id);
             }
-            if let Err(e) =
-                crate::ubus_bridge::commit_store_boxed_and_sync(
-                    &self.state,
-                    candidate,
-                    "subscription",
-                )
-                .await
+            if let Err(e) = crate::ubus_bridge::commit_store_boxed_and_sync(
+                &self.state,
+                candidate,
+                "subscription",
+            )
+            .await
             {
                 self.state.live.write().await.push_event(
                     "warn",
@@ -6815,12 +6814,8 @@ impl CoreManager {
         } else {
             candidate.outbound_sources.push(warp_src);
         }
-        crate::ubus_bridge::commit_store_boxed_and_sync(
-            &self.state,
-            Box::new(candidate),
-            "warp",
-        )
-        .await?;
+        crate::ubus_bridge::commit_store_boxed_and_sync(&self.state, Box::new(candidate), "warp")
+            .await?;
         self.apply_or_reload().await?;
 
         Ok(prov.payload)
@@ -7455,7 +7450,8 @@ impl CoreManager {
                     Box::new(candidate),
                     "component_action",
                 )
-                .await {
+                .await
+                {
                     json!({
                         "ok": false,
                         "component": component,
@@ -7505,7 +7501,8 @@ impl CoreManager {
                     Box::new(candidate),
                     "component_action",
                 )
-                .await {
+                .await
+                {
                     json!({
                         "ok": false,
                         "component": component,
@@ -7652,14 +7649,15 @@ impl CoreManager {
                     let base_revision = self.state.data.revision();
                     match transaction::load_known_good(&self.state.lkg_path) {
                         Ok(restored) => {
-                            let commit_result = crate::ubus_bridge::commit_store_replacement_and_sync(
-                                &self.state,
-                                Box::new(restored),
-                                base_revision,
-                                "rollback",
-                            )
-                            .await
-                            .map(|_| ());
+                            let commit_result =
+                                crate::ubus_bridge::commit_store_replacement_and_sync(
+                                    &self.state,
+                                    Box::new(restored),
+                                    base_revision,
+                                    "rollback",
+                                )
+                                .await
+                                .map(|_| ());
                             let apply_result = if commit_result.is_ok() {
                                 Some(self.apply_or_reload().await)
                             } else {
