@@ -315,3 +315,11 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - The parent `config_gen.rs` imports only `build_xhttp_transport` and `sanitize_xhttp_transports`; parsing and normalization helpers remain private to the child module.
 - Existing parent-module regression tests continue to exercise Xray JSON/VLESS conversion and sanitizer behavior. Preserve the existing transport JSON output; no Core source, schema or runtime engine changes are intended.
 - This is a module-boundary change, not a runtime performance claim. Keep the exact-source Full/Light CI gate green before further extraction.
+
+## FPTN parser boundary and borrowed expansion — 2026-12-07
+
+- `src/config_gen/fptn.rs` owns FPTN prefix recognition, payload validation, token normalization/decoding, the Brotli Core-CLI fallback, outbound expansion and server-IP extraction.
+- Keep the parent `config_gen.rs` compatibility surface narrow: re-export the existing public FPTN helpers and expose `parse_fptn_token_nodes` at crate scope for the URI parser. Existing CoreManager, UBUS and network-stack call sites should not need to know the module boundary.
+- `expand_fptn_token_outbounds` borrows server objects from the decoded payload rather than deep-cloning each JSON object. Capture the server count before consuming the iterator; preserve duplicate-tag suffixing and stable preferred-server ordering.
+- Match preferred names/hosts with `eq_ignore_ascii_case` to avoid temporary lowercase allocations during sorting. Regression coverage verifies case-insensitive matching and stable order for non-preferred servers.
+- Treat this as a source-level allocation reduction, not a measured runtime speedup. Do not claim throughput, latency, CPU or RSS percentages without same-device OpenWrt measurements. Tachyon Core source and schema remain unchanged.
