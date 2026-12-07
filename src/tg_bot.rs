@@ -55,6 +55,24 @@ pub(crate) const MAX_CHAT_STATES: usize = 32;
 pub(crate) const CHAT_PROMPT_TTL_SECS: u64 = 600;
 const MAX_SEEN_FINISHED_JOBS: usize = 64;
 
+/// Commit Telegram Store changes and publish their JSON/UCI mirror as one serialized operation.
+/// Tests retain the existing no-global-mirror behavior unless they explicitly set TACHYON_DATA_DIR.
+pub(crate) async fn commit_store_and_publish(
+    state: &Arc<AppState>,
+    candidate: Box<RouterStoreData>,
+    source: &str,
+) -> anyhow::Result<()> {
+    if std::env::var_os("TACHYON_DATA_DIR").is_some() || cfg!(not(test)) {
+        crate::ubus_bridge::commit_store_boxed_and_sync(state, candidate, source)
+            .await
+            .map(|_| ())
+    } else {
+        crate::transaction::commit_transaction_boxed(state, candidate, source)
+            .await
+            .map(|_| ())
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct BotDocument {
     pub filename: String,

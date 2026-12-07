@@ -886,22 +886,11 @@ fn format_reload_warn(warn: Option<String>) -> String {
         .unwrap_or_default()
 }
 
-async fn sync_tg_store_json_and_cache(state: &AppState) {
-    if std::env::var_os("TACHYON_DATA_DIR").is_some() || cfg!(not(test)) {
-        crate::ubus_bridge::sync_app_state_to_json_and_cache(state).await;
-    }
-}
-
 async fn commit_and_sync_tg_tx_boxed(
     state: &Arc<AppState>,
     candidate: Box<RouterStoreData>,
 ) -> anyhow::Result<()> {
-    Box::pin(crate::transaction::commit_transaction_boxed(
-        state, candidate, "save",
-    ))
-    .await?;
-    sync_tg_store_json_and_cache(state).await;
-    Ok(())
+    super::commit_store_and_publish(state, candidate, "save").await
 }
 
 async fn commit_and_sync_tg_tx(

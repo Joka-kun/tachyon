@@ -3482,6 +3482,9 @@ impl CoreManager {
             anyhow::bail!("Рабочий конфиг для автоматического отката не найден");
         };
 
+        // Keep the replacement commit and JSON/UCI publication atomic with respect to
+        // staged UCI edits; release the gate before reloading the runtime.
+        let uci_guard = crate::ubus_bridge::lock_uci_transaction().await;
         transaction::commit_transaction_boxed_replacement_in_history_dir(
             &self.state,
             working_store,
@@ -3490,8 +3493,8 @@ impl CoreManager {
             hist_dir,
         )
         .await?;
-
-        crate::ubus_bridge::sync_app_state_to_json_and_cache(&self.state).await;
+        crate::ubus_bridge::sync_app_state_to_json_and_cache_uci_locked(&self.state).await;
+        drop(uci_guard);
 
         let rb_rev_id = {
             let mut live = self.state.live.write().await;

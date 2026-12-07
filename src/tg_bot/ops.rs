@@ -217,25 +217,13 @@ pub(crate) fn apply_desync_strategy_to_section(sec: &mut RoutingSection, args_st
 
 type BoxOpsFuture<'a> = Pin<Box<dyn Future<Output = BotReply> + Send + 'a>>;
 
-async fn sync_tg_store_json_and_cache(state: &AppState) {
-    if std::env::var_os("TACHYON_DATA_DIR").is_some() || cfg!(not(test)) {
-        crate::ubus_bridge::sync_app_state_to_json_and_cache(state).await;
-    }
-}
-
 async fn commit_tx_boxed_store(
     state: &Arc<AppState>,
     candidate: Box<RouterStoreData>,
 ) -> anyhow::Result<()> {
     let state = Arc::clone(state);
     tokio::spawn(async move {
-        Box::pin(transaction::commit_transaction_boxed(
-            &state, candidate, "save",
-        ))
-        .await
-        .map(|_| ())?;
-        sync_tg_store_json_and_cache(&state).await;
-        Ok(())
+        super::commit_store_and_publish(&state, candidate, "save").await
     })
     .await
     .map_err(|e| anyhow::anyhow!("commit task panicked: {e}"))?
@@ -3534,10 +3522,7 @@ async fn toggle_feature_setting_reply(
         .find(|sp| sp.key == key)
         .map_or(ToggleApplyKind::None, |sp| sp.apply);
 
-    let save_res = Box::pin(crate::transaction::commit_transaction_boxed(
-        state, candidate, "save",
-    ))
-    .await;
+    let save_res = super::commit_store_and_publish(state, candidate, "save").await;
     let notice = match save_res {
         Ok(_report) => {
             let (new_val, saved_network) = {
@@ -3548,7 +3533,6 @@ async fn toggle_feature_setting_reply(
                         .then(|| data.network_stack_projection()),
                 )
             };
-            sync_tg_store_json_and_cache(state).await;
             let apply_warn = match apply_kind {
                 ToggleApplyKind::Reload => Box::pin(core.apply_or_reload())
                     .await
