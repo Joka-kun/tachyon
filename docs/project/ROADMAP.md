@@ -5,7 +5,7 @@ Last updated: 2026-12-07
 ## Current baseline
 
 - Repository: `Joka-kun/tachyon`; active working branch: `product`.
-- Latest source baseline: `3341d3e9981f563fa0d076da8137edaff48464c3` (UBUS UI extraction plus formatting and test-scope fixes). The 1,200-line LuCI shell/translation/static-asset block lives in `src/ubus_bridge/ui.rs`; UBUS dispatch remains in the parent module. The current branch tip is a documentation-only roadmap refresh. Exact-source CI [47838335979](https://github.com/Joka-kun/tachyon/actions/runs/47838335979) is pending.
+- Latest source baseline: `e896b5553829b3c32fdce94fc7ec9abf6f4e8189`. The 1,200-line LuCI shell/translation/static-asset block lives in `src/ubus_bridge/ui.rs`; merged-subscription outbound construction now avoids cloning the full `OutboundSource` and re-copying its cached node vector. Exact-source CI [47839106733](https://github.com/Joka-kun/tachyon/actions/runs/47839106733) is pending.
 - Fork package version remains `2.0.0`. The latest reviewed upstream baseline is `v2.0.1-rc.15` at `57f3d38ac021db2b8a62de2cfe7f79d35ce66950`, the current upstream default branch `main` (no upstream `2.0` branch). Selected RC14 stack-safety and OpenVPN UCI-import changes are backported; do not bump the package version or merge upstream blindly.
 - Git ancestry against upstream `main`: `product` is 1027 commits ahead and 104 behind; merge base `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`. These are graph counts, not a recommendation to merge; only selectively backport relevant fixes.
 - Branches: `main`, `product`, and `qualification/product-upstream-config-plan-projection-20261206`. Open PRs: **0**. No new branches or PRs were created.
@@ -59,9 +59,9 @@ Last updated: 2026-12-07
 
 ## Current CI qualification
 
-- Current product source commit: `3341d3e9981f563fa0d076da8137edaff48464c3`. Exact-tree workflow [47838335979](https://github.com/Joka-kun/tachyon/actions/runs/47838335979) is pending.
-- The immediately preceding source baseline `cc662f9` completed exact-head CI successfully: 4/4 jobs passed (Rust Check/Test/Pure-Rust Audit; Frontend/Locale; ShellCheck/Packager; ARM64 package qualification).
-- The current source tree includes stack-safety hardening, fail-closed TRS path validation, DNS recommendation persistence, OpenVPN UCI import parity and the UBUS UI module extraction. Do not claim the latest tree qualified until workflow 47838335979 completes successfully.
+- Current product source commit: `e896b5553829b3c32fdce94fc7ec9abf6f4e8189`. Exact-tree workflow [47839106733](https://github.com/Joka-kun/tachyon/actions/runs/47839106733) is pending.
+- The last fully confirmed source baseline remains `cc662f9`, where all 4 exact-head jobs passed. The intervening UBUS UI extraction and merged-subscription optimization must still pass their own exact-head workflow.
+- The current source tree includes stack-safety hardening, fail-closed TRS path validation, DNS recommendation persistence, OpenVPN UCI import parity, the UBUS UI module extraction and merged-subscription clone reduction. Do not claim the latest tree qualified until workflow 47839106733 completes successfully.
 - CI does not replace same-device runtime benchmarking for throughput, latency, CPU, peak RSS or allocation claims.
 - No release, package promotion, installation or deployment was performed.
 
@@ -79,6 +79,7 @@ Last updated: 2026-12-07
 
 ## P1 — Performance and architecture
 - [x] Apply the actual DNS benchmark recommendation instead of fixed Cloudflare/Google defaults; preserve the current UCI/Store transaction and Core reload path.
+- [x] Avoid cloning the full `OutboundSource` and cloning merged cached nodes twice during merged-subscription outbound generation. The builder now accepts an owned node vector while borrowing source metadata; regression coverage compares the merged result with a premerged equivalent. This is a structural allocation reduction, not a measured runtime percentage.
 
 - [x] Use compact `startup_projection()` snapshots for AI Doctor, UBUS config-plan, engine-plan and inbound checks.
 - [x] Offload synchronous Config Plan analysis from the Tokio executor.
@@ -93,7 +94,7 @@ Last updated: 2026-12-07
 
 ## P2 — Hygiene and branch consolidation
 
-- [x] Scan the exact `product` tree at `e139934`: 644 tracked blobs, 28,891,105 bytes, no duplicate blob groups, no suspicious temporary/backup paths and no tracked build-output directories. No additional safe file deletion candidate was established.
+- [x] Scan the exact `product` tree at `e896b55`: 644 tracked blobs, 28,894,587 bytes, 0 duplicate blob groups, no suspicious temporary/backup paths and no tracked build-output directories. No additional safe file deletion candidate was established.
 - [x] Verify there are no open PRs.
 - [x] Consolidate ARM64 qualification onto `product`; the old qualification ref is inert and has no CI dependency.
 - [x] Run the exact-tree deletion gate across source, generators, scripts, packaging, CI, docs, tests and downstream consumers. Remove the stale `docs/project/tasks/WORKER_CYCLE_2_20261205.md` snapshot: it was not referenced by current Roadmap/Engineering Notes, build scripts or CI and duplicated the live project-status source. No runtime source or test files were deleted.
