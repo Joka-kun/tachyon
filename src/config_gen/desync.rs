@@ -664,4 +664,3 @@ pub(super) fn build_desync_outbound_from_section(sec: &RoutingSection, tag: &str
         false,
     )
 }
-
