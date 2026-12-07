@@ -293,6 +293,8 @@ pub(crate) struct SelectiveTproxyTargets {
     pub src_v6: Vec<String>,
     pub src_macs: Vec<String>,
     pub scoped_rules: Vec<SelectiveScopedRule>,
+    /// False when an active routing target cannot be represented by the collected CIDR sets.
+    pub complete: bool,
 }
 
 fn format_ipv4_interval_or_cidr(start: u32, end: u32) -> String {
@@ -507,21 +509,27 @@ fn push_nft_cidr_str(
     seen_v6: &mut std::collections::HashSet<String>,
     include_v6: bool,
     cidr: &str,
-) {
+) -> bool {
     let t = cidr.trim();
     if t.is_empty() {
-        return;
+        return false;
     }
     let is_v6 = t.contains(':');
     if is_v6 && !include_v6 {
-        return;
+        return false;
     }
     if is_v6 {
         if seen_v6.insert(t.to_string()) {
             v6.push(t.to_string());
+            true
+        } else {
+            false
         }
     } else if seen_v4.insert(t.to_string()) {
         v4.push(t.to_string());
+        true
+    } else {
+        false
     }
 }
 
@@ -532,18 +540,25 @@ struct SelectiveCidrSink<'a> {
     seen_v6: &'a mut std::collections::HashSet<String>,
     include_v6: bool,
     budget: &'a mut usize,
+    complete: &'a mut bool,
 }
 
 impl SelectiveCidrSink<'_> {
     fn push(&mut self, cidr: &str) {
-        push_nft_cidr_str(
+        if *self.budget == 0 {
+            *self.complete = false;
+            return;
+        }
+        if push_nft_cidr_str(
             self.v4,
             self.v6,
             self.seen_v4,
             self.seen_v6,
             self.include_v6,
             cidr,
-        );
+        ) {
+            *self.budget = self.budget.saturating_sub(1);
+        }
     }
 }
 
@@ -551,13 +566,14 @@ fn load_community_list_cidrs_for_selective(
     store: &RouterStoreData,
     list_name: &str,
     sink: &mut SelectiveCidrSink<'_>,
-) {
+) -> bool {
     if *sink.budget == 0 {
-        return;
+        *sink.complete = false;
+        return false;
     }
     let clean = list_name.trim().trim_start_matches("trs-");
     if clean.is_empty() {
-        return;
+        return false;
     }
     let clean_lc = clean.to_ascii_lowercase();
     let canonical = crate::config_gen::resolve_tachyon_list_canonical_name(
@@ -598,17 +614,22 @@ fn load_community_list_cidrs_for_selective(
         for fname in &trs_candidates {
             let p = Path::new(dir).join(fname);
             if let Ok(bytes) = std::fs::read(&p) {
-                let (v4s, v6s) = extract_trs_cidrs(&bytes, sink.include_v6, *sink.budget);
+                let remaining = *sink.budget;
+                let (v4s, v6s) = extract_trs_cidrs(&bytes, sink.include_v6, remaining);
                 let added = v4s.len() + v6s.len();
-                for s in v4s {
-                    sink.push(&s);
-                }
-                for s in v6s {
-                    sink.push(&s);
-                }
                 if added > 0 {
-                    *sink.budget = sink.budget.saturating_sub(added);
-                    return;
+                    for s in v4s {
+                        sink.push(&s);
+                    }
+                    for s in v6s {
+                        sink.push(&s);
+                    }
+                    // The parser is bounded. If it fills the budget, the source may have
+                    // been truncated, so do not claim that selective routing is complete.
+                    if added >= remaining {
+                        *sink.complete = false;
+                    }
+                    return true;
                 }
             }
         }
@@ -628,15 +649,18 @@ fn load_community_list_cidrs_for_selective(
                 let cidrs = crate::config_gen::parse_valid_cidr_list(&raw);
                 if !cidrs.is_empty() {
                     let take = cidrs.len().min(*sink.budget);
-                    for c in cidrs.into_iter().take(take) {
-                        sink.push(&c);
+                    for c in cidrs.iter().take(take) {
+                        sink.push(c);
                     }
-                    *sink.budget = sink.budget.saturating_sub(take);
-                    return;
+                    if take < cidrs.len() {
+                        *sink.complete = false;
+                    }
+                    return true;
                 }
             }
         }
     }
+    false
 }
 
 fn collect_community_subnet_tokens_for_selective(
@@ -684,8 +708,8 @@ fn collect_community_subnet_tokens_for_selective(
             for sub in crate::config_gen::DISCORD_DEDICATED_SUBNETS {
                 sink.push(sub);
             }
-        } else {
-            load_community_list_cidrs_for_selective(store, &canonical, sink);
+        } else if !load_community_list_cidrs_for_selective(store, &canonical, sink) {
+            *sink.complete = false;
         }
     }
 
@@ -743,7 +767,10 @@ pub(crate) fn collect_selective_tproxy_targets_with_ipv6(
     include_v6: bool,
 ) -> SelectiveTproxyTargets {
     const SELECTIVE_CIDR_BUDGET: usize = 4096;
-    let mut out = SelectiveTproxyTargets::default();
+    let mut out = SelectiveTproxyTargets {
+        complete: true,
+        ..Default::default()
+    };
     let cond_map: HashMap<&str, &crate::store::TrafficCondition> = store
         .conditions
         .iter()
@@ -772,6 +799,9 @@ pub(crate) fn collect_selective_tproxy_targets_with_ipv6(
             "direct" | "bypass" | "hosts" | "block" | "reject" | "dns"
         ) {
             continue;
+        }
+        if !sec.asn_list.is_empty() || !sec.geoip_codes.is_empty() {
+            out.complete = false;
         }
         for tok in &sec.user_subnets {
             push_selective_ip_unique(
@@ -805,6 +835,7 @@ pub(crate) fn collect_selective_tproxy_targets_with_ipv6(
                 seen_v6: &mut seen_dst_v6,
                 include_v6,
                 budget: &mut budget,
+                complete: &mut out.complete,
             };
             collect_community_subnet_tokens_for_selective(
                 store,
@@ -853,6 +884,12 @@ pub(crate) fn collect_selective_tproxy_targets_with_ipv6(
         if !cond.enabled {
             continue;
         }
+        if !cond.asn_list.is_empty()
+            || !cond.geoip_codes.is_empty()
+            || !cond.remote_subnet_lists.is_empty()
+        {
+            out.complete = false;
+        }
         let cond_ports = normalize_nft_port_tokens(&cond.ports);
         let cond_l4 = match cond.l4_proto.trim().to_ascii_lowercase().as_str() {
             "tcp" => "tcp".to_string(),
@@ -893,6 +930,7 @@ pub(crate) fn collect_selective_tproxy_targets_with_ipv6(
                     seen_v6: &mut r_seen_dst_v6,
                     include_v6,
                     budget: &mut budget,
+                    complete: &mut out.complete,
                 };
                 collect_community_subnet_tokens_for_selective(
                     store,
@@ -960,6 +998,7 @@ pub(crate) fn collect_selective_tproxy_targets_with_ipv6(
                     seen_v6: &mut seen_dst_v6,
                     include_v6,
                     budget: &mut budget,
+                    complete: &mut out.complete,
                 };
                 collect_community_subnet_tokens_for_selective(
                     store,
@@ -2971,7 +3010,8 @@ fn compile_nftables_ruleset_full_with_opts(
     }
 
     let selective_targets = selective_tproxy_active(store)
-        .then(|| collect_selective_tproxy_targets_with_ipv6(store, ipv6_active));
+        .then(|| collect_selective_tproxy_targets_with_ipv6(store, ipv6_active))
+        .filter(|targets| targets.complete);
     const INLINE_DST_LIMIT: usize = 8;
     if let Some(ref targets) = selective_targets {
         if targets.dst_v4.len() > INLINE_DST_LIMIT {
@@ -11073,6 +11113,101 @@ table inet TachyonTable {
         assert!(selective_tproxy_active(&store));
         store.settings.smart_detect = true;
         assert!(!selective_tproxy_active(&store));
+    }
+
+    #[test]
+    fn test_selective_tproxy_falls_back_for_dynamic_ip_targets() {
+        let base_store = || {
+            let mut store = RouterStoreData::default();
+            store.settings.proxy_mode = "tproxy".to_string();
+            store.settings.routing_strategy = "split".to_string();
+            store.settings.fakeip_enabled = true;
+            store.settings.selective_tproxy = true;
+            store.sections.push(crate::store::RoutingSection {
+                id: "Proxy".to_string(),
+                enabled: true,
+                action: "proxy".to_string(),
+                connection_type: "proxy".to_string(),
+                ..Default::default()
+            });
+            store
+        };
+
+        let mut section_geoip = base_store();
+        section_geoip.sections[0].geoip_codes = vec!["us".to_string()];
+        assert!(!collect_selective_tproxy_targets(&section_geoip).complete);
+
+        let mut section_asn = base_store();
+        section_asn.sections[0].asn_list = vec!["AS15169".to_string()];
+        assert!(!collect_selective_tproxy_targets(&section_asn).complete);
+
+        let mut condition_geoip = base_store();
+        condition_geoip.conditions.push(crate::store::TrafficCondition {
+            id: "geoip".to_string(),
+            enabled: true,
+            geoip_codes: vec!["us".to_string()],
+            ..Default::default()
+        });
+        condition_geoip.sections[0].condition_refs = vec!["geoip".to_string()];
+        assert!(!collect_selective_tproxy_targets(&condition_geoip).complete);
+
+        let mut condition_asn = base_store();
+        condition_asn.conditions.push(crate::store::TrafficCondition {
+            id: "asn".to_string(),
+            enabled: true,
+            asn_list: vec!["AS15169".to_string()],
+            ..Default::default()
+        });
+        condition_asn.sections[0].condition_refs = vec!["asn".to_string()];
+        assert!(!collect_selective_tproxy_targets(&condition_asn).complete);
+
+        let mut condition_remote_subnets = base_store();
+        condition_remote_subnets.conditions.push(crate::store::TrafficCondition {
+            id: "remote-subnets".to_string(),
+            enabled: true,
+            remote_subnet_lists: vec!["custom-subnets".to_string()],
+            ..Default::default()
+        });
+        condition_remote_subnets.sections[0].condition_refs =
+            vec!["remote-subnets".to_string()];
+        assert!(!collect_selective_tproxy_targets(&condition_remote_subnets).complete);
+
+        let nft = compile_nftables_ruleset(&section_geoip);
+        let pre_start = nft.find("chain prerouting {").expect("prerouting");
+        let out_start = nft.find("chain mangle_output {").expect("mangle_output");
+        let pre = &nft[pre_start..out_start];
+        assert!(
+            pre.contains("meta l4proto { tcp, udp } tproxy ip to 127.0.0.1:1602"),
+            "unmaterialized GeoIP targets must use the safe full-TProxy fallback"
+        );
+        assert!(
+            !nft.contains("set selective_dst_v4"),
+            "incomplete selective sets must not be emitted"
+        );
+    }
+
+    #[test]
+    fn test_selective_tproxy_falls_back_for_unresolved_custom_subnet_lists() {
+        let mut store = RouterStoreData::default();
+        store.settings.proxy_mode = "tproxy".to_string();
+        store.settings.routing_strategy = "split".to_string();
+        store.settings.fakeip_enabled = true;
+        store.settings.selective_tproxy = true;
+        store.sections.push(crate::store::RoutingSection {
+            id: "Proxy".to_string(),
+            enabled: true,
+            action: "proxy".to_string(),
+            connection_type: "proxy".to_string(),
+            rule_set_with_subnets: vec![
+                "tachyon-missing-selective-subnet-fixture-20261207".to_string(),
+            ],
+            ..Default::default()
+        });
+
+        assert!(
+            !collect_selective_tproxy_targets(&store).complete,
+            "a custom subnet list without a local CIDR cache must disable selective TProxy"
+        );
     }
 
 
