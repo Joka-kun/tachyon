@@ -229,43 +229,45 @@ pub fn is_section_eligible(sec: &RoutingSection, sources: &[OutboundSource]) -> 
 /// 3. Otherwise the first eligible tunnel section in `data.sections` (never `block`/`direct`/`desync`).
 pub fn resolve_target_sections(data: &RouterStoreData) -> Vec<String> {
     let source_index = build_source_eligibility_index(&data.outbound_sources);
-    let mut sections_by_id = HashMap::with_capacity(data.sections.len());
-    for section in &data.sections {
-        sections_by_id.entry(section.id.as_str()).or_insert(section);
-    }
 
     let explicit = data.settings.smart_detect_section.trim();
     if !explicit.is_empty()
-        && let Some(section) = sections_by_id.get(explicit).copied()
+        && let Some(section) = data.sections.iter().find(|section| section.id == explicit)
         && is_section_eligible_with_index(section, &source_index)
     {
         return vec![section.id.clone()];
     }
 
-    let mut out = Vec::new();
-    let mut seen = HashSet::with_capacity(data.settings.smart_detect_sections.len());
-    for id in &data.settings.smart_detect_sections {
-        let trimmed = id.trim();
-        if trimmed.is_empty() || !seen.insert(trimmed) {
-            continue;
+    if !data.settings.smart_detect_sections.is_empty() {
+        let mut sections_by_id = HashMap::with_capacity(data.sections.len());
+        for section in &data.sections {
+            sections_by_id.entry(section.id.as_str()).or_insert(section);
         }
-        if let Some(section) = sections_by_id.get(trimmed).copied()
-            && is_section_eligible_with_index(section, &source_index)
-        {
-            out.push(section.id.clone());
+
+        let mut out = Vec::new();
+        let mut seen = HashSet::with_capacity(data.settings.smart_detect_sections.len());
+        for id in &data.settings.smart_detect_sections {
+            let trimmed = id.trim();
+            if trimmed.is_empty() || !seen.insert(trimmed) {
+                continue;
+            }
+            if let Some(section) = sections_by_id.get(trimmed).copied()
+                && is_section_eligible_with_index(section, &source_index)
+            {
+                out.push(section.id.clone());
+            }
         }
-    }
-    if !out.is_empty() {
-        return out;
+        if !out.is_empty() {
+            return out;
+        }
     }
 
     for section in &data.sections {
         if is_section_eligible_with_index(section, &source_index) {
-            out.push(section.id.clone());
-            break;
+            return vec![section.id.clone()];
         }
     }
-    out
+    Vec::new()
 }
 
 /// List all active tunnel sections eligible as Smart Detect targets.
