@@ -1,3 +1,4 @@
+/* eslint-disable-next-line @typescript-eslint/ban-ts-comment -- LuCI injects required globals at runtime. */
 // @ts-nocheck
 
 
