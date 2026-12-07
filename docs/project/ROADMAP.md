@@ -44,8 +44,8 @@ Last updated: 2026-12-07
 
 - Latest exact-head run: [47790966747](https://github.com/Joka-kun/tachyon/actions/runs/47790966747), source head `a6f8fb8c`.
 - ShellCheck/Packager Check: passed.
-- Frontend/locale sync: in progress at the time of this update.
-- Rust Full/Light Clippy and tests, musl cross-compilation, and ARM64 package qualification: pending in this run.
+- Frontend/locale sync: passed.
+- Rust Check: Clippy is running; Full/Light unit tests, musl cross-compilation and ARM64 package qualification are pending.
 - Previous run [47789813910](https://github.com/Joka-kun/tachyon/actions/runs/47789813910) passed formatting and Clippy but exposed one nested-condition test-fixture issue. The fixture was corrected in `a6f8fb8c` by enabling both parent and child conditions; production behavior for disabled conditions remains unchanged.
 - Do not claim full package qualification until the latest exact-head workflow completes successfully.
 
