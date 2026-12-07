@@ -687,6 +687,7 @@ fn parse_pattern_and_flags(raw: &str) -> Option<(&str, bool)> {
 ///
 /// Defaults to case-insensitive matching; `(?-i)` disables it and `/pat/i` wrappers
 /// are unwrapped automatically. Malformed or overly complex patterns return `false`.
+#[cfg(test)]
 pub fn regex_is_match(pattern: &str, text: &str) -> bool {
     CompiledRegex::new(pattern).is_some_and(|regex| regex.is_match(text))
 }
@@ -755,6 +756,7 @@ impl CompiledRegex {
         RegexMatchScratch::new(self.states.len())
     }
 
+    #[cfg(test)]
     pub(crate) fn is_match(&self, text: &str) -> bool {
         let mut scratch = self.new_scratch();
         self.is_match_with_scratch(text, &mut scratch)
