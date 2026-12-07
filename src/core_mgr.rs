@@ -2850,7 +2850,7 @@ impl CoreManager {
                 if let Some(child) = retried_child {
                     child
                 } else {
-                        safe_minimal_active = true;
+                    safe_minimal_active = true;
                     let (key, label) = Self::attribute_error_to_store_entity(
                         &first_err,
                         &prepared_cfg,
