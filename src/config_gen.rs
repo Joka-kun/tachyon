@@ -3690,7 +3690,14 @@ fn strip_outbound_service_fields(v: &mut Value) {
 
 /// Build outbound JSON objects for an `OutboundSource` and return `(tag, json, visible_in_selector)` tuples.
 pub(crate) fn build_source_outbounds(src: &OutboundSource) -> Vec<(String, Value, bool)> {
-    build_source_outbounds_inner(src)
+    build_source_outbounds_with_cached_nodes(src, None)
+}
+
+fn build_source_outbounds_with_cached_nodes(
+    src: &OutboundSource,
+    cached_nodes: Option<Vec<ParsedProxyNode>>,
+) -> Vec<(String, Value, bool)> {
+    build_source_outbounds_inner(src, cached_nodes)
         .into_iter()
         .map(|(tag, mut val, visible)| {
             strip_outbound_service_fields(&mut val);
@@ -3699,7 +3706,10 @@ pub(crate) fn build_source_outbounds(src: &OutboundSource) -> Vec<(String, Value
         .collect()
 }
 
-fn build_source_outbounds_inner(src: &OutboundSource) -> Vec<(String, Value, bool)> {
+fn build_source_outbounds_inner(
+    src: &OutboundSource,
+    cached_nodes: Option<Vec<ParsedProxyNode>>,
+) -> Vec<(String, Value, bool)> {
     let mut raw_out: Vec<(String, Value)> = Vec::new();
     if !src.enabled {
         return Vec::new();
@@ -4954,7 +4964,10 @@ fn build_source_outbounds_inner(src: &OutboundSource) -> Vec<(String, Value, boo
             }
         }
         _ => {
-            return build_filtered_source_nodes(src);
+            return build_filtered_source_nodes_from_nodes(
+                src,
+                cached_nodes.unwrap_or_else(|| src.cached_nodes.clone()),
+            );
         }
     }
     raw_out
@@ -4991,10 +5004,9 @@ pub(crate) fn build_all_source_outbounds_from_sources(
             if src.source_type == "subscription" && !src.merged_subscription_ids.is_empty() {
                 let src_map = src_map
                     .get_or_insert_with(|| sources.iter().map(|s| (s.id.as_str(), s)).collect());
-                let mut merged = src.clone();
+                let mut merged_nodes = src.cached_nodes.clone();
                 let mut seen_ids = HashSet::from([src.id.as_str()]);
-                let mut seen_node_keys: HashSet<String> = merged
-                    .cached_nodes
+                let mut seen_node_keys: HashSet<String> = merged_nodes
                     .iter()
                     .map(outbound_dedup_key_pub)
                     .filter(|k| !k.is_empty())
@@ -5015,12 +5027,12 @@ pub(crate) fn build_all_source_outbounds_from_sources(
                         for n in &dep_src.cached_nodes {
                             let k = outbound_dedup_key_pub(n);
                             if k.is_empty() || seen_node_keys.insert(k) {
-                                merged.cached_nodes.push(n.clone());
+                                merged_nodes.push(n.clone());
                             }
                         }
                     }
                 }
-                build_source_outbounds(&merged)
+                build_source_outbounds_with_cached_nodes(src, Some(merged_nodes))
             } else {
                 build_source_outbounds(src)
             };
@@ -8266,7 +8278,13 @@ fn is_specific_country_group(label: &str) -> bool {
 }
 
 fn build_filtered_source_nodes(src: &OutboundSource) -> Vec<(String, Value, bool)> {
-    let mut nodes: Vec<ParsedProxyNode> = src.cached_nodes.clone();
+    build_filtered_source_nodes_from_nodes(src, src.cached_nodes.clone())
+}
+
+fn build_filtered_source_nodes_from_nodes(
+    src: &OutboundSource,
+    mut nodes: Vec<ParsedProxyNode>,
+) -> Vec<(String, Value, bool)> {
     nodes.retain(|n| {
         n.server.trim().is_empty()
             || matches!(n.protocol.as_str(), "urltest" | "selector")
@@ -35831,6 +35849,45 @@ proxies:
             .find(|s| s["tag"] == "dns-remote-1")
             .unwrap();
         assert_eq!(primary_srv["detour"], "adaptive-desync-default");
+    }
+
+    #[test]
+    fn merged_subscription_outbound_build_matches_premerged_source() {
+        let dependency = OutboundSource {
+            id: "sub_dependency".into(),
+            enabled: true,
+            source_type: "subscription".into(),
+            cached_nodes: vec![ParsedProxyNode {
+                tag: "Merged Edge".into(),
+                protocol: "vless".into(),
+                server: "198.51.100.10".into(),
+                server_port: 443,
+                country: "DE".into(),
+                raw_uri: String::new(),
+                outbound_json: json!({
+                    "type": "vless",
+                    "tag": "Merged Edge",
+                    "server": "198.51.100.10",
+                    "server_port": 443,
+                    "uuid": "11111111-1111-1111-1111-111111111111"
+                }),
+            }],
+            ..Default::default()
+        };
+        let merged = OutboundSource {
+            id: "sub_merged".into(),
+            enabled: true,
+            source_type: "subscription".into(),
+            merged_subscription_ids: vec!["sub_dependency".into()],
+            ..Default::default()
+        };
+
+        let mut premerged = merged.clone();
+        premerged.cached_nodes = dependency.cached_nodes.clone();
+        let expected = build_all_source_outbounds_from_sources(&[premerged]);
+        let actual = build_all_source_outbounds_from_sources(&[merged, dependency]);
+
+        assert_eq!(actual["sub_merged"], expected["sub_merged"]);
     }
 
     #[test]
