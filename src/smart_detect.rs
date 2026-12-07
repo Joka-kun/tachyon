@@ -622,7 +622,9 @@ async fn explain_exclusion_trs_match_with_rt(
         let paths = find_trs_list_paths(data, &token);
         if paths.is_empty() {
             unavailable_reason.get_or_insert_with(|| {
-                format!("Configured exclusion list '{token}' is not present in the rulesets directories")
+                format!(
+                    "Configured exclusion list '{token}' is not present in the rulesets directories"
+                )
             });
             continue;
         }
@@ -632,14 +634,7 @@ async fn explain_exclusion_trs_match_with_rt(
             if let (Some(file_fp), Some(matcher_fp)) = (file_fp, matcher_fp) {
                 let cached = {
                     let mut rt = rt_lock.write().await;
-                    lookup_trs_match_cache(
-                        &mut rt,
-                        host,
-                        &path,
-                        file_fp,
-                        &matcher_path,
-                        matcher_fp,
-                    )
+                    lookup_trs_match_cache(&mut rt, host, &path, file_fp, &matcher_path, matcher_fp)
                 };
                 match cached {
                     Some(true) => {
@@ -734,17 +729,30 @@ async fn explain_exclusion_trs_match(
 ) -> TrsExclusionResult {
     let bin_path = core.resolve_bin_path().await;
     if bin_path.trim().is_empty() {
-        return TrsExclusionResult::Unavailable(
-            "Tachyon Core matcher path is empty".to_string(),
-        );
+        return TrsExclusionResult::Unavailable("Tachyon Core matcher path is empty".to_string());
     }
-    explain_exclusion_trs_match_with_rt(
-        Path::new(&bin_path),
-        host,
-        data,
-        runtime_state(),
+    explain_exclusion_trs_match_with_rt(Path::new(&bin_path), host, data, runtime_state()).await
+}
+
+fn trs_exclusion_result_reason(result: TrsExclusionResult) -> Option<String> {
+    match result {
+        TrsExclusionResult::Matched(reason) => Some(reason),
+        TrsExclusionResult::NoMatch => None,
+        TrsExclusionResult::Unavailable(reason) => {
+            Some(format!("trs_exclusion_unavailable:{reason}"))
+        }
+    }
+}
+
+async fn domain_matches_exclusion_trs_lists(
+    core: &CoreManager,
+    host: &str,
+    data: &RouterStoreData,
+) -> bool {
+    !matches!(
+        explain_exclusion_trs_match(core, host, data).await,
+        TrsExclusionResult::NoMatch
     )
-    .await
 }
 
 pub fn explain_domain_exclusion(host: &str, data: &RouterStoreData) -> Option<String> {
@@ -1310,17 +1318,16 @@ async fn probe_single_domain_with_plan(
         }
     }
 
-    let exclude_reason = if let Some(reason) = explain_domain_exclusion(&domain, data) {
-        Some(reason)
-    } else if let Some(reason) = explain_domain_exclusion(&saved_rule, data) {
-        Some(reason)
-    } else if let Some(reason) = explain_exclusion_trs_match(core, &domain, data).await {
-        Some(reason)
-    } else if saved_rule != domain {
-        explain_exclusion_trs_match(core, &saved_rule, data).await
-    } else {
-        None
-    };
+    let mut exclude_reason = explain_domain_exclusion(&domain, data)
+        .or_else(|| explain_domain_exclusion(&saved_rule, data));
+    if exclude_reason.is_none() {
+        exclude_reason =
+            trs_exclusion_result_reason(explain_exclusion_trs_match(core, &domain, data).await);
+    }
+    if exclude_reason.is_none() && saved_rule != domain {
+        exclude_reason =
+            trs_exclusion_result_reason(explain_exclusion_trs_match(core, &saved_rule, data).await);
+    }
 
     let (verdict, applied) = if direct_ms.is_some() {
         ("direct_reachable".to_string(), false)
@@ -2662,11 +2669,11 @@ mod tests {
 
         let write_matcher = |name: &str, output: &str, exit_code: i32| {
             let path = dir.join(name);
-            let script = format!(
-                "#!/bin/sh\nprintf '%s\\n' '{output}'\nexit {exit_code}\n"
-            );
+            let script = format!("#!/bin/sh\nprintf '%s\\n' '{output}'\nexit {exit_code}\n");
             std::fs::write(&path, script).expect("write matcher fixture");
-            let mut permissions = std::fs::metadata(&path).expect("matcher metadata").permissions();
+            let mut permissions = std::fs::metadata(&path)
+                .expect("matcher metadata")
+                .permissions();
             permissions.set_mode(0o755);
             std::fs::set_permissions(&path, permissions).expect("make matcher executable");
             path
@@ -2716,13 +2723,7 @@ mod tests {
 
         let missing_matcher = dir.join("missing-matcher");
         assert!(matches!(
-            explain_exclusion_trs_match_with_rt(
-                &missing_matcher,
-                "example.com",
-                &data,
-                &rt
-            )
-            .await,
+            explain_exclusion_trs_match_with_rt(&missing_matcher, "example.com", &data, &rt).await,
             TrsExclusionResult::Unavailable(_)
         ));
 
