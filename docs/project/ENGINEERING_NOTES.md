@@ -382,3 +382,8 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - Source-filter tag classifiers compare ASCII prefixes case-insensitively without temporary lowercase strings. Auxiliary URLTest membership is inserted directly into its set instead of passing through a temporary vector.
 - Regression tests cover borrowed versus owned wrapper paths, mixed-case HTTP/deep-link prefixes, and mixed-case internal/reserve/generic proxy tags.
 - These are source-level allocation reductions. No runtime throughput or percentage improvement is claimed without same-device benchmarks.
+## Section cache metadata module boundary — 2026-12-07
+
+- Section cache path validation, cache reads/fallbacks, source filtering and effective source resolution live in `section_cache.ts` behind a small factory. The parent view injects its existing UCI/fs objects and normalization helpers; no second UCI client or duplicate cache implementation is introduced.
+- `section.ts` retains the same call-site names and behavior. The cache directory, missing-file fallback, metadata shape, source constraints and member/group resolution are preserved.
+- A focused Vitest regression checks that a missing section cache resolves to the stable empty metadata shape.
