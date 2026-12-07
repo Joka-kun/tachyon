@@ -29459,9 +29459,8 @@ PersistentKeepalive = 25
             .position(|r| {
                 r["source_ip_cidr"]
                     .as_array()
-                    .is_some_and(|a| {
-                        a.iter().any(|v| v.as_str() == Some("192.168.1.50/32"))
-                    }) && r["outbound"] == "direct"
+                    .is_some_and(|a| a.iter().any(|v| v.as_str() == Some("192.168.1.50/32")))
+                    && r["outbound"] == "direct"
             })
             .expect("global excluded_ips direct rule");
         let idx_wifi = iso_rules
