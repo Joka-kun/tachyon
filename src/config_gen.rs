@@ -3804,7 +3804,7 @@ fn build_filtered_source_nodes_from_nodes(
                 m.insert("outbounds".into(), json!(kept_members));
             }
         } else if let Some(d_old) = val.get("detour").and_then(Value::as_str).map(String::from) {
-            let d_resolved = renamed_tags.get(&d_old).cloned().unwrap_or(d_old);
+            let d_resolved = renamed_tags.get(d_old.as_str()).cloned().unwrap_or(d_old);
             if let Some(m) = val.as_object_mut() {
                 m.insert("detour".into(), json!(&d_resolved));
             }
