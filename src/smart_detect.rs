@@ -131,34 +131,43 @@ fn cooldown_load_lock() -> &'static tokio::sync::Mutex<()> {
     COOLDOWN_LOAD_LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
 }
 
-/// Returns `true` strictly for active tunnel/proxy sections eligible as Smart Detect targets.
-/// Non-tunnel actions (`block`, `reject`, `direct`, `bypass`, `dns`, `desync`, `hosts`) and
-/// modular `Core Desync`-only sections are unconditionally excluded.
-pub fn is_section_eligible(sec: &RoutingSection, sources: &[OutboundSource]) -> bool {
-    if !sec.enabled {
-        return false;
+const NON_TUNNEL_ACTIONS: &[&str] = &[
+    "block", "reject", "direct", "bypass", "dns", "desync", "hosts", "zapret", "zapret2", "byedpi",
+];
+const NON_TUNNEL_CONNECTION_TYPES: &[&str] =
+    &["block", "reject", "direct", "bypass", "dns", "desync", "hosts"];
+const NON_TUNNEL_SOURCE_TYPES: &[&str] =
+    &["desync", "direct", "block", "reject", "zapret", "zapret2", "byedpi"];
+
+type SourceEligibilityIndex<'a> = HashMap<&'a str, (bool, bool)>;
+
+fn matches_ascii_case_insensitive(value: &str, candidates: &[&str]) -> bool {
+    let value = value.trim();
+    candidates
+        .iter()
+        .any(|candidate| value.eq_ignore_ascii_case(candidate))
+}
+
+/// Build a first-match index once instead of scanning all outbound sources for every section.
+fn build_source_eligibility_index(sources: &[OutboundSource]) -> SourceEligibilityIndex<'_> {
+    let mut index = HashMap::with_capacity(sources.len());
+    for source in sources {
+        index.entry(source.id.as_str()).or_insert((
+            source.enabled,
+            !matches_ascii_case_insensitive(&source.source_type, NON_TUNNEL_SOURCE_TYPES),
+        ));
     }
-    let act = sec.action.trim().to_ascii_lowercase();
-    if matches!(
-        act.as_str(),
-        "block"
-            | "reject"
-            | "direct"
-            | "bypass"
-            | "dns"
-            | "desync"
-            | "hosts"
-            | "zapret"
-            | "zapret2"
-            | "byedpi"
-    ) {
-        return false;
-    }
-    let conn = sec.connection_type.trim().to_ascii_lowercase();
-    if matches!(
-        conn.as_str(),
-        "block" | "reject" | "direct" | "bypass" | "dns" | "desync" | "hosts"
-    ) {
+    index
+}
+
+fn is_section_eligible_with_index(
+    sec: &RoutingSection,
+    source_index: &SourceEligibilityIndex<'_>,
+) -> bool {
+    if !sec.enabled
+        || matches_ascii_case_insensitive(&sec.action, NON_TUNNEL_ACTIONS)
+        || matches_ascii_case_insensitive(&sec.connection_type, NON_TUNNEL_CONNECTION_TYPES)
+    {
         return false;
     }
 
@@ -173,14 +182,12 @@ pub fn is_section_eligible(sec: &RoutingSection, sources: &[OutboundSource]) -> 
     if !sec.outbound_source_refs.is_empty() && !has_other_tunnel_refs {
         let mut found_any = false;
         let mut has_tunnel_source = false;
-        for sref in &sec.outbound_source_refs {
-            if let Some(src) = sources.iter().find(|s| s.id == *sref && s.enabled) {
+        for source_ref in &sec.outbound_source_refs {
+            if let Some(&(enabled, is_tunnel_source)) = source_index.get(source_ref.as_str())
+                && enabled
+            {
                 found_any = true;
-                let st = src.source_type.trim().to_ascii_lowercase();
-                if !matches!(
-                    st.as_str(),
-                    "desync" | "direct" | "block" | "reject" | "zapret" | "zapret2" | "byedpi"
-                ) {
+                if is_tunnel_source {
                     has_tunnel_source = true;
                     break;
                 }
@@ -194,39 +201,52 @@ pub fn is_section_eligible(sec: &RoutingSection, sources: &[OutboundSource]) -> 
     true
 }
 
+/// Returns `true` strictly for active tunnel/proxy sections eligible as Smart Detect targets.
+/// Non-tunnel actions (`block`, `reject`, `direct`, `bypass`, `dns`, `desync`, `hosts`) and
+/// modular `Core Desync`-only sections are unconditionally excluded.
+pub fn is_section_eligible(sec: &RoutingSection, sources: &[OutboundSource]) -> bool {
+    is_section_eligible_with_index(sec, &build_source_eligibility_index(sources))
+}
+
 /// Resolve ordered eligible target section IDs for Smart Detect:
 /// 1. Explicit single target `settings.smart_detect_section` (if set and eligible);
 /// 2. Otherwise ordered `settings.smart_detect_sections` filtered by eligibility;
 /// 3. Otherwise the first eligible tunnel section in `data.sections` (never `block`/`direct`/`desync`).
 pub fn resolve_target_sections(data: &RouterStoreData) -> Vec<String> {
+    let source_index = build_source_eligibility_index(&data.outbound_sources);
+    let mut sections_by_id = HashMap::with_capacity(data.sections.len());
+    for section in &data.sections {
+        sections_by_id.entry(section.id.as_str()).or_insert(section);
+    }
+
     let explicit = data.settings.smart_detect_section.trim();
     if !explicit.is_empty()
-        && let Some(sec) = data.sections.iter().find(|s| s.id == explicit)
-        && is_section_eligible(sec, &data.outbound_sources)
+        && let Some(section) = sections_by_id.get(explicit).copied()
+        && is_section_eligible_with_index(section, &source_index)
     {
-        return vec![sec.id.clone()];
+        return vec![section.id.clone()];
     }
 
     let mut out = Vec::new();
-    let mut seen = HashSet::new();
+    let mut seen = HashSet::with_capacity(data.settings.smart_detect_sections.len());
     for id in &data.settings.smart_detect_sections {
         let trimmed = id.trim();
-        if trimmed.is_empty() || !seen.insert(trimmed.to_string()) {
+        if trimmed.is_empty() || !seen.insert(trimmed) {
             continue;
         }
-        if let Some(sec) = data.sections.iter().find(|s| s.id == trimmed)
-            && is_section_eligible(sec, &data.outbound_sources)
+        if let Some(section) = sections_by_id.get(trimmed).copied()
+            && is_section_eligible_with_index(section, &source_index)
         {
-            out.push(sec.id.clone());
+            out.push(section.id.clone());
         }
     }
     if !out.is_empty() {
         return out;
     }
 
-    for sec in &data.sections {
-        if is_section_eligible(sec, &data.outbound_sources) {
-            out.push(sec.id.clone());
+    for section in &data.sections {
+        if is_section_eligible_with_index(section, &source_index) {
+            out.push(section.id.clone());
             break;
         }
     }
@@ -235,15 +255,16 @@ pub fn resolve_target_sections(data: &RouterStoreData) -> Vec<String> {
 
 /// List all active tunnel sections eligible as Smart Detect targets.
 pub fn list_eligible_sections(data: &RouterStoreData) -> Vec<Value> {
+    let source_index = build_source_eligibility_index(&data.outbound_sources);
     data.sections
         .iter()
-        .filter(|s| is_section_eligible(s, &data.outbound_sources))
-        .map(|s| {
+        .filter(|section| is_section_eligible_with_index(section, &source_index))
+        .map(|section| {
             json!({
-                "id": s.id,
-                "label": if s.label.trim().is_empty() { &s.id } else { &s.label },
-                "action": s.action,
-                "connection_type": s.connection_type,
+                "id": section.id,
+                "label": if section.label.trim().is_empty() { &section.id } else { &section.label },
+                "action": section.action,
+                "connection_type": section.connection_type,
             })
         })
         .collect()
@@ -1873,6 +1894,49 @@ mod tests {
         assert_eq!(
             resolve_target_sections(&data),
             vec!["WorkVPN".to_string(), "Main".to_string()]
+        );
+    }
+
+    #[test]
+    fn source_eligibility_index_preserves_first_duplicate_id_semantics() {
+        let section = mk_section("main", "connection", "connection", &["duplicate"]);
+
+        let first_desync = vec![
+            OutboundSource {
+                id: "duplicate".to_string(),
+                enabled: true,
+                source_type: "desync".to_string(),
+                ..Default::default()
+            },
+            OutboundSource {
+                id: "duplicate".to_string(),
+                enabled: true,
+                source_type: "vless".to_string(),
+                ..Default::default()
+            },
+        ];
+        assert!(
+            !is_section_eligible(&section, &first_desync),
+            "the first matching source remains authoritative"
+        );
+
+        let first_disabled = vec![
+            OutboundSource {
+                id: "duplicate".to_string(),
+                enabled: false,
+                source_type: "desync".to_string(),
+                ..Default::default()
+            },
+            OutboundSource {
+                id: "duplicate".to_string(),
+                enabled: true,
+                source_type: "vless".to_string(),
+                ..Default::default()
+            },
+        ];
+        assert!(
+            is_section_eligible(&section, &first_disabled),
+            "a later duplicate must not replace the first disabled source"
         );
     }
 
