@@ -328,6 +328,7 @@ pub fn expand_fptn_token_outbounds(
             }
         });
     }
+    let server_count = servers.len();
     let mut out = Vec::new();
     let mut used_tags: HashSet<String> = HashSet::new();
     for (idx, srv) in servers.into_iter().enumerate() {
@@ -346,7 +347,7 @@ pub fn expand_fptn_token_outbounds(
             .and_then(Value::as_str)
             .unwrap_or(host)
             .trim();
-        let base_member_tag = if servers.len() == 1 && idx == 0 {
+        let base_member_tag = if server_count == 1 && idx == 0 {
             base_tag.to_string()
         } else {
             format!("{base_tag}/{name}")
