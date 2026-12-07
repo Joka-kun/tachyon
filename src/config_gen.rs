@@ -47,6 +47,7 @@ pub use self::server_filter::{
 pub(crate) use self::server_filter::subscription_keyword_passes;
 pub(super) use self::server_filter::{
     matches_iso_or_eu_telemetry_date, passes_source_filters, server_tag_matches,
+    CompiledSourceFilter,
     strip_node_tag_prefix, tag_matches_keyword_or_telemetry,
 };
 
@@ -1078,9 +1079,10 @@ fn build_source_outbounds_inner(
         }
         "wdtt" | "csqtt" => {
             if !src.proxy_links.is_empty() {
+                let source_filter = CompiledSourceFilter::new(src);
                 for (idx, link) in src.proxy_links.iter().enumerate() {
                     if let Some(node) = parse_proxy_uri(link, idx)
-                        && passes_source_filters(src, &node.tag, &node.country)
+                        && source_filter.passes(&node.tag, &node.country)
                         && !out.iter().any(|(t, _)| t == &node.tag)
                     {
                         out.push((node.tag, node.outbound_json));
@@ -3522,6 +3524,7 @@ fn build_filtered_source_nodes_from_nodes(
     if nodes.is_empty() {
         return Vec::new();
     }
+    let source_filter = CompiledSourceFilter::new(src);
 
     let mut nodes_by_tag: HashMap<&str, &ParsedProxyNode> = HashMap::with_capacity(nodes.len());
     for n in &nodes {
@@ -3664,23 +3667,14 @@ fn build_filtered_source_nodes_from_nodes(
             if !src.include_urltest_groups {
                 continue;
             }
-            if !src.filter_deny_regex.is_empty()
-                && tag_matches_keyword_or_telemetry(&n.tag, &src.filter_deny_regex, &[])
-            {
+            if source_filter.deny_matches_without_prefix(&n.tag) {
                 continue;
             }
             let ut_label = n.raw_uri.strip_prefix("json:urltest|").unwrap_or("").trim();
             if !src.subscription_filter_exclude_keywords.is_empty()
-                && (!subscription_keyword_passes(
-                    &n.tag,
-                    &[],
-                    &src.subscription_filter_exclude_keywords,
-                ) || (!ut_label.is_empty()
-                    && !subscription_keyword_passes(
-                        ut_label,
-                        &[],
-                        &src.subscription_filter_exclude_keywords,
-                    )))
+                && (!source_filter.subscription_excludes_pass(&n.tag)
+                    || (!ut_label.is_empty()
+                        && !source_filter.subscription_excludes_pass(ut_label)))
             {
                 continue;
             }
@@ -3743,7 +3737,7 @@ fn build_filtered_source_nodes_from_nodes(
         } else {
             n.country.clone()
         };
-        if !passes_source_filters(src, &base_name, &eff_cc) {
+        if !source_filter.passes(&base_name, &eff_cc) {
             continue;
         }
         if src.prefix_nodes && !src.node_prefix.trim().is_empty() {
@@ -19423,6 +19417,24 @@ config timeserver 'ntp'
         assert_eq!(peer1.1["persistent_keepalive_interval"], json!(20));
         src.amnezia_configs.clear();
         assert_eq!(build_source_outbounds(&src).len(), 2);
+    }
+
+    #[test]
+    fn compiled_source_filter_plan_preserves_keyword_and_regex_semantics() {
+        let source = OutboundSource {
+            filter_deny_regex: "blocked".to_string(),
+            subscription_filter_include_keywords: vec!["NL".to_string()],
+            subscription_filter_exclude_keywords: vec!["ads".to_string()],
+            ..Default::default()
+        };
+        let filter = CompiledSourceFilter::new(&source);
+
+        assert!(filter.passes("NL Amsterdam", "NL"));
+        assert!(!filter.passes("NL Amsterdam ADS", "NL"));
+        assert!(!filter.passes("DE Berlin", "DE"));
+        assert!(!filter.passes("NL blocked", "NL"));
+        assert!(!filter.subscription_excludes_pass("NL%20ADS"));
+        assert!(filter.subscription_excludes_pass("NL%20Amsterdam"));
     }
 
     #[test]

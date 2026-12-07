@@ -5,6 +5,8 @@
 
 use super::*;
 
+use crate::simple_regex::CompiledRegex;
+
 fn normalize_telemetry_text(value: &str) -> String {
     let bytes = value.as_bytes();
     let len = bytes.len();
@@ -591,24 +593,85 @@ pub fn server_filter_name_matches(tag: &str, filter: &str, known_prefixes: &[Str
     !tag_notype.is_empty() && !flt_notype.is_empty() && tag_notype == flt_notype
 }
 
-pub(super) fn tag_matches_keyword_or_telemetry(tag: &str, pattern: &str, known_prefixes: &[String]) -> bool {
-    let pat_trim = pattern.trim();
-    if pat_trim.is_empty() {
+struct CompiledTagFilter<'a> {
+    pattern: &'a str,
+    pattern_lower: String,
+    regex: Option<CompiledRegex>,
+    needs_telemetry_match: bool,
+}
+
+impl<'a> CompiledTagFilter<'a> {
+    fn new(pattern: &'a str) -> Option<Self> {
+        let pattern = pattern.trim();
+        if pattern.is_empty() {
+            return None;
+        }
+        let canonical = strip_dynamic_server_telemetry(pattern);
+        Some(Self {
+            pattern,
+            pattern_lower: pattern.to_lowercase(),
+            regex: CompiledRegex::new(pattern),
+            needs_telemetry_match: !canonical.is_empty() && canonical != pattern,
+        })
+    }
+
+    fn matches(&self, tag: &str, known_prefixes: &[String]) -> bool {
+        if self.regex.as_ref().is_some_and(|regex| regex.is_match(tag)) {
+            return true;
+        }
+        if tag.to_lowercase().contains(&self.pattern_lower) {
+            return true;
+        }
+        self.needs_telemetry_match
+            && server_filter_name_matches(tag, self.pattern, known_prefixes)
+    }
+
+    fn matches_with_prefix(&self, tag: &str, prefix: Option<&String>) -> bool {
+        let prefixes: &[String] = match prefix {
+            Some(prefix) => std::slice::from_ref(prefix),
+            None => &[],
+        };
+        self.matches(tag, prefixes)
+    }
+}
+
+pub(super) fn tag_matches_keyword_or_telemetry(
+    tag: &str,
+    pattern: &str,
+    known_prefixes: &[String],
+) -> bool {
+    CompiledTagFilter::new(pattern).is_some_and(|filter| filter.matches(tag, known_prefixes))
+}
+
+/// Lowercase and trim static keywords once when a source-filter plan is built.
+fn lowercase_keywords(keywords: &[String]) -> Vec<String> {
+    keywords
+        .iter()
+        .map(|keyword| keyword.trim())
+        .filter(|keyword| !keyword.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+fn lowercase_subscription_name(name: &str) -> String {
+    // Share-link fragments keep node names percent-encoded until the link is decoded.
+    if name.contains('%') {
+        url_decode_percent(name).to_lowercase()
+    } else {
+        name.to_lowercase()
+    }
+}
+
+fn subscription_keyword_passes_lowercase(
+    name: &str,
+    include: &[String],
+    exclude: &[String],
+) -> bool {
+    let name_lower = lowercase_subscription_name(name);
+    if exclude.iter().any(|keyword| name_lower.contains(keyword)) {
         return false;
     }
-    if crate::simple_regex::regex_is_match(pat_trim, tag) {
-        return true;
-    }
-    let tl = tag.to_lowercase();
-    let pl = pat_trim.to_lowercase();
-    if tl.contains(&pl) {
-        return true;
-    }
-    let canon_pat = strip_dynamic_server_telemetry(pat_trim);
-    if !canon_pat.is_empty() && canon_pat != pat_trim {
-        return server_filter_name_matches(tag, pat_trim, known_prefixes);
-    }
-    false
+    include.is_empty() || include.iter().any(|keyword| name_lower.contains(keyword))
 }
 
 /// Case-insensitive Unicode substring check matching `subscription_keyword_name_passes` from 1.8.x:
@@ -618,80 +681,99 @@ pub(crate) fn subscription_keyword_passes(
     include: &[String],
     exclude: &[String],
 ) -> bool {
-    // Share-link fragments keep node names percent-encoded until the link is
-    // decoded; keywords must match the readable name in either form.
-    let decoded;
-    let name_lc = if name.contains('%') {
-        decoded = url_decode_percent(name);
-        decoded.to_lowercase()
-    } else {
-        name.to_lowercase()
-    };
-    for kw in exclude {
-        let k = kw.trim();
-        if !k.is_empty() && name_lc.contains(&k.to_lowercase()) {
+    let include_lower = lowercase_keywords(include);
+    let exclude_lower = lowercase_keywords(exclude);
+    subscription_keyword_passes_lowercase(name, &include_lower, &exclude_lower)
+}
+
+/// A per-source filter plan. Regex NFAs and static keyword normalization are built once,
+/// then reused for every parsed node from the same subscription.
+pub(super) struct CompiledSourceFilter<'a> {
+    source: &'a OutboundSource,
+    prefix: Option<&'a String>,
+    include_keywords_lower: Vec<String>,
+    exclude_keywords_lower: Vec<String>,
+    allow_filter: Option<CompiledTagFilter<'a>>,
+    deny_filter: Option<CompiledTagFilter<'a>>,
+}
+
+impl<'a> CompiledSourceFilter<'a> {
+    pub(super) fn new(source: &'a OutboundSource) -> Self {
+        let prefix = (source.prefix_nodes && !source.node_prefix.trim().is_empty())
+            .then_some(&source.node_prefix);
+        Self {
+            source,
+            prefix,
+            include_keywords_lower: lowercase_keywords(
+                &source.subscription_filter_include_keywords,
+            ),
+            exclude_keywords_lower: lowercase_keywords(
+                &source.subscription_filter_exclude_keywords,
+            ),
+            allow_filter: CompiledTagFilter::new(&source.filter_allow_regex),
+            deny_filter: CompiledTagFilter::new(&source.filter_deny_regex),
+        }
+    }
+
+    pub(super) fn passes(&self, tag: &str, country: &str) -> bool {
+        let source = self.source;
+        if !source.include_countries.is_empty()
+            && !country.is_empty()
+            && !source
+                .include_countries
+                .iter()
+                .any(|candidate| candidate.eq_ignore_ascii_case(country))
+        {
             return false;
         }
-    }
-    let mut has_include = false;
-    for kw in include {
-        let k = kw.trim();
-        if k.is_empty() {
-            continue;
+        if !source.exclude_countries.is_empty()
+            && !country.is_empty()
+            && source
+                .exclude_countries
+                .iter()
+                .any(|candidate| candidate.eq_ignore_ascii_case(country))
+        {
+            return false;
         }
-        has_include = true;
-        if name_lc.contains(&k.to_lowercase()) {
-            return true;
+        if (!self.include_keywords_lower.is_empty() || !self.exclude_keywords_lower.is_empty())
+            && !subscription_keyword_passes_lowercase(
+                tag,
+                &self.include_keywords_lower,
+                &self.exclude_keywords_lower,
+            )
+        {
+            return false;
         }
+        if self
+            .allow_filter
+            .as_ref()
+            .is_some_and(|filter| !filter.matches_with_prefix(tag, self.prefix))
+        {
+            return false;
+        }
+        if self
+            .deny_filter
+            .as_ref()
+            .is_some_and(|filter| filter.matches_with_prefix(tag, self.prefix))
+        {
+            return false;
+        }
+        true
     }
-    !has_include
+
+    pub(super) fn deny_matches_without_prefix(&self, tag: &str) -> bool {
+        self.deny_filter
+            .as_ref()
+            .is_some_and(|filter| filter.matches_with_prefix(tag, None))
+    }
+
+    pub(super) fn subscription_excludes_pass(&self, name: &str) -> bool {
+        subscription_keyword_passes_lowercase(name, &[], &self.exclude_keywords_lower)
+    }
 }
 
 pub(super) fn passes_source_filters(src: &OutboundSource, tag: &str, country: &str) -> bool {
-    if !src.include_countries.is_empty()
-        && !country.is_empty()
-        && !src
-            .include_countries
-            .iter()
-            .any(|c| c.eq_ignore_ascii_case(country))
-    {
-        return false;
-    }
-    if !src.exclude_countries.is_empty()
-        && !country.is_empty()
-        && src
-            .exclude_countries
-            .iter()
-            .any(|c| c.eq_ignore_ascii_case(country))
-    {
-        return false;
-    }
-    if (!src.subscription_filter_include_keywords.is_empty()
-        || !src.subscription_filter_exclude_keywords.is_empty())
-        && !subscription_keyword_passes(
-            tag,
-            &src.subscription_filter_include_keywords,
-            &src.subscription_filter_exclude_keywords,
-        )
-    {
-        return false;
-    }
-    let src_prefixes: &[String] = if src.prefix_nodes && !src.node_prefix.trim().is_empty() {
-        std::slice::from_ref(&src.node_prefix)
-    } else {
-        &[]
-    };
-    if !src.filter_allow_regex.is_empty()
-        && !tag_matches_keyword_or_telemetry(tag, &src.filter_allow_regex, &src_prefixes)
-    {
-        return false;
-    }
-    if !src.filter_deny_regex.is_empty()
-        && tag_matches_keyword_or_telemetry(tag, &src.filter_deny_regex, &src_prefixes)
-    {
-        return false;
-    }
-    true
+    CompiledSourceFilter::new(src).passes(tag, country)
 }
 
 pub(super) fn strip_node_tag_prefix<'a>(tag: &'a str, known_prefixes: &[String]) -> &'a str {
