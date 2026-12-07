@@ -2058,20 +2058,29 @@ fn build_source_outbounds_inner(
         }
         "amnezia_config" => {
             let mut parsed_any = false;
-            let mut raw_blocks = src.amnezia_configs.clone();
-            if !src.amnezia_conf_text.trim().is_empty() {
-                raw_blocks.push(src.amnezia_conf_text.clone());
-            }
-            let mut texts: Vec<String> = Vec::new();
-            for block in raw_blocks {
+            let mut texts: Vec<std::borrow::Cow<'_, str>> =
+                Vec::with_capacity(src.amnezia_configs.len().saturating_add(1));
+            for block in src
+                .amnezia_configs
+                .iter()
+                .map(String::as_str)
+                .chain(std::iter::once(src.amnezia_conf_text.as_str()))
+            {
                 let bt = block.trim();
                 if bt.is_empty() {
                     continue;
                 }
-                let lower = bt.to_ascii_lowercase();
-                if bt.starts_with('{') || lower.contains("[interface]") || lower.contains("[peer]")
-                {
-                    texts.push(bt.to_string());
+                let has_wireguard_section = ["[interface]", "[peer]"].iter().any(|needle| {
+                    let needle = needle.as_bytes();
+                    bt.as_bytes().windows(needle.len()).any(|window| {
+                        window
+                            .iter()
+                            .zip(needle)
+                            .all(|(left, right)| left.eq_ignore_ascii_case(right))
+                    })
+                });
+                if bt.starts_with('{') || has_wireguard_section {
+                    texts.push(std::borrow::Cow::Borrowed(bt));
                     continue;
                 }
                 if bt.starts_with("vpn://") {
@@ -2087,24 +2096,25 @@ fn build_source_outbounds_inner(
                             || lt.starts_with("phobos://")
                         {
                             if !current.is_empty() {
-                                texts.push(compact_vpn_uri(&current));
+                                texts.push(std::borrow::Cow::Owned(compact_vpn_uri(&current)));
                                 current.clear();
                             }
                             current.push_str(lt);
                         } else if current.starts_with("vpn://") {
                             current.push_str(lt);
                         } else {
-                            texts.push(lt.to_string());
+                            texts.push(std::borrow::Cow::Borrowed(lt));
                         }
                     }
                     if !current.is_empty() {
-                        texts.push(compact_vpn_uri(&current));
+                        texts.push(std::borrow::Cow::Owned(compact_vpn_uri(&current)));
                     }
                 } else {
-                    texts.push(bt.to_string());
+                    texts.push(std::borrow::Cow::Borrowed(bt));
                 }
             }
             for (idx, conf_text) in texts.iter().enumerate() {
+                let conf_text = conf_text.as_ref();
                 let trimmed = conf_text.trim();
                 let mut batch: Vec<(String, Value)> = Vec::new();
                 if trimmed.starts_with("vpn://") || trimmed.starts_with('{') {
