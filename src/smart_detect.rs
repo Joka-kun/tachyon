@@ -155,7 +155,7 @@ const NON_TUNNEL_CONNECTION_TYPES: &[&str] =
 const NON_TUNNEL_SOURCE_TYPES: &[&str] =
     &["desync", "direct", "block", "reject", "zapret", "zapret2", "byedpi"];
 
-type SourceEligibilityIndex<'a> = HashMap<&'a str, (bool, bool)>;
+type SourceEligibilityIndex<'a> = HashMap<&'a str, bool>;
 
 fn matches_ascii_case_insensitive(value: &str, candidates: &[&str]) -> bool {
     let value = value.trim();
@@ -164,14 +164,13 @@ fn matches_ascii_case_insensitive(value: &str, candidates: &[&str]) -> bool {
         .any(|candidate| value.eq_ignore_ascii_case(candidate))
 }
 
-/// Build a first-match index once instead of scanning all outbound sources for every section.
+/// Build a first-enabled-source index once instead of scanning all sources for every section.
 fn build_source_eligibility_index(sources: &[OutboundSource]) -> SourceEligibilityIndex<'_> {
     let mut index = HashMap::with_capacity(sources.len());
-    for source in sources {
-        index.entry(source.id.as_str()).or_insert((
-            source.enabled,
-            !matches_ascii_case_insensitive(&source.source_type, NON_TUNNEL_SOURCE_TYPES),
-        ));
+    for source in sources.iter().filter(|source| source.enabled) {
+        index.entry(source.id.as_str()).or_insert_with(|| {
+            !matches_ascii_case_insensitive(&source.source_type, NON_TUNNEL_SOURCE_TYPES)
+        });
     }
     index
 }
@@ -199,9 +198,7 @@ fn is_section_eligible_with_index(
         let mut found_any = false;
         let mut has_tunnel_source = false;
         for source_ref in &sec.outbound_source_refs {
-            if let Some(&(enabled, is_tunnel_source)) = source_index.get(source_ref.as_str())
-                && enabled
-            {
+            if let Some(&is_tunnel_source) = source_index.get(source_ref.as_str()) {
                 found_any = true;
                 if is_tunnel_source {
                     has_tunnel_source = true;
@@ -2033,10 +2030,10 @@ mod tests {
     }
 
     #[test]
-    fn source_eligibility_index_preserves_first_duplicate_id_semantics() {
+    fn source_eligibility_index_preserves_first_enabled_duplicate_id_semantics() {
         let section = mk_section("main", "connection", "connection", &["duplicate"]);
 
-        let first_desync = vec![
+        let first_enabled = vec![
             OutboundSource {
                 id: "duplicate".to_string(),
                 enabled: true,
@@ -2051,14 +2048,20 @@ mod tests {
             },
         ];
         assert!(
-            !is_section_eligible(&section, &first_desync),
-            "the first matching source remains authoritative"
+            !is_section_eligible(&section, &first_enabled),
+            "the first enabled matching source remains authoritative"
         );
 
-        let first_disabled = vec![
+        let disabled_then_enabled = vec![
             OutboundSource {
                 id: "duplicate".to_string(),
                 enabled: false,
+                source_type: "vless".to_string(),
+                ..Default::default()
+            },
+            OutboundSource {
+                id: "duplicate".to_string(),
+                enabled: true,
                 source_type: "desync".to_string(),
                 ..Default::default()
             },
@@ -2070,8 +2073,8 @@ mod tests {
             },
         ];
         assert!(
-            is_section_eligible(&section, &first_disabled),
-            "a later duplicate must not replace the first disabled source"
+            !is_section_eligible(&section, &disabled_then_enabled),
+            "disabled duplicates are skipped, then the first enabled match wins"
         );
     }
 
