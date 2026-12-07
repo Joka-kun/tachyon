@@ -1593,7 +1593,7 @@ mod tests {
             assert!(!sent.contains("my_inline_secret_xyz"));
             assert!(!sent.contains("sk-test-super-secret-token-123456"));
 
-        server_task.abort();
+            server_task.abort();
             let _ = std::fs::remove_dir_all(&dir);
         });
     }
