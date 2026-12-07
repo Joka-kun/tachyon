@@ -39,11 +39,13 @@ mod xhttp;
 
 #[cfg(test)]
 use self::desync::CS2_STUN_UDP_FAKE_PAYLOAD;
+#[cfg(not(feature = "light"))]
 pub use self::desync::parse_desync_args_to_outbound;
 use self::desync::{
     apply_desync_settings_to_outbounds, build_desync_outbound_from_section,
     build_desync_outbound_from_source,
 };
+#[cfg(not(feature = "light"))]
 pub(crate) use self::desync::{
     insert_desync_udp_fake_payload, insert_desync_udp_keep_socket, insert_desync_udp_out_range,
 };
@@ -53,8 +55,11 @@ use self::amnezia::AMNEZIA_VPN_MAX_PAYLOAD_BYTES;
 use self::amnezia::extract_amnezia_vpn_nodes_inner;
 pub use self::amnezia::{compact_vpn_uri, diagnose_amnezia_vpn_uri};
 pub(crate) use self::fptn::parse_fptn_token_nodes;
+#[cfg(not(feature = "light"))]
 pub use self::fptn::{
     count_fptn_token_servers, decode_fptn_token_json, decode_fptn_token_json_with_core_bin,
+};
+pub use self::fptn::{
     expand_fptn_token_outbounds, extract_fptn_server_ips, normalize_fptn_token_input,
 };
 use self::masque::{
