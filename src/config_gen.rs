@@ -36998,6 +36998,8 @@ mod awg_version_gating_tests {
             awg_random_trailers: true,
             awg_disable_cookies: true,
             awg_rekey_after_time: "100-120".to_string(),
+            awg_private_key: "SRV_PRIV".to_string(),
+            awg_peer_public_key: "CLI_PUB".to_string(),
             awg_client_private_key: "CLI_PRIV".to_string(),
             awg_server_public_key: "SRV_PUB".to_string(),
             ..Default::default()
