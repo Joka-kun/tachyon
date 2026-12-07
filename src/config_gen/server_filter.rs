@@ -813,6 +813,7 @@ impl<'a> CompiledSourceFilter<'a> {
     }
 }
 
+#[cfg(test)]
 pub(super) fn passes_source_filters(src: &OutboundSource, tag: &str, country: &str) -> bool {
     let mut filter = CompiledSourceFilter::new(src);
     filter.passes(tag, country)
