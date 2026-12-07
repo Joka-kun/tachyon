@@ -5544,35 +5544,7 @@ impl CoreManager {
         // degraded feeds (while keeping `127.0.0.1:443` traffic banners distinct for legacy behavior/tests).
         let mut dropped_invalid_stubs = 0usize;
         out.retain(|node| {
-            let srv = node.server.trim();
-            let bare = srv
-                .trim_start_matches('[')
-                .trim_end_matches(']')
-                .trim_end_matches('.')
-                .to_ascii_lowercase();
-            let tag_lc = node.tag.to_lowercase();
-            let is_client_stub_tag = [
-                "клиент не поддерживается",
-                "не поддерживается",
-                "unsupported client",
-                "client not supported",
-                "client is not supported",
-                "update client",
-                "update your client",
-                "обновите клиент",
-                "обновите приложение",
-                "скачать happ",
-                "скачайте happ",
-                "используйте happ",
-                "только в happ",
-                "app not supported",
-                "app is not supported",
-                "unsupported app",
-                "подписка истекла",
-                "subscription expired",
-            ]
-            .iter()
-            .any(|p| tag_lc.contains(p));
+            let is_client_stub_tag = is_subscription_client_stub_tag(&node.tag);
             let is_bad_reality_or_flow = node.outbound_json.get("type").and_then(Value::as_str)
                 == Some("vless")
                 && (node
@@ -5596,9 +5568,7 @@ impl CoreManager {
             if !keep
                 && (is_client_stub_tag
                     || is_bad_reality_or_flow
-                    || bare == "invalid"
-                    || bare.ends_with(".invalid")
-                    || matches!(bare.as_str(), "0.0.0.0" | "::" | "0:0:0:0:0:0:0:0")
+                    || is_subscription_stub_host(&node.server)
                     || node.server_port == 1)
             {
                 dropped_invalid_stubs += 1;
@@ -5618,16 +5588,16 @@ impl CoreManager {
         primary_tags: &HashSet<String>,
     ) -> Vec<ParsedProxyNode> {
         let mut raw_nodes = config_gen::normalize_singbox_json_outbounds(outbounds);
-        let urltest_members: HashSet<String> = raw_nodes
+        let urltest_members: HashSet<&str> = outbounds
             .iter()
-            .filter(|n| {
-                n.protocol == "urltest"
-                    || n.outbound_json.get("type").and_then(Value::as_str) == Some("urltest")
+            .filter(|item| {
+                item.get("type")
+                    .and_then(Value::as_str)
+                    .is_some_and(|ty| ty.eq_ignore_ascii_case("urltest"))
             })
-            .filter_map(|n| n.outbound_json.get("outbounds").and_then(Value::as_array))
+            .filter_map(|item| item.get("outbounds").and_then(Value::as_array))
             .flatten()
             .filter_map(Value::as_str)
-            .map(String::from)
             .collect();
         let has_hierarchy = !primary_tags.is_empty()
             && raw_nodes
@@ -5638,7 +5608,7 @@ impl CoreManager {
                 if node.protocol != "urltest" && node.raw_uri == "json:standalone" {
                     if !primary_tags.contains(&node.tag) {
                         node.raw_uri = "json:hidden|".to_string();
-                    } else if urltest_members.contains(&node.tag) {
+                    } else if urltest_members.contains(node.tag.as_str()) {
                         node.raw_uri = "json:exposed".to_string();
                     }
                 }
@@ -5752,19 +5722,9 @@ impl CoreManager {
         let mut stubs = 0usize;
         let mut taken_tags = HashSet::new();
         for mut node in raw_nodes {
-            let srv = node.server.trim().to_string();
-            let bare = srv
-                .trim_start_matches('[')
-                .trim_end_matches(']')
-                .trim_end_matches('.')
-                .to_ascii_lowercase();
             let keep = config_gen::is_usable_sub_node(&node);
             if !keep {
-                if bare == "invalid"
-                    || bare.ends_with(".invalid")
-                    || matches!(bare.as_str(), "0.0.0.0" | "::" | "0:0:0:0:0:0:0:0")
-                    || node.server_port == 1
-                {
+                if is_subscription_stub_host(&node.server) || node.server_port == 1 {
                     stubs += 1;
                 }
                 continue;
@@ -8674,6 +8634,15 @@ pub(crate) struct CurlFetchError {
 }
 
 fn decode_base64_flex_bytes(input: &str) -> Option<Vec<u8>> {
+    if !input.is_empty()
+        && !input
+            .bytes()
+            .any(|byte| byte.is_ascii_whitespace() || matches!(byte, b'-' | b'_'))
+        && let Ok(decoded) = B64_STD.decode(input)
+    {
+        return Some(decoded);
+    }
+
     let mut normalized = String::with_capacity(input.len());
     for ch in input.chars() {
         if ch.is_ascii_whitespace() || ch == '=' {
@@ -8722,6 +8691,51 @@ fn subscription_prefix_matches(value: &str, prefix: &str) -> bool {
     value
         .get(..prefix.len())
         .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+}
+
+fn is_subscription_stub_host(host: &str) -> bool {
+    let bare = host
+        .trim()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .trim_end_matches('.');
+    bare.eq_ignore_ascii_case("invalid")
+        || bare
+            .rsplit_once('.')
+            .is_some_and(|(_, suffix)| suffix.eq_ignore_ascii_case("invalid"))
+        || ["0.0.0.0", "::", "0:0:0:0:0:0:0:0"]
+            .iter()
+            .any(|candidate| bare.eq_ignore_ascii_case(candidate))
+}
+
+fn is_subscription_client_stub_tag(tag: &str) -> bool {
+    const STUB_TAGS: [&str; 19] = [
+        "клиент не поддерживается",
+        "не поддерживается",
+        "unsupported client",
+        "client not supported",
+        "client is not supported",
+        "update client",
+        "update your client",
+        "обновите клиент",
+        "обновите приложение",
+        "скачать happ",
+        "скачайте happ",
+        "используйте happ",
+        "только в happ",
+        "app not supported",
+        "app is not supported",
+        "unsupported app",
+        "подписка истекла",
+        "subscription expired",
+        "subscription is expired",
+    ];
+    let lowered = tag
+        .chars()
+        .any(char::is_uppercase)
+        .then(|| tag.to_lowercase());
+    let normalized = lowered.as_deref().unwrap_or(tag);
+    STUB_TAGS.iter().any(|phrase| normalized.contains(phrase))
 }
 
 fn strip_subscription_comment_wrapper(raw: &str) -> &str {
@@ -12208,6 +12222,40 @@ mod core_mgr_tests {
         );
         let ordinary = "vless://11111111-1111-4111-8111-111111111111@example.org:443#Имя";
         assert_eq!(CoreManager::unwrap_subscription_entry(ordinary), ordinary);
+    }
+
+    #[test]
+    fn subscription_stub_predicates_preserve_case_and_avoid_host_normalization() {
+        assert!(super::is_subscription_stub_host("SUPER-AUTO.INVALID."));
+        assert!(super::is_subscription_stub_host("[::]"));
+        assert!(super::is_subscription_stub_host("0.0.0.0"));
+        assert!(!super::is_subscription_stub_host("127.0.0.1"));
+        assert!(!super::is_subscription_stub_host("real.example.org"));
+        assert!(super::is_subscription_client_stub_tag("APP NOT SUPPORTED"));
+        assert!(super::is_subscription_client_stub_tag("КЛИЕНТ НЕ ПОДДЕРЖИВАЕТСЯ"));
+        assert!(!super::is_subscription_client_stub_tag("🇳🇱 Netherlands"));
+    }
+
+    #[test]
+    fn decode_base64_flex_standard_fast_path_and_fallbacks() {
+        let expected = b"https://example.org";
+        assert_eq!(
+            super::decode_base64_flex_bytes("aHR0cHM6Ly9leGFtcGxlLm9yZw==").as_deref(),
+            Some(expected.as_slice())
+        );
+        assert_eq!(
+            super::decode_base64_flex_bytes("aHR0cHM6Ly9leGFtcGxlLm9yZw").as_deref(),
+            Some(expected.as_slice())
+        );
+        assert_eq!(
+            super::decode_base64_flex_bytes("aHR0 cHM6Ly9leGFtcGxlLm9yZw==").as_deref(),
+            Some(expected.as_slice())
+        );
+        assert_eq!(
+            super::decode_base64_flex_bytes("-_8").as_deref(),
+            Some(&[251, 255][..])
+        );
+        assert!(super::decode_base64_flex_bytes("").is_none());
     }
 
     #[test]
