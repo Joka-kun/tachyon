@@ -1073,9 +1073,7 @@ fn dispatch_api<'a>(
         ("PUT", "/api/store") | ("POST", "/api/wizard/apply") => {
             Box::pin(handle_store_replacement(stream, state, core, request.body))
         }
-        ("POST", "/api/restore") => {
-            Box::pin(handle_restore(stream, state, core, request.body))
-        }
+        ("POST", "/api/restore") => Box::pin(handle_restore(stream, state, core, request.body)),
         ("GET", "/api/dns/block-stats") => {
             Box::pin(handle_dns_block_stats(stream, state, core, request.query))
         }
