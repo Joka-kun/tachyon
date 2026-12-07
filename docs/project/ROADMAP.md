@@ -96,7 +96,7 @@ Last updated: 2026-12-07
 ## Current CI qualification
 
 - Latest application-source baseline: `80dd8f666e106d6a2fbd7ab4d8a9e585c0413561`; current `product` head `d95e7c6d` is documentation-only. No application source changes follow the baseline.
-- Workflow [47918840006](https://github.com/Joka-kun/tachyon/actions/runs/47918840006) on source `7d959c15` includes the section-cache test-harness fix, compact updater notice snapshot and DNS TCP/H3 fix. ShellCheck, Packager, Frontend CI/Locale Sync, rustfmt and Clippy passed; Rust unit tests were still running at this update. It does not include the later failed-check backoff.
+- Workflow [47918840006](https://github.com/Joka-kun/tachyon/actions/runs/47918840006) on source `7d959c15` includes the section-cache test-harness fix, compact updater notice snapshot and DNS TCP/H3 fix. ShellCheck, Packager, Frontend CI/Locale Sync, rustfmt, Clippy, Rust unit tests, service-probe prerequisites, Pure-Rust musl dependency audit and MIPS32 atomic compatibility passed; musl cross-compilation is in progress and ARMv6/ARMv7 packaging is pending. This run does not include the later failed-check backoff.
 - Workflow [47919411293](https://github.com/Joka-kun/tachyon/actions/runs/47919411293) on source `f396a766` includes the per-component failed-check backoff and is pending. Run `47919105001` was cancelled when newer documentation commits arrived; it is not a qualification result.
 - The strict frontend workflow checks formatting before and after CI; only generated frontend artifacts may be published. Source formatting is not silently rewritten by CI.
 - Do not claim Rust tests, MIPS32, musl cross-compilation or ARMv6/ARMv7 qualification passed until the current-source run completes.
