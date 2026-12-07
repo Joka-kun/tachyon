@@ -186,7 +186,22 @@ jobs:
             exit 0
           fi
           git commit -m "[skip ci] chore: sync generated frontend assets"
-          git push origin "HEAD:${GITHUB_REF_NAME}"
+          for attempt in 1 2 3; do
+            git fetch --no-tags origin "+refs/heads/${GITHUB_REF_NAME}:refs/remotes/origin/${GITHUB_REF_NAME}"
+            if ! git rebase "origin/${GITHUB_REF_NAME}"; then
+              echo "Generated frontend changes conflict with the latest product branch; refusing to overwrite." >&2
+              git rebase --abort || true
+              exit 1
+            fi
+            if git push origin "HEAD:${GITHUB_REF_NAME}"; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              sleep "$((attempt * 2))"
+            fi
+          done
+          echo "Unable to publish generated frontend assets after 3 fast-forward retries." >&2
+          exit 1
       - name: Export exact product source
         id: package_source
         if: github.event_name == 'push' && github.ref == 'refs/heads/product'
