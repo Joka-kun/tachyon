@@ -3180,15 +3180,17 @@ fn test_update_available_notice_uses_tachyon_core_display_name() {
 
 #[test]
 fn update_available_notice_snapshot_copies_only_delivery_settings() {
-    let mut telegram = crate::store::TgBotConfig::default();
-    telegram.enabled = true;
-    telegram.notify_update_available = true;
-    telegram.bot_token = "test-token".to_string();
-    telegram.admin_ids = vec![1001, 1002];
-    telegram.language = "en".to_string();
-    telegram.quiet_hours_enabled = true;
-    telegram.quiet_hours_start = "22:00".to_string();
-    telegram.quiet_hours_end = "07:00".to_string();
+    let telegram = crate::store::TgBotConfig {
+        enabled: true,
+        notify_update_available: true,
+        bot_token: "test-token".to_string(),
+        admin_ids: vec![1001, 1002],
+        language: "en".to_string(),
+        quiet_hours_enabled: true,
+        quiet_hours_start: "22:00".to_string(),
+        quiet_hours_end: "07:00".to_string(),
+        ..crate::store::TgBotConfig::default()
+    };
 
     let snapshot = UpdateAvailableNoticeConfig::from(&telegram);
 
