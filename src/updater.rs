@@ -5825,10 +5825,7 @@ pub async fn maybe_run_auto_update_tick(core: &Arc<CoreManager>) {
         let notice_config = crate::tg_bot::UpdateAvailableNoticeConfig::from(&d.telegram);
         drop(d);
 
-        for (comp, should_notify) in [
-            ("sing_box", notify_sing_box),
-            ("tachyon", notify_tachyon),
-        ] {
+        for (comp, should_notify) in [("sing_box", notify_sing_box), ("tachyon", notify_tachyon)] {
             if !should_notify {
                 continue;
             }
@@ -5859,7 +5856,12 @@ pub async fn maybe_run_auto_update_tick(core: &Arc<CoreManager>) {
                     latest.to_string()
                 };
                 #[cfg(feature = "tg-bot")]
-                crate::tg_bot::submit_update_available_notice(&notice_config, comp, cur, &latest_label);
+                crate::tg_bot::submit_update_available_notice(
+                    &notice_config,
+                    comp,
+                    cur,
+                    &latest_label,
+                );
                 #[cfg(not(feature = "tg-bot"))]
                 let _ = (cur, &latest_label);
             }
