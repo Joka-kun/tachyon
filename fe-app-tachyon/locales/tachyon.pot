@@ -7,8 +7,8 @@ msgid ""
 msgstr ""
 "Project-Id-Version: TACHYON\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-07 07:56+0000\n"
-"PO-Revision-Date: 2026-12-07 07:56+0000\n"
+"POT-Creation-Date: 2026-12-07 13:54+0000\n"
+"PO-Revision-Date: 2026-12-07 13:54+0000\n"
 "Last-Translator: Tachyon <dushnilin@gmail.com>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
 "Language: \n"
@@ -862,7 +862,7 @@ msgstr ""
 msgid "Additionally show servers by protocol, transport, and security. Add only servers matching the specified parameters."
 msgstr ""
 
-#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:56
+#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:57
 #: src/views/server.ts:2773
 #: src/views/server.ts:3076
 msgid "Address"
@@ -1449,9 +1449,9 @@ msgstr ""
 msgid "Apply Recommended"
 msgstr ""
 
-#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:295
-#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:472
-#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:487
+#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:298
+#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:493
+#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:508
 msgid "Apply Recommended DNS"
 msgstr ""
 
@@ -1494,7 +1494,7 @@ msgstr ""
 
 #: src/tachyon/tabs/dashboard/initController.ts:6628
 #: src/tachyon/tabs/diagnostic/partials/renderAiDoctorModal.ts:392
-#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:445
+#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:448
 msgid "Applying..."
 msgstr ""
 
@@ -2105,7 +2105,7 @@ msgstr ""
 msgid "Benchmark Timeout"
 msgstr ""
 
-#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:390
+#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:393
 msgid "Benchmark completed successfully"
 msgstr ""
 
@@ -2117,7 +2117,7 @@ msgstr ""
 msgid "Benchmark completed. No working desync profile found for this target."
 msgstr ""
 
-#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:499
+#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:520
 msgid "Benchmark measures actual latency and resolution reliability of major DNS servers (UDP 53 and encrypted DoH) directly from your router to find the fastest, unblocked upstream for your ISP."
 msgstr ""
 
@@ -2316,7 +2316,7 @@ msgid "Boolean Operator"
 msgstr ""
 
 #: src/tachyon/tabs/diagnostic/checks/runDnsCheck.ts:58
-#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:251
+#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:254
 msgid "Bootstrap DNS"
 msgstr ""
 
@@ -3245,7 +3245,7 @@ msgstr ""
 #: src/tachyon/tabs/diagnostic/partials/renderAiChatModal.ts:233
 #: src/tachyon/tabs/diagnostic/partials/renderAiDoctorModal.ts:778
 #: src/tachyon/tabs/diagnostic/partials/renderDiagnosticsModal.ts:265
-#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:327
+#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:330
 #: src/tachyon/tabs/diagnostic/partials/renderLeakCheckModal.ts:776
 #: src/tachyon/tabs/diagnostic/partials/renderMtuScanModal.ts:180
 #: src/tachyon/tabs/diagnostic/partials/renderRouteExplainModal.ts:756
@@ -3519,7 +3519,7 @@ msgstr ""
 msgid "Configuration History & Rollback"
 msgstr ""
 
-#: src/tachyon/methods/shell/index.ts:2072
+#: src/tachyon/methods/shell/index.ts:2078
 msgid "Configuration applied"
 msgstr ""
 
@@ -4289,7 +4289,7 @@ msgid "DNS Mode"
 msgstr ""
 
 #: src/tachyon/connectionWizard.ts:5917
-#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:223
+#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:226
 msgid "DNS Protocol"
 msgstr ""
 
@@ -5449,7 +5449,7 @@ msgstr ""
 msgid "Duration format like 1m, 3m, 30s."
 msgstr ""
 
-#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:89
+#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:90
 msgid "EXCELLENT"
 msgstr ""
 
@@ -6247,7 +6247,7 @@ msgstr ""
 msgid "Extracting"
 msgstr ""
 
-#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:98
+#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:99
 msgid "FAILED"
 msgstr ""
 
@@ -6255,7 +6255,7 @@ msgstr ""
 msgid "FAILOVER • PIN UNTIL DOWN"
 msgstr ""
 
-#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:95
+#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:96
 msgid "FAIR"
 msgstr ""
 
@@ -6370,12 +6370,12 @@ msgstr ""
 msgid "Failed queries count as 5000 ms in statistics. All times are measured from the router."
 msgstr ""
 
-#: src/tachyon/methods/shell/index.ts:2066
+#: src/tachyon/methods/shell/index.ts:2072
 msgid "Failed to apply DNS configuration"
 msgstr ""
 
-#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:467
-#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:481
+#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:488
+#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:502
 msgid "Failed to apply DNS settings"
 msgstr ""
 
@@ -6411,7 +6411,7 @@ msgstr ""
 msgid "Failed to change language"
 msgstr ""
 
-#: src/tachyon/methods/shell/index.ts:2331
+#: src/tachyon/methods/shell/index.ts:2337
 #: src/tachyon/tabs/updates/editionCard.ts:304
 msgid "Failed to check edition switch readiness"
 msgstr ""
@@ -6493,8 +6493,8 @@ msgstr ""
 msgid "Failed to execute"
 msgstr ""
 
-#: src/tachyon/methods/shell/index.ts:2137
-#: src/tachyon/methods/shell/index.ts:2163
+#: src/tachyon/methods/shell/index.ts:2143
+#: src/tachyon/methods/shell/index.ts:2169
 msgid "Failed to execute IP and DNS leak check"
 msgstr ""
 
@@ -6506,7 +6506,7 @@ msgstr ""
 msgid "Failed to export snapshot"
 msgstr ""
 
-#: src/tachyon/methods/shell/index.ts:2277
+#: src/tachyon/methods/shell/index.ts:2283
 msgid "Failed to export transfer ticket"
 msgstr ""
 
@@ -6564,7 +6564,7 @@ msgstr ""
 msgid "Failed to import theme file"
 msgstr ""
 
-#: src/tachyon/methods/shell/index.ts:2299
+#: src/tachyon/methods/shell/index.ts:2305
 msgid "Failed to import transfer ticket"
 msgstr ""
 
@@ -6576,7 +6576,7 @@ msgstr ""
 msgid "Failed to load DNS statistics:"
 msgstr ""
 
-#: src/tachyon/methods/shell/index.ts:2256
+#: src/tachyon/methods/shell/index.ts:2262
 #: src/tachyon/tabs/diagnostic/partials/renderStrategyFuzzerModal.ts:1770
 msgid "Failed to load L3 scoreboard"
 msgstr ""
@@ -6719,7 +6719,7 @@ msgstr ""
 msgid "Failed to start DNS benchmark"
 msgstr ""
 
-#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:429
+#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:432
 #: src/tachyon/tabs/diagnostic/partials/renderStrategyFuzzerModal.ts:3015
 msgid "Failed to start benchmark"
 msgstr ""
@@ -6729,7 +6729,7 @@ msgstr ""
 msgid "Failed to start bot"
 msgstr ""
 
-#: src/tachyon/methods/shell/index.ts:2363
+#: src/tachyon/methods/shell/index.ts:2369
 #: src/tachyon/tabs/updates/editionCard.ts:107
 msgid "Failed to start edition switch"
 msgstr ""
@@ -6969,7 +6969,7 @@ msgstr ""
 msgid "FakeTLS host"
 msgstr ""
 
-#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:263
+#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:266
 msgid "Fallback DNS"
 msgstr ""
 
@@ -7341,7 +7341,7 @@ msgstr ""
 msgid "Further narrow the selected Outbound Groups/Sources for this section (e.g. exclude |WL| or Обход) before feeding servers into Balancers."
 msgstr ""
 
-#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:92
+#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:93
 msgid "GOOD"
 msgstr ""
 
@@ -8064,7 +8064,7 @@ msgstr ""
 msgid "IP addresses pinged through the primary WAN interface to verify internet connectivity (default: 77.88.8.8, 1.1.1.1, 8.8.8.8)."
 msgstr ""
 
-#: src/tachyon/methods/shell/index.ts:2145
+#: src/tachyon/methods/shell/index.ts:2151
 msgid "IP and DNS leak check timed out"
 msgstr ""
 
@@ -9580,7 +9580,7 @@ msgstr ""
 #: src/tachyon/tabs/dashboard/initController.ts:6445
 #: src/tachyon/tabs/dashboard/partials/renderOverviewRow.ts:181
 #: src/tachyon/tabs/dashboard/partials/renderSections.ts:2911
-#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:57
+#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:58
 #: src/tachyon/tabs/diagnostic/partials/renderMtuScanModal.ts:117
 #: src/tachyon/tabs/diagnostic/partials/renderStabilityModal.ts:854
 #: src/tachyon/tabs/diagnostic/partials/renderStrategyFuzzerModal.ts:1838
@@ -10023,7 +10023,7 @@ msgstr ""
 msgid "Logs, Config & Reports"
 msgstr ""
 
-#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:58
+#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:59
 msgid "Loss"
 msgstr ""
 
@@ -10117,7 +10117,7 @@ msgstr ""
 msgid "MTU (optional)"
 msgstr ""
 
-#: src/tachyon/methods/shell/index.ts:2239
+#: src/tachyon/methods/shell/index.ts:2245
 #: src/tachyon/tabs/diagnostic/partials/renderMtuScanModal.ts:74
 msgid "MTU scan failed"
 msgstr ""
@@ -10893,7 +10893,7 @@ msgstr ""
 msgid "No balancer groups configured"
 msgstr ""
 
-#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:116
+#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:117
 msgid "No benchmark data yet. Click \"Start Benchmark\" to begin."
 msgstr ""
 
@@ -12620,7 +12620,7 @@ msgstr ""
 msgid "Primary"
 msgstr ""
 
-#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:243
+#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:246
 msgid "Primary DNS"
 msgstr ""
 
@@ -12817,7 +12817,7 @@ msgstr ""
 #: src/tachyon/tabs/dashboard/initController.ts:6449
 #: src/tachyon/tabs/dashboard/partials/renderOverviewRow.ts:2383
 #: src/tachyon/tabs/dashboard/partials/renderSections.ts:2906
-#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:55
+#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:56
 #: src/tachyon/tabs/diagnostic/partials/renderRouteExplainModal.ts:702
 #: src/views/outbounds.ts:2857
 #: src/views/section.ts:15796
@@ -12848,7 +12848,7 @@ msgstr ""
 msgid "Protocol version: 2.0 (standard integer headers) or 3.1 (header protection key, padding ranges, advanced timers)"
 msgstr ""
 
-#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:54
+#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:55
 msgid "Provider"
 msgstr ""
 
@@ -13173,7 +13173,7 @@ msgstr ""
 msgid "Rank"
 msgstr ""
 
-#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:59
+#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:60
 msgid "Rating"
 msgstr ""
 
@@ -13228,7 +13228,7 @@ msgstr ""
 msgid "Read error"
 msgstr ""
 
-#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:40
+#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:41
 msgid "Ready to benchmark DNS providers"
 msgstr ""
 
@@ -13294,11 +13294,11 @@ msgstr ""
 msgid "Recent Blocked Log"
 msgstr ""
 
-#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:210
+#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:213
 msgid "Recommended DNS Configuration"
 msgstr ""
 
-#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:456
+#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:477
 msgid "Recommended DNS settings applied successfully and service restarted!"
 msgstr ""
 
@@ -14363,7 +14363,7 @@ msgstr ""
 msgid "SERVER FILTERING • LAYER 2"
 msgstr ""
 
-#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:95
+#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:96
 msgid "SLOW"
 msgstr ""
 
@@ -15824,11 +15824,11 @@ msgstr ""
 msgid "Speedtest (10–100 MB)"
 msgstr ""
 
-#: src/tachyon/methods/shell/index.ts:2193
+#: src/tachyon/methods/shell/index.ts:2199
 msgid "Speedtest failed"
 msgstr ""
 
-#: src/tachyon/methods/shell/index.ts:2211
+#: src/tachyon/methods/shell/index.ts:2217
 msgid "Speedtest status failed"
 msgstr ""
 
@@ -15932,7 +15932,7 @@ msgstr ""
 msgid "Start"
 msgstr ""
 
-#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:289
+#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:292
 #: src/tachyon/tabs/diagnostic/partials/renderStrategyFuzzerModal.ts:1050
 #: src/tachyon/tabs/diagnostic/partials/renderStrategyFuzzerModal.ts:2434
 #: src/tachyon/tabs/diagnostic/partials/renderStrategyFuzzerModal.ts:3019
@@ -15979,7 +15979,7 @@ msgstr ""
 msgid "Start watchdog"
 msgstr ""
 
-#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:417
+#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:420
 msgid "Starting DNS benchmark..."
 msgstr ""
 
@@ -16840,9 +16840,9 @@ msgstr ""
 msgid "Table exist"
 msgstr ""
 
-#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:452
-#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:466
-#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:477
+#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:473
+#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:487
+#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:498
 #: src/tachyon/tabs/diagnostic/partials/renderStrategyFuzzerModal.ts:3168
 #: src/views/settings.ts:6655
 msgid "Tachyon"
@@ -16894,7 +16894,7 @@ msgstr ""
 msgid "Tachyon Core version is compatible"
 msgstr ""
 
-#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:518
+#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:539
 msgid "Tachyon DNS Benchmark & Auto-Tuning"
 msgstr ""
 
@@ -17206,7 +17206,7 @@ msgstr ""
 msgid "Test which servers in the pool or in a specific Outbound Group can reach a given URL right now."
 msgstr ""
 
-#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:371
+#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:374
 msgid "Testing"
 msgstr ""
 
@@ -17467,7 +17467,7 @@ msgstr ""
 msgid "Time-based internet access and section restrictions by day of week."
 msgstr ""
 
-#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:124
+#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:125
 #: src/views/dns_speed_test.ts:148
 msgid "Timeout"
 msgstr ""
@@ -18361,7 +18361,7 @@ msgstr ""
 msgid "Uploaded"
 msgstr ""
 
-#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:235
+#: src/tachyon/tabs/diagnostic/partials/renderDnsBenchmarkModal.ts:238
 #: src/views/settings.ts:4167
 msgid "Upstream Mode"
 msgstr ""
