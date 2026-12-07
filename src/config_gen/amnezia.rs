@@ -2,6 +2,8 @@
 
 use std::collections::HashSet;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::{STANDARD as B64_STD, URL_SAFE_NO_PAD as B64_URL};
 use serde_json::{Map, Value, json};
 
 use crate::deflate::{inflate_zlib_bounded, looks_like_zlib_or_qt};
@@ -9,8 +11,7 @@ use crate::store::ParsedProxyNode;
 
 use super::{
     decode_b64_flex, detect_country_code, format_uri_host_only, normalize_singbox_json_outbounds,
-    normalize_xray_json_configs, strip_ipv6_brackets,
-    url_decode,
+    normalize_xray_json_configs, split_host_port, strip_ipv6_brackets, url_decode,
 };
 
 
