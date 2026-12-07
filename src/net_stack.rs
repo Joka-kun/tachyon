@@ -7000,8 +7000,7 @@ fn build_firewall_sync_commands(store: &RouterStoreData, uci_show: &str) -> Vec<
             || !srv.open_firewall_port
             || eff_port == 0
             || srv.is_loopback_listen()
-            || (is_json_inbound
-                && crate::store::InboundServer::is_non_wan_listen_addr(&eff_listen))
+            || (is_json_inbound && crate::store::InboundServer::is_non_wan_listen_addr(&eff_listen))
         {
             continue;
         }
@@ -8889,7 +8888,9 @@ fd001122334455660000000000000001 05 40 00 80   br-lan
             listen: "0.0.0.0".to_string(),
             listen_port: 443,
             open_firewall_port: true,
-            inbound_json: r#"{"type":"http","tag":"lan-http","listen":"192.168.10.1","listen_port":8443}"#.to_string(),
+            inbound_json:
+                r#"{"type":"http","tag":"lan-http","listen":"192.168.10.1","listen_port":8443}"#
+                    .to_string(),
             ..Default::default()
         });
         store.servers.push(crate::store::InboundServer {
@@ -8899,7 +8900,9 @@ fd001122334455660000000000000001 05 40 00 80   br-lan
             listen: "0.0.0.0".to_string(),
             listen_port: 443,
             open_firewall_port: false,
-            inbound_json: r#"{"type":"vless","tag":"wan-closed","listen":"0.0.0.0","listen_port":14443}"#.to_string(),
+            inbound_json:
+                r#"{"type":"vless","tag":"wan-closed","listen":"0.0.0.0","listen_port":14443}"#
+                    .to_string(),
             ..Default::default()
         });
         store.servers.push(crate::store::InboundServer {
@@ -8909,7 +8912,9 @@ fd001122334455660000000000000001 05 40 00 80   br-lan
             listen: "0.0.0.0".to_string(),
             listen_port: 443,
             open_firewall_port: true,
-            inbound_json: r#"{"type":"hysteria2","tag":"wan-open","listen":"0.0.0.0","listen_port":15443}"#.to_string(),
+            inbound_json:
+                r#"{"type":"hysteria2","tag":"wan-open","listen":"0.0.0.0","listen_port":15443}"#
+                    .to_string(),
             ..Default::default()
         });
         store.servers.push(crate::store::InboundServer {

@@ -1445,9 +1445,7 @@ async fn dispatch_other_api(
                 .and_then(Value::as_str)
                 .unwrap_or("");
             match core.select_section_node(section_id, tag).await {
-                Ok(()) => {
-                    send_json(stream, 200, &json!({"ok": true})).await
-                }
+                Ok(()) => send_json(stream, 200, &json!({"ok": true})).await,
                 Err(e) => {
                     send_json(stream, 400, &json!({"ok": false, "error": e.to_string()})).await
                 }
@@ -1632,18 +1630,14 @@ async fn dispatch_other_api(
                 .and_then(|v| v.get("id").and_then(Value::as_str).map(String::from))
                 .unwrap_or_default();
             match core.refresh_subscription_source(&id).await {
-                Ok(cnt) => {
-                    send_json(stream, 200, &json!({"ok": true, "updated": cnt})).await
-                }
+                Ok(cnt) => send_json(stream, 200, &json!({"ok": true, "updated": cnt})).await,
                 Err(e) => {
                     send_json(stream, 400, &json!({"ok": false, "error": e.to_string()})).await
                 }
             }
         }
         ("POST", "/api/sources/warp-register") => match core.register_warp_source().await {
-            Ok(val) => {
-                send_json(stream, 200, &val).await
-            }
+            Ok(val) => send_json(stream, 200, &val).await,
             Err(e) => send_json(stream, 400, &json!({"ok": false, "error": e.to_string()})).await,
         },
         ("POST", "/api/balancers/save") => {
@@ -2686,9 +2680,7 @@ async fn dispatch_other_api(
         }
         ("POST", "/api/diagnostics/known-good/rollback") | ("POST", "/api/lkg/rollback") => {
             match diagnostics::apply_quick_fix(state, core, "rollback_known_good").await {
-                Ok(msg) => {
-                    send_json(stream, 200, &json!({"ok": true, "message": msg})).await
-                }
+                Ok(msg) => send_json(stream, 200, &json!({"ok": true, "message": msg})).await,
                 Err(e) => {
                     send_json(stream, 400, &json!({"ok": false, "error": e.to_string()})).await
                 }
@@ -5196,13 +5188,8 @@ fn rollback_config_history_boxed<'a>(
             }
         };
         let prev_active_id = { state.live.read().await.active_revision_id.clone() };
-        if let Err(e) = commit_history_rollback_and_sync(
-            state,
-            restored,
-            restore_base_revision,
-            hist_dir,
-        )
-        .await
+        if let Err(e) =
+            commit_history_rollback_and_sync(state, restored, restore_base_revision, hist_dir).await
         {
             return (
                 400,

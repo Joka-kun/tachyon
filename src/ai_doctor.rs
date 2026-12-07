@@ -453,10 +453,9 @@ async fn execute_readonly_tool(
             // Config planning needs startup inputs only. Snapshot narrowly, release
             // the Store lock, then compile off the single-thread Tokio executor.
             let snapshot = Box::new(state.data.read().await.startup_projection());
-            let plan_result = tokio::task::spawn_blocking(move || {
-                transaction::analyze_config_plan(&snapshot)
-            })
-            .await;
+            let plan_result =
+                tokio::task::spawn_blocking(move || transaction::analyze_config_plan(&snapshot))
+                    .await;
             let (plan_valid, plan_errors, plan_warnings) = match plan_result {
                 Ok(plan) => (plan.valid, plan.errors, plan.warnings),
                 Err(err) => (

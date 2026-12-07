@@ -4879,7 +4879,11 @@ impl InboundServer {
     }
 
     pub(crate) fn is_loopback_listen(&self) -> bool {
-        let clean = self.listen.trim().trim_start_matches('[').trim_end_matches(']');
+        let clean = self
+            .listen
+            .trim()
+            .trim_start_matches('[')
+            .trim_end_matches(']');
         clean.eq_ignore_ascii_case("localhost")
             || clean
                 .parse::<std::net::IpAddr>()
