@@ -21280,7 +21280,10 @@ ipv4 2 tcp 6 431999 ESTABLISHED src=192.168.1.50 dst=93.184.216.36 sport=51005 d
             find_cached_ruleset_by_name_in_roots("foo", &[tmp_dir.as_path()]),
             Some(sample_community)
         );
-        assert_eq!(ui::sanitize_luci_subview(Some("sections")), Some("sections"));
+        assert_eq!(
+            ui::sanitize_luci_subview(Some("sections")),
+            Some("sections")
+        );
         assert_eq!(ui::sanitize_luci_subview(Some("foo\"];alert(1);//")), None);
         assert!(is_safe_uci_config_name("network"));
         assert!(is_safe_uci_config_name("wireless-extra_1"));
