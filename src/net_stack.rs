@@ -11142,34 +11142,39 @@ table inet TachyonTable {
         assert!(!collect_selective_tproxy_targets(&section_asn).complete);
 
         let mut condition_geoip = base_store();
-        condition_geoip.conditions.push(crate::store::TrafficCondition {
-            id: "geoip".to_string(),
-            enabled: true,
-            geoip_codes: vec!["us".to_string()],
-            ..Default::default()
-        });
+        condition_geoip
+            .conditions
+            .push(crate::store::TrafficCondition {
+                id: "geoip".to_string(),
+                enabled: true,
+                geoip_codes: vec!["us".to_string()],
+                ..Default::default()
+            });
         condition_geoip.sections[0].condition_refs = vec!["geoip".to_string()];
         assert!(!collect_selective_tproxy_targets(&condition_geoip).complete);
 
         let mut condition_asn = base_store();
-        condition_asn.conditions.push(crate::store::TrafficCondition {
-            id: "asn".to_string(),
-            enabled: true,
-            asn_list: vec!["AS15169".to_string()],
-            ..Default::default()
-        });
+        condition_asn
+            .conditions
+            .push(crate::store::TrafficCondition {
+                id: "asn".to_string(),
+                enabled: true,
+                asn_list: vec!["AS15169".to_string()],
+                ..Default::default()
+            });
         condition_asn.sections[0].condition_refs = vec!["asn".to_string()];
         assert!(!collect_selective_tproxy_targets(&condition_asn).complete);
 
         let mut condition_remote_subnets = base_store();
-        condition_remote_subnets.conditions.push(crate::store::TrafficCondition {
-            id: "remote-subnets".to_string(),
-            enabled: true,
-            remote_subnet_lists: vec!["custom-subnets".to_string()],
-            ..Default::default()
-        });
-        condition_remote_subnets.sections[0].condition_refs =
-            vec!["remote-subnets".to_string()];
+        condition_remote_subnets
+            .conditions
+            .push(crate::store::TrafficCondition {
+                id: "remote-subnets".to_string(),
+                enabled: true,
+                remote_subnet_lists: vec!["custom-subnets".to_string()],
+                ..Default::default()
+            });
+        condition_remote_subnets.sections[0].condition_refs = vec!["remote-subnets".to_string()];
         assert!(!collect_selective_tproxy_targets(&condition_remote_subnets).complete);
 
         let nft = compile_nftables_ruleset(&section_geoip);
@@ -11209,7 +11214,6 @@ table inet TachyonTable {
             "a custom subnet list without a local CIDR cache must disable selective TProxy"
         );
     }
-
 
     #[test]
     fn test_selective_tproxy_falls_back_for_unmaterialized_section_targets() {
@@ -11275,9 +11279,7 @@ table inet TachyonTable {
             },
             crate::store::TrafficCondition {
                 id: "leaf".to_string(),
-                remote_subnet_lists: vec![
-                    "https://example.invalid/remote-subnets.srs".to_string(),
-                ],
+                remote_subnet_lists: vec!["https://example.invalid/remote-subnets.srs".to_string()],
                 ..Default::default()
             },
         ];
