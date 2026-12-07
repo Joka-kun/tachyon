@@ -5,8 +5,8 @@ Last updated: 2026-12-07
 ## Current baseline
 
 - Repository: `Joka-kun/tachyon`; active fork branch: `product`.
-- Verified source/generated baseline: `2fd2a16d354f0223085cd219387f81f5367dd9e2` (generated frontend assets are synchronized).
-- Remote branch inventory: `main`, `product`, and `qualification/product-upstream-config-plan-projection-20261206`; **0 open PRs**. The qualification ref has two unique commits and is 50 commits behind `product`. Its `src/api.rs` `startup_projection` change and `src/store.rs` parity assertions are superseded by the current product implementation, which retains the projection path and adds config-validation projection parity; its only other differing path is an older `ROADMAP.md`. Qualification run `47699377570` passed 4/4 jobs, and no active run depends on this ref. It is safe to delete, but the current GitHub connection exposes no delete-ref operation; leave it until a supported deletion path is available. Do not create a replacement branch.
+- Verified source/generated baseline: code head `8bdeaf9f3903d912c9e51220524c0271c1f8464e`; generated frontend assets last synchronized at `812088f0253497c7ca96c4b6b280b441ccc2cffa`.
+- Remote branch inventory: `main`, `product`, and `qualification/product-upstream-config-plan-projection-20261206`; **0 open PRs**. By Git ancestry, `product` is 928 commits ahead and 100 behind upstream `main`; the qualification ref is 82 commits behind `product` and 2 ahead. Its startup-projection and parity changes are already present in `product`. Keep this single existing qualification ref: `.github/workflows/ci.yml` runs `product_arm64` only for qualification refs. Do not delete it until ARM64 qualification is moved to `product`, and do not create another staging branch.
 - `main` remains the default branch and is retained because its history is separate from `product`.
 - PR #286 is merged. PR #273 is closed unmerged, but its head commit `f083b28a8ab719e768c534476ba48633587626ba` remains in `product` history.
 - The old qualification/stacked-PR queue is consolidated. Do not recreate it or delete `main`.
@@ -26,7 +26,7 @@ Last updated: 2026-12-07
 - [x] Wire the existing `android_ads_block` list into the wizard's AdBlock policy. It reuses the existing ruleset pipeline alongside HaGeZi Pro and telemetry/privacy lists; no new engine, daemon or dependency was added.
 - [x] Reduce Google direct-route exclusions from 58 to the exact 21-domain intersection of current `google_ai.lst` and `google_services.lst` under Core `domain_suffix` matching; 37 non-overlapping entries were removed.
 - [x] Respect `community_subnets` for Telegram in Core config generation and Selective TProxy. Explicit `rule_set_with_subnets` entries still emit required Telegram DC CIDRs.
-- [ ] Audit upstream-only commits through `Dushnilin/tachyon` v2.0.1-rc.12. Prioritize routing, DNS, Entware, subscription and Core-contract correctness fixes; assess YAML persistence and protocol changes separately; defer WARP Auto and the independent `tachyon-stream` service until their complexity and router resource costs are justified.
+- [ ] Deep-audit the 100 upstream commits missing from `product` by ancestry through `Dushnilin/tachyon` v2.0.1-rc.12 (`main` `a00ca8c6`). Commit-message screening is complete; code review remains open. Ported the multi-tag JSON-inbound isolation/DNS/routing fix and HTTP/Mixed TLS/CIDR UI fixes. The product already has early isolation-rule ordering, isolated-inbound remote DNS, private-CIDR guards and equivalent LAN-IP parsing. Defer TDLT, YAML overlay/migration, per-device QoS, `tachyon-stream`, WARP Auto and remote-subnet synchronization until compatibility and router resource costs justify them.
 
 - [x] Move country/flag detection into pure `geo.rs`; retain compatibility re-exports.
 - [x] Move portable atomic primitives into `sync_primitives.rs`; retain the old public type path.
@@ -45,11 +45,14 @@ Last updated: 2026-12-07
 - [x] Reserve built-in `direct` and `block` outbound tags so subscription nodes cannot shadow system routes; relay `detour` references are rewritten when collisions are renamed.
 - [x] Add a regression for a staged UCI JSON edit racing with profile-merge import; verify changed imported fields win while unrelated concurrent extension fields survive.
 - [x] Serialize REST Store mutations and JSON/UCI publication with the UCI gate; hold it across profile/snapshot/reset replacement capture-to-commit; test that a competing UCI writer waits.
-- [ ] Audit every remaining transaction caller and every state-aware JSON/UCI publication path for stale snapshots or side effects before commit.
+- [x] Route Telegram settings, menus and quick toggles through one commit-and-publish helper under the UCI gate; protect CoreManager auto-rollback replacement commit and mirror publication with the same gate (`d566fc47`).
+- [x] Flatten JSON inbound arrays and apply every emitted tag to LAN isolation, DNS routing and routing-mode rules; add regression coverage for bypass ordering (`87b6cb96`).
+- [x] Fix HTTP/Mixed TLS UI behavior, CIDR host normalization and null-safe server-section scans (`87b6cb96`).
+- [ ] Finish auditing remaining transaction callers and state-aware JSON/UCI publication paths. Telegram and auto-rollback paths are now serialized; review remaining UBUS, fleet and startup paths for stale snapshots or side effects before commit.
 - [x] Heap-box the AI Doctor v4 async analysis future at its entry points; the tool-calling regression now runs on the production current-thread runtime with the exact 512 KiB stack.
 - [x] Fix the Clippy notification fixture to use struct-update initialization rather than field reassignment.
 - [x] Fix the WARP compact-snapshot failure hint to use `raw_target`, not the removed Store settings field.
-- [ ] Exact product CI [run 47711452756](https://github.com/Joka-kun/tachyon/actions/runs/47711452756): Frontend/locale, ShellCheck/packager, Rust formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust audit, MIPS32 atomics and all six musl cross-target checks passed. ARMv6/ARMv7 release packaging is still running; the separate ARM64 package job is qualification-ref-only and did not run on `product`. Do not claim full package qualification until ARMv6/ARMv7 finishes.
+- [ ] Exact product CI [run 47774704263](https://github.com/Joka-kun/tachyon/actions/runs/47774704263) for code head `8bdeaf9f`: ShellCheck/Packager passed; Frontend/locale is still running. Rust formatting, Clippy, unit tests, Pure-Rust/musl audits, MIPS32 atomics and ARMv6/ARMv7 packaging have not yet been verified on this head. ARM64 packaging is qualification-ref-only and did not run on `product`; do not claim full package qualification yet.
 - [x] Consolidate the Store/Runtime integration into `product`; preserve the closed PR #273 head in branch history and remove the obsolete open-PR stack.
 
 ## P1 — Reduce copying and simplify hot paths
@@ -76,9 +79,9 @@ Last updated: 2026-12-07
 
 ## P2 — Repository hygiene and branch consolidation
 
-- [x] Re-audit the exact integrated product tree: 647 tracked files / 28,808,977 bytes; 42 Rust, 373 TypeScript/TSX and 82 JavaScript files.
+- [x] Re-audit the exact integrated product tree: 647 tracked files / 28,846,877 bytes; 42 Rust, 373 TypeScript/TSX and 82 JavaScript files.
 - [x] Check duplicate blobs, temporary/backup names and tracked build-output directories; no safe file deletion candidate was identified.
-- [x] Integrate the config-plan `startup_projection` and full/projected output parity tests into `product` (`70a7edf`). Current `product` retains the endpoint projection and full/projected parity tests, extended with config-validation projection parity. The remaining qualification ref's two unique commits are superseded; it is 50 commits behind, has no PR or active run dependency, and is safe to delete. Deletion is unavailable through the current GitHub connection. Do not create another staging ref.
+- [x] Integrate the config-plan `startup_projection` and full/projected output parity tests into `product` (`70a7edf`). Current `product` retains endpoint projection and full/projected parity tests, extended with config-validation projection parity. The qualification ref's two unique code changes are already present in `product`; keep it only for the qualification-only ARM64 package workflow. It is 82 commits behind and 2 ahead; do not delete until that workflow is moved to `product`.
 - [x] Verify PR #286 merged and PR #273's head is preserved in `product` history despite being closed unmerged.
 - [ ] Remove a file only after proving it is not referenced by source, generators, scripts, packaging, CI, docs, tests or downstream consumers.
 
