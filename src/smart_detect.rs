@@ -245,15 +245,16 @@ pub fn is_section_eligible(sec: &RoutingSection, sources: &[OutboundSource]) -> 
 /// 2. Otherwise ordered `settings.smart_detect_sections` filtered by eligibility;
 /// 3. Otherwise the first eligible tunnel section in `data.sections` (never `block`/`direct`/`desync`).
 pub fn resolve_target_sections(data: &RouterStoreData) -> Vec<String> {
-    let source_index = build_source_eligibility_index(&data.outbound_sources);
-
     let explicit = data.settings.smart_detect_section.trim();
     if !explicit.is_empty()
         && let Some(section) = data.sections.iter().find(|section| section.id == explicit)
-        && is_section_eligible_with_index(section, &source_index)
+        && is_section_eligible(section, &data.outbound_sources)
     {
         return vec![section.id.clone()];
     }
+
+    // Only multi-target/fallback resolution needs a shared index across sections.
+    let source_index = build_source_eligibility_index(&data.outbound_sources);
 
     if !data.settings.smart_detect_sections.is_empty() {
         let mut sections_by_id = HashMap::with_capacity(data.sections.len());
