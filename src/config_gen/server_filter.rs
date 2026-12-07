@@ -676,10 +676,10 @@ pub(super) fn passes_source_filters(src: &OutboundSource, tag: &str, country: &s
     {
         return false;
     }
-    let src_prefixes: Vec<String> = if src.prefix_nodes && !src.node_prefix.trim().is_empty() {
-        vec![src.node_prefix.trim().to_string()]
+    let src_prefixes: &[String] = if src.prefix_nodes && !src.node_prefix.trim().is_empty() {
+        std::slice::from_ref(&src.node_prefix)
     } else {
-        Vec::new()
+        &[]
     };
     if !src.filter_allow_regex.is_empty()
         && !tag_matches_keyword_or_telemetry(tag, &src.filter_allow_regex, &src_prefixes)
