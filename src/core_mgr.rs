@@ -12249,7 +12249,9 @@ mod core_mgr_tests {
         assert!(CoreManager::is_remote_or_wrapper_sub_entry(
             "HaPp://Add/https://example.org"
         ));
-        assert!(CoreManager::is_remote_or_wrapper_sub_entry("HTTPS://example.org"));
+        assert!(CoreManager::is_remote_or_wrapper_sub_entry(
+            "HTTPS://example.org"
+        ));
         assert!(!CoreManager::is_remote_or_wrapper_sub_entry(ordinary));
     }
 
