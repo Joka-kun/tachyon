@@ -6995,48 +6995,72 @@ fn build_firewall_sync_commands(store: &RouterStoreData, uci_show: &str) -> Vec<
     #[cfg(feature = "server-inbounds")]
     for srv in store.servers.iter().filter(|s| s.enabled) {
         let is_json_inbound = srv.protocol.trim().eq_ignore_ascii_case("json_inbound");
-        let (eff_listen, eff_port, eff_proto) = srv.effective_firewall_listen_port_proto();
-        if srv.is_tailscale()
-            || !srv.open_firewall_port
-            || eff_port == 0
-            || srv.is_loopback_listen()
-            || (is_json_inbound && crate::store::InboundServer::is_non_wan_listen_addr(&eff_listen))
-        {
+        if srv.is_tailscale() || !srv.open_firewall_port {
             continue;
         }
-        let sec_name = format!("tachyon_srv_{}", sanitize_firewall_section_id(&srv.id));
-        let proto = if matches!(
-            eff_proto.as_str(),
-            "awg" | "wireguard" | "hysteria2" | "hysteria" | "tuic" | "masque" | "wdtt"
-        ) || (eff_proto == "trusttunnel" && srv.trusttunnel_quic)
+        let mut seen_listeners = std::collections::HashSet::new();
+        for (eff_listen, eff_port, eff_proto, array_index) in
+            srv.effective_firewall_listeners()
         {
-            "udp"
-        } else {
-            "tcp udp"
-        }
-        .to_string();
-
-        let range_clean = srv.listen_port_range.trim();
-        let mut port_spec = if !is_json_inbound
-            && !range_clean.is_empty()
-            && range_clean != eff_port.to_string()
-            && range_clean
-                .chars()
-                .all(|c| c.is_ascii_digit() || matches!(c, '-' | ' '))
-        {
-            format!("{eff_port} {range_clean}")
-        } else {
-            eff_port.to_string()
-        };
-        if srv.protocol == "wdtt" && srv.wdtt_raw_port > 0 && srv.wdtt_raw_port != srv.listen_port {
-            let raw_s = srv.wdtt_raw_port.to_string();
-            if !port_spec.split_whitespace().any(|t| t == raw_s) {
-                port_spec.push(' ');
-                port_spec.push_str(&raw_s);
+            if eff_port == 0
+                || (!is_json_inbound && srv.is_loopback_listen())
+                || (is_json_inbound
+                    && crate::store::InboundServer::is_non_wan_listen_addr(&eff_listen))
+            {
+                continue;
             }
+            let proto_key = eff_proto.trim().to_ascii_lowercase();
+            if !seen_listeners.insert((eff_port, proto_key.clone())) {
+                continue;
+            }
+            let sec_name = match array_index {
+                Some(index) => format!(
+                    "tachyon_srv_{}_{}",
+                    sanitize_firewall_section_id(&srv.id),
+                    index
+                ),
+                None => format!("tachyon_srv_{}", sanitize_firewall_section_id(&srv.id)),
+            };
+            let proto = if matches!(
+                proto_key.as_str(),
+                "awg" | "wireguard" | "wg" | "hysteria2" | "hysteria" | "tuic" | "masque" | "wdtt"
+            ) || (proto_key == "trusttunnel" && srv.trusttunnel_quic)
+            {
+                "udp"
+            } else {
+                "tcp udp"
+            }
+            .to_string();
+
+            let range_clean = srv.listen_port_range.trim();
+            let mut port_spec = if !is_json_inbound
+                && !range_clean.is_empty()
+                && range_clean != eff_port.to_string()
+                && range_clean
+                    .chars()
+                    .all(|c| c.is_ascii_digit() || matches!(c, '-' | ' '))
+            {
+                format!("{eff_port} {range_clean}")
+            } else {
+                eff_port.to_string()
+            };
+            if !is_json_inbound
+                && srv.protocol == "wdtt"
+                && srv.wdtt_raw_port > 0
+                && srv.wdtt_raw_port != srv.listen_port
+            {
+                let raw_s = srv.wdtt_raw_port.to_string();
+                if !port_spec.split_whitespace().any(|token| token == raw_s) {
+                    port_spec.push(' ');
+                    port_spec.push_str(&raw_s);
+                }
+            }
+            let display_name = array_index.map_or_else(
+                || format!("Tachyon server {}", srv.id),
+                |index| format!("Tachyon server {} inbound {}", srv.id, index + 1),
+            );
+            desired_rules.insert(sec_name, (display_name, port_spec, proto));
         }
-        let display_name = format!("Tachyon server {}", srv.id);
-        desired_rules.insert(sec_name, (display_name, port_spec, proto));
     }
 
     let mut desired_keys: Vec<String> = desired_rules.keys().cloned().collect();
@@ -8918,6 +8942,18 @@ fd001122334455660000000000000001 05 40 00 80   br-lan
             ..Default::default()
         });
         store.servers.push(crate::store::InboundServer {
+            id: "json_multi".to_string(),
+            enabled: true,
+            protocol: "json_inbound".to_string(),
+            listen: "0.0.0.0".to_string(),
+            listen_port: 443,
+            open_firewall_port: true,
+            inbound_json:
+                r#"[{"type":"mixed","tag":"lan","listen":"192.168.10.1","listen_port":18443},{"type":"socks","tag":"wan","listen":"0.0.0.0","listen_port":18444}]"#
+                    .to_string(),
+            ..Default::default()
+        });
+        store.servers.push(crate::store::InboundServer {
             id: "loopback_only".to_string(),
             enabled: true,
             protocol: "vless".to_string(),
@@ -8939,6 +8975,8 @@ fd001122334455660000000000000001 05 40 00 80   br-lan
         assert!(!has_arg("loopback_only"));
         assert!(!has_arg("16443"));
         assert!(has_arg("dest_port=15443"));
+        assert!(!has_arg("18443"));
+        assert!(has_arg("dest_port=18444"));
         assert!(has_arg("proto=udp"));
     }
 

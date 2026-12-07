@@ -4907,31 +4907,50 @@ impl InboundServer {
         }
     }
 
-    pub(crate) fn effective_firewall_listen_port_proto(&self) -> (String, u16, String) {
+    pub(crate) fn effective_firewall_listeners(
+        &self,
+    ) -> Vec<(String, u16, String, Option<usize>)> {
         if !self.protocol.trim().eq_ignore_ascii_case("json_inbound") {
-            return (self.listen.clone(), self.listen_port, self.protocol.clone());
+            return vec![(
+                self.listen.clone(),
+                self.listen_port,
+                self.protocol.clone(),
+                None,
+            )];
         }
-        let Ok(val) = serde_json::from_str::<Value>(self.inbound_json.trim()) else {
-            return (self.listen.clone(), 0, "json_inbound".to_string());
+        let Ok(value) = serde_json::from_str::<Value>(self.inbound_json.trim()) else {
+            return Vec::new();
         };
-        let listen = val
-            .get("listen")
-            .and_then(Value::as_str)
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| self.listen.clone());
-        let port = val
-            .get("listen_port")
-            .and_then(Value::as_u64)
-            .and_then(|p| u16::try_from(p).ok())
-            .unwrap_or(0);
-        let proto = val
-            .get("type")
-            .and_then(Value::as_str)
-            .map(|s| s.trim().to_ascii_lowercase())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "json_inbound".to_string());
-        (listen, port, proto)
+        let parse_listener = |item: &Value, index: Option<usize>| {
+            let listen = item
+                .get("listen")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|listen| !listen.is_empty())
+                .unwrap_or(self.listen.as_str())
+                .to_string();
+            let port = item
+                .get("listen_port")
+                .and_then(Value::as_u64)
+                .and_then(|port| u16::try_from(port).ok())
+                .unwrap_or(0);
+            let proto = item
+                .get("type")
+                .and_then(Value::as_str)
+                .map(|proto| proto.trim().to_ascii_lowercase())
+                .filter(|proto| !proto.is_empty())
+                .unwrap_or_else(|| "json_inbound".to_string());
+            (listen, port, proto, index)
+        };
+        match &value {
+            Value::Object(_) => vec![parse_listener(&value, None)],
+            Value::Array(items) => items
+                .iter()
+                .enumerate()
+                .map(|(index, item)| parse_listener(item, Some(index)))
+                .collect(),
+            _ => Vec::new(),
+        }
     }
 }
 

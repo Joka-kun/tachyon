@@ -3995,10 +3995,22 @@ async fn try_fast_diag_and_ruleset(
             Some((0, format!("{s}\n"), String::new()))
         }
         "config_plan" => {
-            let d = state.data.read().await;
-            let plan = transaction::analyze_config_plan(&d);
-            let s = serde_json::to_string(&plan).unwrap_or_else(|_| "{}".to_string());
-            Some((0, format!("{s}\n"), String::new()))
+            let snapshot = Box::new(state.data.read().await.startup_projection());
+            match tokio::task::spawn_blocking(move || {
+                transaction::analyze_config_plan(&snapshot)
+            })
+            .await
+            {
+                Ok(plan) => {
+                    let s = serde_json::to_string(&plan).unwrap_or_else(|_| "{}".to_string());
+                    Some((0, format!("{s}\n"), String::new()))
+                }
+                Err(err) => Some((
+                    1,
+                    String::new(),
+                    format!("Config plan analysis task failed: {err}\n"),
+                )),
+            }
         }
         "support_bundle" => {
             let bundle = Box::pin(diagnostics::build_support_bundle_with_core(state, core)).await;
@@ -13156,14 +13168,25 @@ async fn execute_cli_part_early(
         }
         "engine_plan" => {
             let d = d?;
-            let plan = transaction::analyze_config_plan(d);
-            json!({
-                "success": true,
-                "active_engine": "tachyon-core",
-                "target_engine": d.settings.engine_variant,
-                "switch_required": false,
-                "plan": plan,
+            let target_engine = d.settings.engine_variant.clone();
+            let snapshot = Box::new(d.clone());
+            match tokio::task::spawn_blocking(move || {
+                transaction::analyze_config_plan(&snapshot)
             })
+            .await
+            {
+                Ok(plan) => json!({
+                    "success": true,
+                    "active_engine": "tachyon-core",
+                    "target_engine": target_engine,
+                    "switch_required": false,
+                    "plan": plan,
+                }),
+                Err(err) => json!({
+                    "success": false,
+                    "error": format!("Config plan analysis task failed: {err}"),
+                }),
+            }
         }
         "latency_test_async" | "latency_test_start" => {
             let d = d?;
