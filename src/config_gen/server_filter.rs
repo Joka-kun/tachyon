@@ -781,17 +781,24 @@ impl<'a> CompiledSourceFilter<'a> {
         }
         let mut tag_lower = None;
         if !self.include_keywords_lower.is_empty() || !self.exclude_keywords_lower.is_empty() {
-            let name_lower = if tag.contains('%') {
-                lowercase_subscription_name(tag)
+            if tag.contains('%') {
+                let name_lower = lowercase_subscription_name(tag);
+                if !subscription_keyword_passes_normalized(
+                    &name_lower,
+                    &self.include_keywords_lower,
+                    &self.exclude_keywords_lower,
+                ) {
+                    return false;
+                }
             } else {
-                tag_lower.get_or_insert_with(|| tag.to_lowercase()).clone()
-            };
-            if !subscription_keyword_passes_normalized(
-                &name_lower,
-                &self.include_keywords_lower,
-                &self.exclude_keywords_lower,
-            ) {
-                return false;
+                let tag_lower = tag_lower.get_or_insert_with(|| tag.to_lowercase());
+                if !subscription_keyword_passes_normalized(
+                    tag_lower,
+                    &self.include_keywords_lower,
+                    &self.exclude_keywords_lower,
+                ) {
+                    return false;
+                }
             }
         }
         if let Some(filter) = self.allow_filter.as_mut()

@@ -900,9 +900,12 @@ mod tests {
             ("xxfoo99yy", true),
             ("", false),
         ] {
-            assert_eq!(regex.is_match_with_scratch(text, &mut scratch), expected, "{text}");
+            assert_eq!(
+                regex.is_match_with_scratch(text, &mut scratch),
+                expected,
+                "{text}"
+            );
             assert_eq!(regex.is_match(text), expected, "{text}");
         }
     }
-
 }
