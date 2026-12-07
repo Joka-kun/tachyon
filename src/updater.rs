@@ -42,6 +42,9 @@ const STALE_JOB_SECS: i64 = 300;
 
 static AUTO_UPDATE_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 static LIST_UPDATE_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+const FAILED_CHECK_BACKOFF_SECS: u64 = 5 * 60;
+static SING_BOX_CHECK_BACKOFF_UNTIL: store::PortableAtomicU64 = store::PortableAtomicU64::new(0);
+static TACHYON_CHECK_BACKOFF_UNTIL: store::PortableAtomicU64 = store::PortableAtomicU64::new(0);
 // The lock belongs to the installation root, not the configurable data or
 // temporary directory. Never unlink the lock file: another process may hold
 // its inode. Closing the handle releases the OS lock, including on exit.
@@ -5706,6 +5709,37 @@ pub(crate) fn should_notify_update_available(_d: &store::RouterStoreData, _comp:
     false
 }
 
+fn auto_check_backoff_slot(canon: &str) -> &'static store::PortableAtomicU64 {
+    match canon {
+        "tachyon" => &TACHYON_CHECK_BACKOFF_UNTIL,
+        _ => &SING_BOX_CHECK_BACKOFF_UNTIL,
+    }
+}
+
+fn auto_check_backoff_until(now: i64, success: bool) -> u64 {
+    if success {
+        0
+    } else {
+        now.saturating_add(FAILED_CHECK_BACKOFF_SECS as i64).max(0) as u64
+    }
+}
+
+fn auto_check_backoff_active_at(now: i64, until: u64) -> bool {
+    (now.max(0) as u64) < until
+}
+
+fn is_auto_check_backoff_active(canon: &str, now: i64) -> bool {
+    auto_check_backoff_active_at(
+        now,
+        auto_check_backoff_slot(canon).load(Ordering::Relaxed),
+    )
+}
+
+fn record_auto_check_result(canon: &str, now: i64, result: &Value) {
+    let success = result.get("success").and_then(Value::as_bool) == Some(true);
+    auto_check_backoff_slot(canon).store(auto_check_backoff_until(now, success), Ordering::Relaxed);
+}
+
 fn is_check_cache_stale_for(
     cache_path: &Path,
     now: i64,
@@ -5798,24 +5832,30 @@ pub async fn maybe_run_auto_update_tick(core: &Arc<CoreManager>) {
     let cdir = check_cache_dir();
     let core_cache = cdir.join("sing_box.json");
     let tachyon_cache = cdir.join("tachyon.json");
-    let core_ver = current_component_version(core, "sing_box").await;
-    let core_stale =
-        is_check_cache_stale_for(&core_cache, now, check_ttl, "sing_box", &core_ver, "");
-    let tachyon_stale = is_check_cache_stale_for(
-        &tachyon_cache,
-        now,
-        check_ttl,
-        "tachyon",
-        store::TACHYON_VERSION,
-        store::TACHYON_COMMIT_SHA,
-    );
+    let core_stale = if is_auto_check_backoff_active("sing_box", now) {
+        false
+    } else {
+        let core_ver = current_component_version(core, "sing_box").await;
+        is_check_cache_stale_for(&core_cache, now, check_ttl, "sing_box", &core_ver, "")
+    };
+    let tachyon_stale = !is_auto_check_backoff_active("tachyon", now)
+        && is_check_cache_stale_for(
+            &tachyon_cache,
+            now,
+            check_ttl,
+            "tachyon",
+            store::TACHYON_VERSION,
+            store::TACHYON_COMMIT_SHA,
+        );
 
     if core_stale || tachyon_stale {
         if core_stale {
-            let _ = perform_check_update(core, "sing_box", None).await;
+            let result = perform_check_update(core, "sing_box", None).await;
+            record_auto_check_result("sing_box", store::unix_now_secs(), &result);
         }
         if tachyon_stale {
-            let _ = perform_check_update(core, "tachyon", None).await;
+            let result = perform_check_update(core, "tachyon", None).await;
+            record_auto_check_result("tachyon", store::unix_now_secs(), &result);
         }
 
         let d = core.state.data.read().await;
@@ -7257,6 +7297,24 @@ arch mipsel-3.4_kn 20
             evaluate_install_precheck("install", "not installed", "2.0.0-rc.6", false),
             InstallPrecheckDecision::Proceed
         );
+    }
+
+    #[test]
+    fn test_auto_update_check_backoff_expires_and_success_resets() {
+        let now = 1_700_000_000;
+        let until = auto_check_backoff_until(now, false);
+
+        assert_eq!(until, now as u64 + FAILED_CHECK_BACKOFF_SECS);
+        assert!(auto_check_backoff_active_at(now, until));
+        assert!(auto_check_backoff_active_at(
+            now + FAILED_CHECK_BACKOFF_SECS as i64 - 1,
+            until,
+        ));
+        assert!(!auto_check_backoff_active_at(
+            now + FAILED_CHECK_BACKOFF_SECS as i64,
+            until,
+        ));
+        assert_eq!(auto_check_backoff_until(now, true), 0);
     }
 
     #[test]
