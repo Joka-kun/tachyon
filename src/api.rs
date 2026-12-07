@@ -761,11 +761,13 @@ async fn handle_conn(
         &mut stream,
         state,
         core,
-        method,
-        path,
-        query,
-        body,
-        host_hdr,
+        ApiRequest {
+            method,
+            path,
+            query,
+            body,
+            host_hdr,
+        },
     )
     .await
 }
@@ -1048,7 +1050,15 @@ async fn run_route_trace(state: &Arc<AppState>, core: &Arc<CoreManager>, body: &
 type ApiResponseFuture<'a> =
     std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<()>> + Send + 'a>>;
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy)]
+struct ApiRequest<'a> {
+    method: &'a str,
+    path: &'a str,
+    query: &'a str,
+    body: &'a [u8],
+    host_hdr: Option<&'a str>,
+}
+
 fn should_advance_source_timestamp(source_type: &str, cached_nodes_empty: bool) -> bool {
     source_type != "subscription" || !cached_nodes_empty
 }
@@ -1057,21 +1067,19 @@ fn dispatch_api<'a>(
     stream: &'a mut TcpStream,
     state: &'a Arc<AppState>,
     core: &'a Arc<CoreManager>,
-    method: &'a str,
-    path: &'a str,
-    query: &'a str,
-    body: &'a [u8],
-    host_hdr: Option<&'a str>,
+    request: ApiRequest<'a>,
 ) -> ApiResponseFuture<'a> {
-    match (method, path) {
+    match (request.method, request.path) {
         ("PUT", "/api/store") | ("POST", "/api/wizard/apply") => {
-            Box::pin(handle_store_replacement(stream, state, core, body))
+            Box::pin(handle_store_replacement(stream, state, core, request.body))
         }
-        ("POST", "/api/restore") => Box::pin(handle_restore(stream, state, core, body)),
+        ("POST", "/api/restore") => {
+            Box::pin(handle_restore(stream, state, core, request.body))
+        }
         ("GET", "/api/dns/block-stats") => {
-            Box::pin(handle_dns_block_stats(stream, state, core, query))
+            Box::pin(handle_dns_block_stats(stream, state, core, request.query))
         }
-        _ => dispatch_other_api_boxed(stream, state, core, method, path, query, body, host_hdr),
+        _ => dispatch_other_api_boxed(stream, state, core, request),
     }
 }
 
@@ -1107,35 +1115,30 @@ async fn handle_dns_block_stats(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 #[inline(never)]
 fn dispatch_other_api_boxed<'a>(
     stream: &'a mut TcpStream,
     state: &'a Arc<AppState>,
     core: &'a Arc<CoreManager>,
-    method: &'a str,
-    path: &'a str,
-    query: &'a str,
-    body: &'a [u8],
-    host_hdr: Option<&'a str>,
+    request: ApiRequest<'a>,
 ) -> ApiResponseFuture<'a> {
-    Box::pin(dispatch_other_api(
-        stream, state, core, method, path, query, body, host_hdr,
-    ))
+    Box::pin(dispatch_other_api(stream, state, core, request))
 }
 
-#[allow(clippy::too_many_arguments)]
 #[inline(never)]
 async fn dispatch_other_api(
     stream: &mut TcpStream,
     state: &Arc<AppState>,
     core: &Arc<CoreManager>,
-    method: &str,
-    path: &str,
-    query: &str,
-    body: &[u8],
-    host_hdr: Option<&str>,
+    request: ApiRequest<'_>,
 ) -> anyhow::Result<()> {
+    let ApiRequest {
+        method,
+        path,
+        query,
+        body,
+        host_hdr,
+    } = request;
     match (method, path) {
         ("GET", "/api/bootstrap") => {
             state.touch_telemetry_access();
@@ -6272,11 +6275,13 @@ mod tests {
             &mut server_stream,
             state,
             core,
-            method,
-            path,
-            "",
-            body,
-            None,
+            ApiRequest {
+                method,
+                path,
+                query: "",
+                body,
+                host_hdr: None,
+            },
         )
         .await
         .expect("dispatch test API request");
