@@ -362,3 +362,16 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - Unsupported-client tag detection preserves the existing phrase allowlist. It borrows already-lowercase tags and allocates a lowercase copy only when a Unicode uppercase character is present, preserving English and Russian matching.
 - `decode_base64_flex_bytes` first tries the standard padded Base64 engine directly when the input contains no ASCII whitespace or URL-safe alphabet characters. On failure it retains the existing normalization path for whitespace, URL-safe alphabets and missing padding. This is a source-level allocation reduction, not a measured runtime speedup.
 - Regression coverage includes mixed-case host/tag detection, UTF-8 boundaries, standard padded/unpadded, whitespace-containing and URL-safe Base64 inputs. Exact-source CI remains required.
+
+## Borrowed source-filter graph — 2026-12-07
+
+- `build_filtered_source_nodes_from_nodes` keeps its owned `nodes` vector as the lifetime owner, then builds tag indexes, URLTest membership, auxiliary-member sets, group-label maps, hidden-dedup tags, detour targets and original-to-final tag remaps with borrowed `&str` keys/values.
+- No node is mutated after these borrowed indexes are built. Continue materializing owned `String` values only when constructing final output tags, outbound JSON, dedup keys or the final UCI/Core-facing structures.
+- Preserve URLTest membership matching, last/best group precedence, specific-country priority, hidden-node dedup order, detour closure and selector visibility. Existing source-filter and URLTest regression tests are the behavior gate.
+- This removes temporary per-node/per-member string copies by source inspection. Do not claim a runtime percentage without same-device allocation, RSS, CPU and latency measurements.
+
+## Protocol URI module boundary — 2026-12-07
+
+- Protocol-specific URI decoding lives in `src/config_gen/proxy_uri.rs`; the parent `config_gen.rs` retains the public `parse_proxy_uri` entry point and shared configuration/Core helpers.
+- Keep URI component decoding, host/port parsing and Core normalization helpers in the existing shared modules. Avoid introducing a second URI implementation or widening the public API solely for the extraction.
+- Preserve Full/Light feature parity and the exact protocol parsing behavior under the exact-source CI gate.
