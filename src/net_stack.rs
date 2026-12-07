@@ -6994,14 +6994,22 @@ fn build_firewall_sync_commands(store: &RouterStoreData, uci_show: &str) -> Vec<
 
     #[cfg(feature = "server-inbounds")]
     for srv in store.servers.iter().filter(|s| s.enabled) {
-        if srv.is_tailscale() || !srv.open_firewall_port || srv.listen_port == 0 {
+        let is_json_inbound = srv.protocol.trim().eq_ignore_ascii_case("json_inbound");
+        let (eff_listen, eff_port, eff_proto) = srv.effective_firewall_listen_port_proto();
+        if srv.is_tailscale()
+            || !srv.open_firewall_port
+            || eff_port == 0
+            || srv.is_loopback_listen()
+            || (is_json_inbound
+                && crate::store::InboundServer::is_non_wan_listen_addr(&eff_listen))
+        {
             continue;
         }
         let sec_name = format!("tachyon_srv_{}", sanitize_firewall_section_id(&srv.id));
         let proto = if matches!(
-            srv.protocol.as_str(),
+            eff_proto.as_str(),
             "awg" | "wireguard" | "hysteria2" | "hysteria" | "tuic" | "masque" | "wdtt"
-        ) || (srv.protocol == "trusttunnel" && srv.trusttunnel_quic)
+        ) || (eff_proto == "trusttunnel" && srv.trusttunnel_quic)
         {
             "udp"
         } else {
@@ -7010,15 +7018,16 @@ fn build_firewall_sync_commands(store: &RouterStoreData, uci_show: &str) -> Vec<
         .to_string();
 
         let range_clean = srv.listen_port_range.trim();
-        let mut port_spec = if !range_clean.is_empty()
-            && range_clean != srv.listen_port.to_string()
+        let mut port_spec = if !is_json_inbound
+            && !range_clean.is_empty()
+            && range_clean != eff_port.to_string()
             && range_clean
                 .chars()
                 .all(|c| c.is_ascii_digit() || matches!(c, '-' | ' '))
         {
-            format!("{} {range_clean}", srv.listen_port)
+            format!("{eff_port} {range_clean}")
         } else {
-            srv.listen_port.to_string()
+            eff_port.to_string()
         };
         if srv.protocol == "wdtt" && srv.wdtt_raw_port > 0 && srv.wdtt_raw_port != srv.listen_port {
             let raw_s = srv.wdtt_raw_port.to_string();
@@ -8867,6 +8876,65 @@ fd001122334455660000000000000001 05 40 00 80   br-lan
         assert!(out_ntp < out_ts);
         assert!(out_doh < out_ts);
         assert!(out_doh < out_fake6);
+    }
+
+    #[cfg(feature = "server-inbounds")]
+    #[test]
+    fn test_json_inbound_firewall_uses_effective_listener_and_respects_opt_in() {
+        let mut store = RouterStoreData::default();
+        store.servers.push(crate::store::InboundServer {
+            id: "json_lan_only".to_string(),
+            enabled: true,
+            protocol: "json_inbound".to_string(),
+            listen: "0.0.0.0".to_string(),
+            listen_port: 443,
+            open_firewall_port: true,
+            inbound_json: r#"{"type":"http","tag":"lan-http","listen":"192.168.10.1","listen_port":8443}"#.to_string(),
+            ..Default::default()
+        });
+        store.servers.push(crate::store::InboundServer {
+            id: "json_wan_closed".to_string(),
+            enabled: true,
+            protocol: "json_inbound".to_string(),
+            listen: "0.0.0.0".to_string(),
+            listen_port: 443,
+            open_firewall_port: false,
+            inbound_json: r#"{"type":"vless","tag":"wan-closed","listen":"0.0.0.0","listen_port":14443}"#.to_string(),
+            ..Default::default()
+        });
+        store.servers.push(crate::store::InboundServer {
+            id: "json_wan_open".to_string(),
+            enabled: true,
+            protocol: "json_inbound".to_string(),
+            listen: "0.0.0.0".to_string(),
+            listen_port: 443,
+            open_firewall_port: true,
+            inbound_json: r#"{"type":"hysteria2","tag":"wan-open","listen":"0.0.0.0","listen_port":15443}"#.to_string(),
+            ..Default::default()
+        });
+        store.servers.push(crate::store::InboundServer {
+            id: "loopback_only".to_string(),
+            enabled: true,
+            protocol: "vless".to_string(),
+            listen: "127.0.0.1".to_string(),
+            listen_port: 16443,
+            open_firewall_port: true,
+            ..Default::default()
+        });
+
+        let cmds = build_firewall_sync_commands(&store, "");
+        let has_arg = |needle: &str| {
+            cmds.iter()
+                .any(|cmd| cmd.iter().any(|arg| arg.contains(needle)))
+        };
+        assert!(!has_arg("json_lan_only"));
+        assert!(!has_arg("8443"));
+        assert!(!has_arg("json_wan_closed"));
+        assert!(!has_arg("14443"));
+        assert!(!has_arg("loopback_only"));
+        assert!(!has_arg("16443"));
+        assert!(has_arg("dest_port=15443"));
+        assert!(has_arg("proto=udp"));
     }
 
     #[cfg(feature = "server-inbounds")]

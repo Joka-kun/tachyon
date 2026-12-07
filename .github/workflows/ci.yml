@@ -1,19 +1,13 @@
 name: CI
 
 on:
-  # Qualification refs use push CI so synthetic multi-PR merge trees can be tested exactly.
   push:
     branches:
       - main
-      - master
-      - '2.0'
       - product
-      - 'qualification/product-upstream-*'
   pull_request:
     branches:
       - main
-      - master
-      - '2.0'
       - product
   workflow_dispatch:
 
@@ -22,7 +16,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   rust:
@@ -145,14 +139,8 @@ jobs:
           # npm run ci runs Prettier write-mode; assert its source normalization is complete.
           npm exec -- prettier --check src
 
-      - name: Keep generated locale metadata changes explicit
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/qualification/')
-        shell: bash
-        run: |
-          set -euo pipefail
-          git status --short
       - name: Capture generated product frontend candidate
-        if: (github.event_name == 'push' && (github.ref == 'refs/heads/product' || startsWith(github.ref, 'refs/heads/qualification/product-upstream-'))) || (github.event_name == 'pull_request' && github.base_ref == 'product')
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/product') || (github.event_name == 'pull_request' && github.base_ref == 'product')
         shell: bash
         run: |
           set -euo pipefail
@@ -163,7 +151,7 @@ jobs:
           sha256sum generated.patch source-commit.txt > SHA256SUMS
 
       - name: Upload generated product frontend candidate
-        if: (github.event_name == 'push' && (github.ref == 'refs/heads/product' || startsWith(github.ref, 'refs/heads/qualification/product-upstream-'))) || (github.event_name == 'pull_request' && github.base_ref == 'product')
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/product') || (github.event_name == 'pull_request' && github.base_ref == 'product')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: product-generated-frontend-${{ github.sha }}
@@ -171,8 +159,8 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      - name: Commit generated frontend assets on product and qualification branches
-        if: github.event_name == 'push' && (github.ref == 'refs/heads/product' || startsWith(github.ref, 'refs/heads/qualification/product-upstream-'))
+      - name: Commit generated frontend assets on product branch
+        if: github.event_name == 'push' && github.ref == 'refs/heads/product'
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
@@ -199,16 +187,15 @@ jobs:
           fi
           git commit -m "[skip ci] chore: sync generated frontend assets"
           git push origin "HEAD:${GITHUB_REF_NAME}"
-      - name: Export exact frontend-qualified source
+      - name: Export exact product source
         id: package_source
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/qualification/product-upstream-')
+        if: github.event_name == 'push' && github.ref == 'refs/heads/product'
         shell: bash
         run: |
           set -euo pipefail
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Ensure generated frontend and locale files are committed
-        if: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/qualification/product-upstream-')) }}
         run: |
           set -euo pipefail
           if ! git diff --quiet; then
@@ -258,15 +245,15 @@ jobs:
           python3 tools/test_openwrt_pkg.py
 
   product_arm64:
-    name: Qualified product ARM64 package
+    name: Product ARM64 package qualification
     needs: [rust, frontend, shellcheck]
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/qualification/product-upstream-')
+    if: github.event_name == 'push' && github.ref == 'refs/heads/product'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     permissions:
       contents: read
     steps:
-      - name: Checkout exact qualified source
+      - name: Checkout exact product source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ needs.frontend.outputs.package_source_sha }}

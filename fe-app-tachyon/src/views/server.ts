@@ -993,7 +993,11 @@ function ensureProtocolDefaults(sectionId, protocol, forceProtocolDefaults) {
   setDefault(sectionId, 'enabled', '1');
   setDefault(sectionId, 'label', sectionId);
   setDefault(sectionId, 'routing_mode', 'rules');
-  setDefault(sectionId, 'open_firewall_port', '1');
+  setDefault(
+    sectionId,
+    'open_firewall_port',
+    protocol === 'tailscale' || protocol === 'json_inbound' ? '0' : '1',
+  );
 
   if (protocol === 'json_inbound') {
     setValue(sectionId, 'security', getDefaultSecurity(protocol));
@@ -4509,7 +4513,11 @@ function autoConfigureServer(sectionId) {
     'rules',
   );
   setWidgetValue(sectionId, 'routing_mode', existingRoutingMode || 'rules');
-  setWidgetValue(sectionId, 'open_firewall_port', '1');
+  setWidgetValue(
+    sectionId,
+    'open_firewall_port',
+    protocol === 'json_inbound' || protocol === 'tailscale' ? '0' : '1',
+  );
   setWidgetValue(sectionId, 'listen', '0.0.0.0');
 
   fetchRouterNetworkEnv().then((env) => {
@@ -5611,6 +5619,14 @@ function createServerContent(section, options = {}) {
   o.rmempty = false;
   o.modalonly = true;
   addPortProtocolDepends(o, true);
+  o.depends('protocol', 'json_inbound');
+  o.cfgvalue = function (sectionId) {
+    const value = uci.get(UCI_PACKAGE, sectionId, 'open_firewall_port');
+    if (value !== undefined && value !== null && value !== '') {
+      return value;
+    }
+    return getProtocol(sectionId) === 'json_inbound' ? '0' : '1';
+  };
 
   o = section.option(
     form.Value,
