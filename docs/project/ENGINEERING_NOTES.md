@@ -340,3 +340,11 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - Keep the parent `config_gen.rs` API narrow: retain the public `parse_desync_args_to_outbound` re-export and crate-scoped UDP field helpers; source/section builders remain internal to the parent module.
 - Preserve the existing JSON contract for presets, explicit modes, sandbox routing marks, GT1–GT4 UDP defaults and source-versus-section defaults. Keep the existing Core-facing schema unchanged.
 - This is a behavior-preserving module extraction; do not infer a runtime performance gain without same-device OpenWrt measurements.
+
+## Sing-box subscription borrowed iterator — 2026-12-07
+
+- A JSON subscription object may contain both `outbounds` and `endpoints`. Do not clone each `Value` into an intermediate `Vec<Value>` before normalization.
+- `normalize_singbox_json_outbounds_from_iter` accepts a cloneable iterator so normalization can first build URLTest member-label mappings, then enumerate the same borrowed sequence to produce owned nodes.
+- Chain `outbounds` before `endpoints` and enumerate once across the combined iterator. This preserves the existing fallback tags (`type-N`) and URLTest references to endpoints.
+- Each retained outbound is still cloned once into `clean_val` because sanitization mutates the owned JSON result; only the redundant intermediate deep clone is removed.
+- This is a structural allocation reduction only. Do not claim a runtime percentage; measure same-device allocations, peak RSS, CPU and p50/p95 before making throughput claims.
