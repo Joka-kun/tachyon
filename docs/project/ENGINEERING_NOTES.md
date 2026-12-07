@@ -189,3 +189,12 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 
 - Pushes to the integrated product branch no longer cancel an already-running qualification. Stale pull-request runs may still be cancelled. This prevents a sequence of product commits from repeatedly aborting Rust and ARM package checks.
 
+## Core startup retry and early-exit probe — 2026-12-07
+
+- If Core passes config check but exits during runtime start with a recognized unsupported optional field, CoreManager strips only that known field and retries once before using the existing quarantine/Safe Minimal fallback.
+- The early-exit probe is 16 × 50 ms (800 ms), matching the upstream reliability window. This catches delayed startup exits beyond the previous 200 ms window but can add up to 600 ms to a successful start/reload check; treat it as a reliability tradeoff, not a speed improvement.
+- A Unix regression test uses a mock Core process that exits after 350 ms to ensure the delayed failure is observed.
+
+## Node 24-compatible GitHub Actions — 2026-12-07
+
+- CI, build and docs workflows pin Node 24-compatible GitHub Actions releases to immutable commit SHAs. Keep the SHA pins and version comments together; do not revert to deprecated Node 20 action releases.

@@ -7,7 +7,7 @@ Last updated: 2026-12-07
 - Repository: `Joka-kun/tachyon`; active working branch: `product`.
 - Latest product code head: `d5bf2cc5aa863819a4e5e1d7fbf5a7703980c02d` (exact-head CI: run `47811709795`, pending).
 - Fork package version remains `2.0.0`. Upstream has published `v2.0.1-rc.13` at `8f16e9a1`; upstream `main` is `da964f5cc6f7c955a70b220df602112c3a6bec2c`. The fork has selected rc.13 compatibility backports; do not bump the package version or merge upstream blindly.
-- The fork remains heavily diverged from upstream `main`; re-evaluate ancestry against rc.13 before any synchronization or merge. Do not treat the fork as a fully synchronized upstream release.
+- Git ancestry against upstream `main`: `product` is 983 commits ahead and 102 behind; merge base `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`. These are graph counts, not a recommendation to merge; only selectively backport relevant fixes.
 - Branches: `main`, `product`, and `qualification/product-upstream-config-plan-projection-20261206`. Open PRs: **0**. No new branches or PRs were created.
 - ARM64 package qualification has been moved from the qualification ref to `product` in CI. The old qualification ref is inert; its two ancestry-unique commits (config-plan startup projection and formatting) are content-equivalent in `product`. The available GitHub integration has no branch-delete operation, so the ref remains untouched rather than being replaced with another branch.
 - `main` remains the default branch and is retained.
@@ -34,7 +34,7 @@ Last updated: 2026-12-07
 - [x] Remove duplicate Telegram mirror sync after quick fixes, snapshot restore and snapshot import.
 - [x] Correct snapshot-merge test fixtures so the canonical Store and shared JSON mirror use the same three-way-merge baseline.
 - [x] Move ARM64 package qualification into the `product` workflow. The qualification ref no longer triggers CI.
-- [x] Re-audit the exact `product` tree at `d5bf2cc`: 644 tracked files, 28,875,219 bytes; no temporary/backup files or tracked build-output directories. No safe file deletion candidate was identified.
+- [x] Re-audit the exact `product` tree at `d5bf2cc`: 644 tracked files before cleanup. Removed one stale, unreferenced Worker Cycle 2 snapshot; 643 tracked files remain. No runtime source, test, migration fixture or provenance file was deleted.
 - [x] Add a complete Selective TProxy target plan shared by nftables and iptables. Missing, unsupported, truncated or over-budget CIDR inputs now select full TProxy instead of silently omitting targets.
 - [x] Reuse one iptables target plan across IPv4, IPv6 and router OUTPUT rules; use effective runtime IPv6 state in config generation.
 - [x] Add regression coverage for unavailable community subnet caches, router-originated traffic and nested remote-subnet conditions (active parent and child fixtures).
@@ -47,6 +47,7 @@ Last updated: 2026-12-07
 - [x] Use direct linear source lookup for one-off Smart Detect eligibility checks; retain the shared index for multi-section operations and test equivalence across duplicate-ID cases (`71935a5`).
 - [x] Skip building the source index when Smart Detect has one explicit target; use the one-off lookup first and build the shared index only for ordered multi-target/fallback resolution (`bcd86eb`).
 - [x] Keep active push qualification runs alive when newer commits arrive; newer product runs queue instead of cancelling the active run (`d290015`).
+- [x] Update CI, build and docs workflows to Node 24-compatible GitHub Actions releases pinned by immutable commit SHA (`31d0f8b`).
 
 ## Current CI qualification
 
@@ -82,7 +83,7 @@ Last updated: 2026-12-07
 - [x] Scan the exact `product` tree at `d5bf2cc` for temporary/backup files and tracked build artifacts; none were found.
 - [x] Verify there are no open PRs.
 - [x] Consolidate ARM64 qualification onto `product`; the old qualification ref is inert and has no CI dependency.
-- [x] Run the exact-tree deletion gate across source, generators, scripts, packaging, CI, docs, tests and downstream consumers. No safe orphan was identified; no tracked file was deleted.
+- [x] Run the exact-tree deletion gate across source, generators, scripts, packaging, CI, docs, tests and downstream consumers. Remove the stale `docs/project/tasks/WORKER_CYCLE_2_20261205.md` snapshot: it was not referenced by current Roadmap/Engineering Notes, build scripts or CI and duplicated the live project-status source. No runtime source or test files were deleted.
 - [ ] Remove the inert qualification ref when a branch-delete operation is available; do not create a replacement branch.
 
 ## Exit criteria
