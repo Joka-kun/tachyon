@@ -458,6 +458,7 @@ pub fn expand_to_registrable_domain(
 /// lists are never pulled into a proxy section.
 fn collect_exclusion_trs_tokens(data: &RouterStoreData) -> Vec<String> {
     let mut out = Vec::new();
+    let mut seen_tokens = HashSet::new();
     let mut push_tok = |raw: &str| {
         let clean = raw
             .trim()
@@ -466,136 +467,57 @@ fn collect_exclusion_trs_tokens(data: &RouterStoreData) -> Vec<String> {
             .trim_end_matches(".srs")
             .trim()
             .to_string();
-        if !clean.is_empty() && !out.contains(&clean) {
+        if !clean.is_empty() && seen_tokens.insert(clean.clone()) {
             out.push(clean);
         }
     };
     for raw in &data.settings.smart_detect_exclude_lists {
         push_tok(raw);
     }
-    for sec in data.sections.iter().filter(|s| s.enabled) {
-        let act = sec.action.trim().to_ascii_lowercase();
-        let ct = sec.connection_type.trim().to_ascii_lowercase();
-        if matches!(act.as_str(), "block" | "reject" | "bypass" | "direct")
-            || matches!(ct.as_str(), "block" | "reject" | "bypass" | "direct")
+
+    let mut conditions_by_id: HashMap<&str, &crate::store::TrafficCondition> =
+        HashMap::with_capacity(data.conditions.len());
+    for condition in &data.conditions {
+        conditions_by_id
+            .entry(condition.id.as_str())
+            .or_insert(condition);
+    }
+
+    let mut pending_conditions = Vec::new();
+    for section in data.sections.iter().filter(|section| section.enabled) {
+        let action = section.action.trim().to_ascii_lowercase();
+        let connection_type = section.connection_type.trim().to_ascii_lowercase();
+        if matches!(action.as_str(), "block" | "reject" | "bypass" | "direct")
+            || matches!(
+                connection_type.as_str(),
+                "block" | "reject" | "bypass" | "direct"
+            )
         {
-            for l in &sec.community_lists {
-                push_tok(l);
+            for list in &section.community_lists {
+                push_tok(list);
             }
-            for cref in &sec.condition_refs {
-                if let Some(cond) = data.conditions.iter().find(|c| c.id == *cref) {
-                    for l in &cond.community_lists {
-                        push_tok(l);
-                    }
-                }
-            }
+            pending_conditions.extend(section.condition_refs.iter().map(String::as_str));
         }
     }
+
+    let mut visited_conditions = HashSet::new();
+    while let Some(condition_id) = pending_conditions.pop() {
+        if !visited_conditions.insert(condition_id) {
+            continue;
+        }
+        let Some(condition) = conditions_by_id.get(condition_id) else {
+            continue;
+        };
+        if !condition.enabled {
+            continue;
+        }
+        for list in &condition.community_lists {
+            push_tok(list);
+        }
+        pending_conditions.extend(condition.children.iter().map(String::as_str));
+    }
+
     out
-}
-
-fn find_trs_list_paths(data: &RouterStoreData, token: &str) -> Vec<std::path::PathBuf> {
-    let mut dirs = Vec::new();
-    if !data.settings.rulesets_dir.trim().is_empty() {
-        dirs.push(Path::new(data.settings.rulesets_dir.trim()).to_path_buf());
-    }
-    dirs.push(Path::new("/etc/tachyon/rulesets").to_path_buf());
-    dirs.push(Path::new("/tmp/tachyon-rulesets").to_path_buf());
-
-    let mut paths = Vec::new();
-    for dir in dirs {
-        for name in [
-            format!("trs-{token}.trs"),
-            format!("{token}.trs"),
-            format!("community-{token}.trs"),
-        ] {
-            let p = dir.join(name);
-            if p.is_file() && !paths.contains(&p) {
-                paths.push(p);
-            }
-        }
-    }
-    paths
-}
-
-fn trs_file_fingerprint(path: &Path) -> Option<(u64, u32, u64)> {
-    let meta = std::fs::metadata(path).ok()?;
-    let modified = meta.modified().ok()?;
-    let dur = modified
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or(Duration::ZERO);
-    Some((dur.as_secs(), dur.subsec_nanos(), meta.len()))
-}
-
-fn lookup_trs_match_cache(
-    st: &mut SmartDetectRuntimeState,
-    host: &str,
-    path: &Path,
-    file_fp: (u64, u32, u64),
-    matcher_path: &Path,
-    matcher_fp: (u64, u32, u64),
-) -> Option<bool> {
-    let key = (host.to_string(), path.to_path_buf());
-    if let Some(entry) = st.trs_match_cache.get_mut(&key) {
-        let file_unchanged = (entry.mtime_secs, entry.mtime_nanos, entry.file_len) == file_fp;
-        let matcher_unchanged = entry.matcher_path.as_path() == matcher_path
-            && (
-                entry.matcher_mtime_secs,
-                entry.matcher_mtime_nanos,
-                entry.matcher_file_len,
-            ) == matcher_fp;
-        if file_unchanged && matcher_unchanged {
-            st.trs_cache_seq = st.trs_cache_seq.saturating_add(1);
-            entry.last_used_seq = st.trs_cache_seq;
-            return Some(entry.matched);
-        }
-        st.trs_match_cache.remove(&key);
-    }
-    None
-}
-
-fn insert_trs_match_cache_bounded(
-    st: &mut SmartDetectRuntimeState,
-    host: &str,
-    path: &Path,
-    file_fp: (u64, u32, u64),
-    matcher_path: &Path,
-    matcher_fp: (u64, u32, u64),
-    matched: bool,
-) {
-    let key = (host.to_string(), path.to_path_buf());
-    if !st.trs_match_cache.contains_key(&key)
-        && st.trs_match_cache.len() >= MAX_TRS_MATCH_CACHE
-        && let Some(victim) = st
-            .trs_match_cache
-            .iter()
-            .min_by_key(|(_, entry)| entry.last_used_seq)
-            .map(|(key, _)| key.clone())
-    {
-        st.trs_match_cache.remove(&victim);
-    }
-    st.trs_cache_seq = st.trs_cache_seq.saturating_add(1);
-    st.trs_match_cache.insert(
-        key,
-        TrsMatchCacheEntry {
-            mtime_secs: file_fp.0,
-            mtime_nanos: file_fp.1,
-            file_len: file_fp.2,
-            matcher_path: matcher_path.to_path_buf(),
-            matcher_mtime_secs: matcher_fp.0,
-            matcher_mtime_nanos: matcher_fp.1,
-            matcher_file_len: matcher_fp.2,
-            matched,
-            last_used_seq: st.trs_cache_seq,
-        },
-    );
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum TrsExclusionResult {
-    Matched(String),
-    NoMatch,
-    Unavailable(String),
 }
 
 async fn explain_exclusion_trs_match_with_rt(
@@ -2648,6 +2570,61 @@ mod tests {
                 (201, 0, 2048),
             ),
             None
+        );
+    }
+
+    #[test]
+    fn collect_exclusion_trs_tokens_walks_enabled_nested_conditions_and_ignores_disabled() {
+        let data = crate::store::RouterStoreData {
+            settings: crate::store::GlobalSettings {
+                smart_detect_exclude_lists: vec!["trs-global.trs".to_string()],
+                ..Default::default()
+            },
+            sections: vec![crate::store::RoutingSection {
+                id: "block".to_string(),
+                enabled: true,
+                action: "block".to_string(),
+                community_lists: vec!["trs-section.trs".to_string()],
+                condition_refs: vec!["root".to_string(), "root".to_string()],
+                ..Default::default()
+            }],
+            conditions: vec![
+                crate::store::TrafficCondition {
+                    id: "root".to_string(),
+                    enabled: true,
+                    community_lists: vec!["root.srs".to_string()],
+                    children: vec![
+                        "leaf".to_string(),
+                        "disabled".to_string(),
+                        "root".to_string(),
+                    ],
+                    ..Default::default()
+                },
+                crate::store::TrafficCondition {
+                    id: "leaf".to_string(),
+                    enabled: true,
+                    community_lists: vec!["leaf.trs".to_string()],
+                    children: vec!["root".to_string()],
+                    ..Default::default()
+                },
+                crate::store::TrafficCondition {
+                    id: "disabled".to_string(),
+                    enabled: false,
+                    community_lists: vec!["disabled.trs".to_string()],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+
+        assert_eq!(
+            collect_exclusion_trs_tokens(&data),
+            vec![
+                "global".to_string(),
+                "section".to_string(),
+                "root".to_string(),
+                "leaf".to_string()
+            ]
         );
     }
 
