@@ -6034,6 +6034,8 @@ impl CoreManager {
             let mut seen_node_keys: HashSet<String> = HashSet::new();
             let mut taken_tags: HashSet<String> = HashSet::new();
             let mut last_fetch_err: Option<String> = None;
+            let mut parse_issues = 0usize;
+            let mut failed_entries = 0usize;
 
             if !src.merged_subscription_ids.is_empty() && entries.is_empty() {
                 let mut seen_ids = HashSet::from([src.id.clone()]);
@@ -6095,7 +6097,8 @@ impl CoreManager {
                         }
                     }
                     match res {
-                        Ok((core_nodes, _stubs, core_meta, ua_used)) => {
+                        Ok((core_nodes, stubs, core_meta, ua_used)) => {
+                            parse_issues = parse_issues.saturating_add(stubs);
                             merge_sub_source_metadata(&mut final_src, &core_meta);
                             if !ua_used.is_empty() && ua_used != "inline" {
                                 final_src.sub_preferred_user_agent = ua_used;
@@ -6111,6 +6114,7 @@ impl CoreManager {
                             }
                         }
                         Err(err_str) => {
+                            failed_entries = failed_entries.saturating_add(1);
                             if last_fetch_err.is_none() {
                                 last_fetch_err = Some(format!("{entry}: {err_str}"));
                             }
@@ -6128,7 +6132,8 @@ impl CoreManager {
                     })
                     .await
                     {
-                        Ok((core_nodes, _stubs, core_meta)) => {
+                        Ok((core_nodes, stubs, core_meta)) => {
+                            parse_issues = parse_issues.saturating_add(stubs);
                             merge_sub_source_metadata(&mut final_src, &core_meta);
                             for mut n in core_nodes {
                                 let dkey = config_gen::outbound_dedup_key_pub(&n);
@@ -6141,9 +6146,11 @@ impl CoreManager {
                         Err(err_str) => {
                             // Local payloads must keep parsing when the core
                             // binary is unavailable.
-                            let (fallback_nodes, _) =
+                            let (fallback_nodes, stubs) =
                                 Self::parse_subscription_payload_with_stats(&payload);
+                            parse_issues = parse_issues.saturating_add(stubs);
                             if fallback_nodes.is_empty() {
+                                failed_entries = failed_entries.saturating_add(1);
                                 if last_fetch_err.is_none() {
                                     last_fetch_err = Some(format!("{entry}: {err_str}"));
                                 }
@@ -6161,7 +6168,7 @@ impl CoreManager {
                 }
             }
 
-            if !nodes.is_empty() {
+            if !nodes.is_empty() && failed_entries == 0 && parse_issues == 0 {
                 last_fetch_err = None;
             }
             src = final_src;
@@ -6169,6 +6176,8 @@ impl CoreManager {
                 id: src.id.clone(),
                 nodes,
                 last_fetch_err,
+                parse_issues,
+                failed_entries,
                 updated_src: src,
             });
         }
@@ -6199,44 +6208,8 @@ impl CoreManager {
         let mut attempted_ids = Vec::new();
 
         if let Some(mut candidate) = candidate {
-            for update in updates {
-                let id = update.result.id.clone();
-                let Some(src) = candidate
-                    .outbound_sources
-                    .iter_mut()
-                    .find(|src| src.id == id && src.source_type == "subscription")
-                else {
-                    continue;
-                };
-                src.sub_title = update.result.updated_src.sub_title;
-                src.sub_support_url = update.result.updated_src.sub_support_url;
-                src.sub_web_page_url = update.result.updated_src.sub_web_page_url;
-                src.sub_announce = update.result.updated_src.sub_announce;
-                src.sub_upload_bytes = update.result.updated_src.sub_upload_bytes;
-                src.sub_download_bytes = update.result.updated_src.sub_download_bytes;
-                src.sub_total_bytes = update.result.updated_src.sub_total_bytes;
-                src.sub_expire_unix = update.result.updated_src.sub_expire_unix;
-                src.sub_preferred_user_agent = update.result.updated_src.sub_preferred_user_agent;
-                if src.subscription_update_interval.trim().is_empty()
-                    && !update
-                        .result
-                        .updated_src
-                        .subscription_update_interval
-                        .trim()
-                        .is_empty()
-                {
-                    src.subscription_update_interval =
-                        update.result.updated_src.subscription_update_interval;
-                }
-                if !update.result.nodes.is_empty() {
-                    src.cached_nodes = update.result.nodes;
-                    src.last_updated_unix = update.last_updated_unix;
-                    src.sub_last_error.clear();
-                } else {
-                    src.sub_last_error = update.last_error;
-                }
-                attempted_ids.push(id);
-            }
+            attempted_ids =
+                apply_subscription_refresh_commit_updates(&mut candidate, updates);
             if let Err(e) = crate::ubus_bridge::commit_store_boxed_and_sync(
                 &self.state,
                 candidate,
@@ -8890,17 +8863,22 @@ struct MergedSubscriptionSourceSnapshot {
     cached_nodes: Vec<crate::store::ParsedProxyNode>,
 }
 
+#[derive(Clone)]
 struct SubscriptionFetchResult {
     id: String,
     nodes: Vec<crate::store::ParsedProxyNode>,
     last_fetch_err: Option<String>,
+    parse_issues: usize,
+    failed_entries: usize,
     updated_src: Box<crate::store::OutboundSource>,
 }
 
+#[derive(Clone)]
 struct SubscriptionRefreshPlannedUpdate {
     result: SubscriptionFetchResult,
     last_updated_unix: i64,
     last_error: String,
+    keep_lkg: bool,
 }
 
 struct SubscriptionRefreshCommitPlan {
@@ -8945,17 +8923,22 @@ fn plan_subscription_memory_only_updates<'a>(
                     && subscription_request_unchanged(original.as_ref(), source)
             })?;
             let current = &store.outbound_sources[index];
-            let has_store_change = (current.last_updated_unix == original.last_updated_unix
-                && current.last_updated_unix != update.last_updated_unix)
-                || (current.sub_last_error == original.sub_last_error
-                    && current.sub_last_error != update.last_error)
-                || (current.sub_upload_bytes == original.sub_upload_bytes
-                    && current.sub_upload_bytes != update.result.updated_src.sub_upload_bytes)
-                || (current.sub_download_bytes == original.sub_download_bytes
-                    && current.sub_download_bytes != update.result.updated_src.sub_download_bytes)
-                || (current.sub_preferred_user_agent == original.sub_preferred_user_agent
-                    && current.sub_preferred_user_agent
-                        != update.result.updated_src.sub_preferred_user_agent);
+            let has_store_change = if update.keep_lkg {
+                current.sub_last_error == original.sub_last_error
+                    && current.sub_last_error != update.last_error
+            } else {
+                (current.last_updated_unix == original.last_updated_unix
+                    && current.last_updated_unix != update.last_updated_unix)
+                    || (current.sub_last_error == original.sub_last_error
+                        && current.sub_last_error != update.last_error)
+                    || (current.sub_upload_bytes == original.sub_upload_bytes
+                        && current.sub_upload_bytes != update.result.updated_src.sub_upload_bytes)
+                    || (current.sub_download_bytes == original.sub_download_bytes
+                        && current.sub_download_bytes != update.result.updated_src.sub_download_bytes)
+                    || (current.sub_preferred_user_agent == original.sub_preferred_user_agent
+                        && current.sub_preferred_user_agent
+                            != update.result.updated_src.sub_preferred_user_agent)
+            };
             Some((index, update, original.as_ref(), has_store_change))
         })
         .collect()
@@ -8978,6 +8961,13 @@ fn apply_subscription_memory_only_updates_plan(
         // Three-way merge: apply fetched telemetry only if no newer writer has
         // changed that field since this request's snapshot was captured.
         let source = &mut store.outbound_sources[index];
+        if update.keep_lkg {
+            if source.sub_last_error == original.sub_last_error {
+                source.sub_last_error.clone_from(&update.last_error);
+                store_changed = true;
+            }
+            continue;
+        }
         if source.last_updated_unix == original.last_updated_unix {
             source.last_updated_unix = update.last_updated_unix;
         }
@@ -9052,48 +9042,89 @@ fn build_subscription_refresh_commit_plan(
             continue;
         }
 
-        let static_meta_changed = src.sub_title != result.updated_src.sub_title
-            || src.sub_support_url != result.updated_src.sub_support_url
-            || src.sub_web_page_url != result.updated_src.sub_web_page_url
-            || src.sub_announce != result.updated_src.sub_announce
-            || src.sub_total_bytes != result.updated_src.sub_total_bytes
-            || src.sub_expire_unix != result.updated_src.sub_expire_unix
-            || src.sub_preferred_user_agent != result.updated_src.sub_preferred_user_agent
-            || (src.subscription_update_interval.trim().is_empty()
-                && !result
-                    .updated_src
-                    .subscription_update_interval
-                    .trim()
-                    .is_empty());
-        let has_nodes = !result.nodes.is_empty();
-        let nodes_changed = has_nodes && !nodes_materially_equal(&src.cached_nodes, &result.nodes);
+        let previous_count = src.cached_nodes.len();
+        let new_count = result.nodes.len();
+        let issue_total = result.parse_issues.saturating_add(result.failed_entries);
+        let keep_lkg = previous_count > 0
+            && (new_count == 0
+                || (previous_count >= 3
+                    && new_count > 0
+                    && issue_total > 0
+                    && new_count.saturating_mul(2) <= previous_count));
+
+        let static_meta_changed = !keep_lkg
+            && (src.sub_title != result.updated_src.sub_title
+                || src.sub_support_url != result.updated_src.sub_support_url
+                || src.sub_web_page_url != result.updated_src.sub_web_page_url
+                || src.sub_announce != result.updated_src.sub_announce
+                || src.sub_total_bytes != result.updated_src.sub_total_bytes
+                || src.sub_expire_unix != result.updated_src.sub_expire_unix
+                || src.sub_preferred_user_agent != result.updated_src.sub_preferred_user_agent
+                || (src.subscription_update_interval.trim().is_empty()
+                    && !result
+                        .updated_src
+                        .subscription_update_interval
+                        .trim()
+                        .is_empty()));
+        let has_nodes = new_count > 0;
+        let nodes_changed =
+            !keep_lkg && has_nodes && !nodes_materially_equal(&src.cached_nodes, &result.nodes);
         if nodes_changed {
             core_reload_needed = true;
         }
         if nodes_changed || static_meta_changed {
             persist_needed = true;
         }
-        if has_nodes {
+        if has_nodes && !keep_lkg {
             updated_sources += 1;
         }
 
-        let last_updated_unix = if has_nodes {
+        let last_updated_unix = if has_nodes && !keep_lkg {
             finish_ts
         } else {
             src.last_updated_unix
         };
-        let last_error = if has_nodes {
-            String::new()
-        } else {
+        let last_error = if keep_lkg {
+            let reason = if new_count == 0 {
+                format!(
+                    "Сохранены {previous_count} последних рабочих узлов: обновление не вернуло пригодных узлов ({issue_total} ошибок разбора/загрузки)"
+                )
+            } else {
+                format!(
+                    "Сохранены {previous_count} последних рабочих узлов вместо {new_count} частичных узлов ({issue_total} ошибок разбора/загрузки)"
+                )
+            };
             result
                 .last_fetch_err
-                .clone()
-                .unwrap_or_else(|| "Не удалось загрузить или разобрать узлы подписки".to_string())
+                .as_ref()
+                .map(|error| format!("{reason}: {error}"))
+                .unwrap_or(reason)
+        } else if has_nodes {
+            result.last_fetch_err.clone().unwrap_or_else(|| {
+                if issue_total > 0 {
+                    format!(
+                        "Подписка обновлена с пропуском {issue_total} проблемных записей"
+                    )
+                } else {
+                    String::new()
+                }
+            })
+        } else {
+            result.last_fetch_err.clone().unwrap_or_else(|| {
+                if issue_total > 0 {
+                    format!(
+                        "Не удалось получить пригодные узлы подписки ({issue_total} ошибок разбора/загрузки)"
+                    )
+                } else {
+                    "Не удалось загрузить или разобрать узлы подписки".to_string()
+                }
+            })
         };
         updates.push(SubscriptionRefreshPlannedUpdate {
             result,
             last_updated_unix,
             last_error,
+            keep_lkg,
         });
     }
 
@@ -9108,6 +9139,58 @@ fn build_subscription_refresh_commit_plan(
 /// Copy only the fields used by the subscription fetch and stale-request guard.
 /// In particular, cached_nodes is intentionally omitted: merged dependencies
 /// carry their own node snapshot, and the selected source cache is read at commit.
+
+fn apply_subscription_refresh_commit_updates(
+    candidate: &mut crate::store::RouterStoreData,
+    updates: Vec<SubscriptionRefreshPlannedUpdate>,
+) -> Vec<String> {
+    let mut attempted_ids = Vec::with_capacity(updates.len());
+    for update in updates {
+        let id = update.result.id.clone();
+        let Some(src) = candidate
+            .outbound_sources
+            .iter_mut()
+            .find(|src| src.id == id && src.source_type == "subscription")
+        else {
+            continue;
+        };
+
+        if update.keep_lkg {
+            src.sub_last_error = update.last_error;
+            attempted_ids.push(id);
+            continue;
+        }
+
+        src.sub_title = update.result.updated_src.sub_title;
+        src.sub_support_url = update.result.updated_src.sub_support_url;
+        src.sub_web_page_url = update.result.updated_src.sub_web_page_url;
+        src.sub_announce = update.result.updated_src.sub_announce;
+        src.sub_upload_bytes = update.result.updated_src.sub_upload_bytes;
+        src.sub_download_bytes = update.result.updated_src.sub_download_bytes;
+        src.sub_total_bytes = update.result.updated_src.sub_total_bytes;
+        src.sub_expire_unix = update.result.updated_src.sub_expire_unix;
+        src.sub_preferred_user_agent = update.result.updated_src.sub_preferred_user_agent;
+        if src.subscription_update_interval.trim().is_empty()
+            && !update
+                .result
+                .updated_src
+                .subscription_update_interval
+                .trim()
+                .is_empty()
+        {
+            src.subscription_update_interval =
+                update.result.updated_src.subscription_update_interval;
+        }
+        if !update.result.nodes.is_empty() {
+            src.cached_nodes = update.result.nodes;
+        }
+        src.last_updated_unix = update.last_updated_unix;
+        src.sub_last_error = update.last_error;
+        attempted_ids.push(id);
+    }
+    attempted_ids
+}
+
 fn snapshot_subscription_source_for_refresh(
     src: &crate::store::OutboundSource,
 ) -> Box<crate::store::OutboundSource> {
@@ -9825,6 +9908,8 @@ mod core_mgr_tests {
                 id: "sub-main".to_string(),
                 nodes: vec![node.clone()],
                 last_fetch_err: None,
+                parse_issues: 0,
+                failed_entries: 0,
                 updated_src,
             }],
             9_999,
@@ -9846,6 +9931,8 @@ mod core_mgr_tests {
                 id: "sub-main".to_string(),
                 nodes: vec![node.clone()],
                 last_fetch_err: None,
+                parse_issues: 0,
+                failed_entries: 0,
                 updated_src: metadata_src,
             }],
             10_000,
@@ -9862,6 +9949,8 @@ mod core_mgr_tests {
                 id: "sub-main".to_string(),
                 nodes: vec![changed_node],
                 last_fetch_err: None,
+                parse_issues: 0,
+                failed_entries: 0,
                 updated_src: Box::new(source),
             }],
             10_001,
@@ -9904,6 +9993,8 @@ mod core_mgr_tests {
                 id: "sub-main".to_string(),
                 nodes: vec![node.clone()],
                 last_fetch_err: None,
+                parse_issues: 0,
+                failed_entries: 0,
                 updated_src,
             }],
             9_999,
@@ -9956,6 +10047,8 @@ mod core_mgr_tests {
                 id: "removed-source".to_string(),
                 nodes: vec![node],
                 last_fetch_err: None,
+                parse_issues: 0,
+                failed_entries: 0,
                 updated_src: Box::new(source),
             }],
             10_000,
@@ -13482,10 +13575,13 @@ mod subscription_memory_update_tests {
                 id: id.to_string(),
                 nodes: Vec::new(),
                 last_fetch_err: None,
+                parse_issues: 0,
+                failed_entries: 0,
                 updated_src: Box::new(updated_src),
             },
             last_updated_unix: 9_999,
             last_error: "new error".to_string(),
+            keep_lkg: false,
         }
     }
 
@@ -13642,3 +13738,166 @@ mod subscription_memory_update_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+
+#[cfg(test)]
+mod subscription_lkg_guard_tests {
+    use super::{
+        SubscriptionFetchResult, apply_subscription_memory_only_updates,
+        apply_subscription_refresh_commit_updates, build_subscription_refresh_commit_plan,
+        build_subscription_refresh_snapshot,
+    };
+    use crate::store::{OutboundSource, ParsedProxyNode, RouterStoreData, StoreDataLock};
+
+    fn node(tag: &str) -> ParsedProxyNode {
+        ParsedProxyNode {
+            tag: tag.to_string(),
+            ..Default::default()
+        }
+    }
+
+    fn source_with_nodes(nodes: Vec<ParsedProxyNode>) -> OutboundSource {
+        OutboundSource {
+            id: "sub-main".to_string(),
+            enabled: true,
+            source_type: "subscription".to_string(),
+            subscription_urls: vec!["https://example.org/sub".to_string()],
+            subscription_update_enabled: true,
+            sub_title: "original metadata".to_string(),
+            sub_total_bytes: 100,
+            sub_upload_bytes: 10,
+            sub_download_bytes: 20,
+            last_updated_unix: 1234,
+            sub_last_error: "previous error".to_string(),
+            cached_nodes: nodes,
+            ..Default::default()
+        }
+    }
+
+    fn result(
+        source: &OutboundSource,
+        nodes: Vec<ParsedProxyNode>,
+        parse_issues: usize,
+        failed_entries: usize,
+    ) -> SubscriptionFetchResult {
+        let mut updated_src = Box::new(source.clone());
+        updated_src.sub_title = "new metadata".to_string();
+        updated_src.sub_total_bytes = 200;
+        updated_src.sub_upload_bytes = 999;
+        SubscriptionFetchResult {
+            id: source.id.clone(),
+            nodes,
+            last_fetch_err: (failed_entries > 0).then(|| "one entry failed".to_string()),
+            parse_issues,
+            failed_entries,
+            updated_src,
+        }
+    }
+
+    #[tokio::test]
+    async fn partial_shrink_keeps_lkg_but_clean_shrink_is_accepted() {
+        let cached_nodes = (0..4)
+            .map(|index| node(&format!("cached-{index}")))
+            .collect::<Vec<_>>();
+        let source = source_with_nodes(cached_nodes.clone());
+        let store = RouterStoreData {
+            outbound_sources: vec![source.clone()],
+            ..Default::default()
+        };
+        let snapshot = build_subscription_refresh_snapshot(&store, "sub-main");
+        let partial_plan = build_subscription_refresh_commit_plan(
+            &store,
+            &snapshot,
+            vec![result(
+                &source,
+                vec![node("fresh-1"), node("fresh-2")],
+                1,
+                1,
+            )],
+            9999,
+        );
+
+        assert!(partial_plan.updates[0].keep_lkg);
+        assert!(!partial_plan.persist_needed);
+        assert!(!partial_plan.core_reload_needed);
+        assert_eq!(partial_plan.updated_sources, 0);
+        assert_eq!(partial_plan.updates[0].last_updated_unix, 1234);
+        assert!(partial_plan.updates[0].last_error.contains("Сохранены 4"));
+
+        let mut candidate = store.clone();
+        let candidate_attempts =
+            apply_subscription_refresh_commit_updates(&mut candidate, partial_plan.updates.clone());
+        assert_eq!(candidate_attempts, vec!["sub-main".to_string()]);
+        let candidate_source = &candidate.outbound_sources[0];
+        assert_eq!(
+            candidate_source
+                .cached_nodes
+                .iter()
+                .map(|item| item.tag.as_str())
+                .collect::<Vec<_>>(),
+            vec!["cached-0", "cached-1", "cached-2", "cached-3"]
+        );
+        assert_eq!(candidate_source.sub_title, "original metadata");
+        assert_eq!(candidate_source.sub_total_bytes, 100);
+        assert_eq!(candidate_source.sub_upload_bytes, 10);
+        assert_eq!(candidate_source.last_updated_unix, 1234);
+        assert_eq!(
+            candidate_source.sub_last_error,
+            partial_plan.updates[0].last_error
+        );
+
+        let lock = StoreDataLock::new(store.clone());
+        let mut guard = lock.write().await;
+        let (attempted, changed) =
+            apply_subscription_memory_only_updates(&mut guard, &snapshot, &partial_plan.updates);
+        assert_eq!(attempted, vec!["sub-main".to_string()]);
+        assert!(changed);
+        let guarded_source = &guard.outbound_sources[0];
+        assert_eq!(
+            guarded_source
+                .cached_nodes
+                .iter()
+                .map(|item| item.tag.as_str())
+                .collect::<Vec<_>>(),
+            vec!["cached-0", "cached-1", "cached-2", "cached-3"]
+        );
+        assert_eq!(guarded_source.sub_title, "original metadata");
+        assert_eq!(guarded_source.sub_total_bytes, 100);
+        assert_eq!(guarded_source.sub_upload_bytes, 10);
+        assert_eq!(guarded_source.last_updated_unix, 1234);
+        assert_eq!(
+            guarded_source.sub_last_error,
+            partial_plan.updates[0].last_error
+        );
+        drop(guard);
+
+        let clean_plan = build_subscription_refresh_commit_plan(
+            &store,
+            &snapshot,
+            vec![result(
+                &source,
+                vec![node("fresh-1"), node("fresh-2")],
+                0,
+                0,
+            )],
+            9999,
+        );
+        assert!(!clean_plan.updates[0].keep_lkg);
+        assert!(clean_plan.persist_needed);
+        assert!(clean_plan.core_reload_needed);
+        assert_eq!(clean_plan.updated_sources, 1);
+        assert_eq!(clean_plan.updates[0].last_updated_unix, 9999);
+        assert!(clean_plan.updates[0].last_error.is_empty());
+
+        let empty_plan = build_subscription_refresh_commit_plan(
+            &store,
+            &snapshot,
+            vec![result(&source, Vec::new(), 0, 0)],
+            10_000,
+        );
+        assert!(empty_plan.updates[0].keep_lkg);
+        assert!(!empty_plan.persist_needed);
+        assert!(!empty_plan.core_reload_needed);
+    }
+}
+
