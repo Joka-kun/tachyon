@@ -1,0 +1,719 @@
+//! Source-name telemetry normalization and subscription/server filtering.
+//!
+//! Keep the public matching helpers stable; this module is a behavior-preserving
+//! boundary extracted from the Core configuration compiler.
+
+use super::*;
+
+fn normalize_telemetry_text(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let len = bytes.len();
+    let mut out = String::with_capacity(len);
+    for (idx, ch) in value.char_indices() {
+        if ch.is_ascii_uppercase() {
+            out.push(ch.to_ascii_lowercase());
+        } else if ch == ',' {
+            let prev_digit = idx > 0 && bytes[idx - 1].is_ascii_digit();
+            let next_digit = idx + 1 < len && bytes[idx + 1].is_ascii_digit();
+            out.push(if prev_digit && next_digit { '.' } else { ',' });
+        } else if ('\x20'..='\x7e').contains(&ch) {
+            out.push(ch);
+        } else if ('\u{0410}'..='\u{042f}').contains(&ch)
+            || ('\u{0430}'..='\u{044f}').contains(&ch)
+            || ch == '\u{0401}'
+            || ch == '\u{0451}'
+        {
+            for lc in ch.to_lowercase() {
+                out.push(lc);
+            }
+        } else {
+            out.push(' ');
+        }
+    }
+    out
+}
+
+fn split_leading_telemetry_number(tok: &str) -> Option<(&str, &str)> {
+    let bytes = tok.as_bytes();
+    if bytes.is_empty() || !bytes[0].is_ascii_digit() {
+        return None;
+    }
+    let mut idx = 0usize;
+    let mut seen_dot = false;
+    while idx < bytes.len() {
+        let b = bytes[idx];
+        if b.is_ascii_digit() {
+            idx += 1;
+        } else if b == b'.' && !seen_dot && idx + 1 < bytes.len() && bytes[idx + 1].is_ascii_digit()
+        {
+            seen_dot = true;
+            idx += 1;
+        } else {
+            break;
+        }
+    }
+    if idx == 0 || idx >= bytes.len() {
+        None
+    } else {
+        Some((&tok[..idx], &tok[idx..]))
+    }
+}
+
+fn is_telemetry_number_or_pct_token(tok: &str) -> Option<bool> {
+    let (num_part, has_pct) = if let Some(stripped) = tok.strip_suffix('%') {
+        (stripped, true)
+    } else {
+        (tok, false)
+    };
+    if num_part.is_empty() {
+        return None;
+    }
+    if let Some((left, right)) = num_part.split_once('.') {
+        if left.is_empty()
+            || right.is_empty()
+            || !left.bytes().all(|b| b.is_ascii_digit())
+            || !right.bytes().all(|b| b.is_ascii_digit())
+        {
+            return None;
+        }
+    } else if !num_part.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some(has_pct)
+}
+
+fn is_ascii_digits(s: &str, len: usize) -> bool {
+    s.len() == len && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+pub(super) fn matches_iso_or_eu_telemetry_date(s: &str, had_date_prefix: bool) -> bool {
+    let (date_part, time_part) = match s.find(' ') {
+        Some(pos) => {
+            let t = s[pos + 1..].trim_start();
+            if t.is_empty() {
+                (s[..pos].trim_end(), None)
+            } else {
+                (&s[..pos], Some(t))
+            }
+        }
+        None => (s, None),
+    };
+    if let Some(t) = time_part {
+        let tb = t.as_bytes();
+        if tb.len() != 5
+            || tb[2] != b':'
+            || !tb[0].is_ascii_digit()
+            || !tb[1].is_ascii_digit()
+            || !tb[3].is_ascii_digit()
+            || !tb[4].is_ascii_digit()
+            || tb[0] > b'2'
+            || tb[3] > b'5'
+        {
+            return false;
+        }
+    }
+    let db = date_part.as_bytes();
+    if !date_part.is_ascii() {
+        return false;
+    }
+    if db.len() == 10 && db[4] == b'-' && db[7] == b'-' {
+        return &date_part[0..2] == "20"
+            && is_ascii_digits(&date_part[2..4], 2)
+            && is_ascii_digits(&date_part[5..7], 2)
+            && (b'0'..=b'1').contains(&db[5])
+            && is_ascii_digits(&date_part[8..10], 2)
+            && (b'0'..=b'3').contains(&db[8]);
+    }
+    if db.len() == 10 && db[2] == b'.' && db[5] == b'.' && &date_part[6..8] == "20" {
+        return is_ascii_digits(&date_part[0..2], 2)
+            && (b'0'..=b'3').contains(&db[0])
+            && is_ascii_digits(&date_part[3..5], 2)
+            && (b'0'..=b'1').contains(&db[3])
+            && is_ascii_digits(&date_part[8..10], 2);
+    }
+    if had_date_prefix && db.len() == 5 && matches!(db[2], b'.' | b'/' | b'-') {
+        let p1 = &date_part[0..2];
+        let p2 = &date_part[3..5];
+        if is_ascii_digits(p1, 2) && is_ascii_digits(p2, 2) {
+            let dd_mm = (b'0'..=b'3').contains(&db[0]) && (b'0'..=b'1').contains(&db[3]);
+            let mm_dd = (b'0'..=b'1').contains(&db[0]) && (b'0'..=b'3').contains(&db[3]);
+            return dd_mm || mm_dd;
+        }
+    }
+    false
+}
+
+/// Return true if a bracketed or delimiter-separated server tag segment represents
+/// dynamic account/traffic/expiry telemetry rather than static server identity.
+pub fn is_dynamic_telemetry_segment(seg: &str) -> bool {
+    const BYTE_UNITS: &[&str] = &[
+        "b",
+        "kb",
+        "kib",
+        "mb",
+        "mib",
+        "gb",
+        "gib",
+        "tb",
+        "tib",
+        "pb",
+        "pib",
+        "byte",
+        "bytes",
+        "б",
+        "кб",
+        "киб",
+        "мб",
+        "миб",
+        "гб",
+        "гиб",
+        "тб",
+        "тиб",
+        "байт",
+        "кбайт",
+        "мбайт",
+        "гбайт",
+        "тбайт",
+    ];
+    const DURATION_UNITS: &[&str] = &[
+        "d",
+        "day",
+        "days",
+        "h",
+        "hr",
+        "hrs",
+        "hour",
+        "hours",
+        "m",
+        "min",
+        "mins",
+        "д",
+        "дн",
+        "дн.",
+        "день",
+        "дня",
+        "дней",
+        "ч",
+        "час",
+        "часа",
+        "часов",
+        "мин",
+    ];
+    const TELEMETRY_WORDS: &[&str] = &[
+        "left",
+        "rem",
+        "remain",
+        "remaining",
+        "used",
+        "free",
+        "total",
+        "limit",
+        "quota",
+        "traffic",
+        "data",
+        "usage",
+        "balance",
+        "bw",
+        "of",
+        "unlim",
+        "unlimited",
+        "inf",
+        "exp",
+        "expire",
+        "expires",
+        "until",
+        "valid",
+        "reset",
+        "renew",
+        "due",
+        "days",
+        "осталось",
+        "остаток",
+        "трафик",
+        "из",
+        "срок",
+        "лимит",
+        "доступно",
+        "исп",
+        "использовано",
+        "безлимит",
+        "до",
+        "истекает",
+        "сброс",
+        "годен",
+    ];
+    const PROTECTED_TOKENS: &[&str] = &[
+        "ipv4",
+        "ipv6",
+        "http",
+        "https",
+        "vless",
+        "vmess",
+        "trojan",
+        "hysteria",
+        "hysteria2",
+        "tuic",
+        "wireguard",
+        "amnezia",
+        "amneziawg",
+        "awg",
+        "shadowsocks",
+        "shadowtls",
+        "reality",
+        "xhttp",
+        "grpc",
+        "ws",
+        "tcp",
+        "udp",
+        "quic",
+        "tls",
+        "lte",
+    ];
+    const PROTECTED_SUBSTRINGS: &[&str] = &[
+        "ipv4",
+        "ipv6",
+        "http",
+        "vless",
+        "vmess",
+        "trojan",
+        "hysteria",
+        "tuic",
+        "wireguard",
+        "amnezia",
+        "shadowsocks",
+        "reality",
+        "xhttp",
+        "grpc",
+        "quic",
+    ];
+    const DATE_PREFIXES: &[&str] = &[
+        "valid until",
+        "expires",
+        "expire",
+        "exp",
+        "until",
+        "valid",
+        "истекает",
+        "годен до",
+        "до",
+    ];
+
+    let norm_owned = normalize_telemetry_text(seg);
+    let mut norm = norm_owned.trim();
+    while let Some(inner) = norm
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .or_else(|| norm.strip_prefix('(').and_then(|s| s.strip_suffix(')')))
+    {
+        norm = inner.trim();
+    }
+    if norm.is_empty() || norm.contains('#') {
+        return false;
+    }
+    if ["bps", "bit", "бит", "/s", "/c", "/с", "/сек", "/sec"]
+        .iter()
+        .any(|s| norm.contains(s))
+    {
+        return false;
+    }
+    if PROTECTED_SUBSTRINGS.iter().any(|kw| norm.contains(kw)) {
+        return false;
+    }
+
+    let mut date_candidate = norm;
+    let mut had_date_prefix = false;
+    for &pfx in DATE_PREFIXES {
+        if let Some(after) = date_candidate.strip_prefix(pfx)
+            && let Some(first) = after.chars().next()
+            && matches!(first, ':' | ' ' | '\t')
+        {
+            date_candidate = after.trim_start_matches([':', ' ', '\t']).trim();
+            had_date_prefix = true;
+            break;
+        }
+    }
+    if matches_iso_or_eu_telemetry_date(date_candidate, had_date_prefix) {
+        return true;
+    }
+
+    let spaced: String = norm
+        .chars()
+        .map(|c| {
+            if matches!(
+                c,
+                '/' | '|' | ':' | ';' | '+' | '(' | ')' | '[' | ']' | ',' | '-'
+            ) {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+    let tokens: Vec<&str> = spaced.split_whitespace().collect();
+    if tokens.is_empty() {
+        return false;
+    }
+
+    let mut has_value_unit = false;
+    let mut has_telemetry_word = false;
+    let mut has_percent = false;
+    let mut prev_was_number = false;
+    for &tok in &tokens {
+        if PROTECTED_TOKENS.contains(&tok) {
+            return false;
+        }
+        if let Some(has_pct) = is_telemetry_number_or_pct_token(tok) {
+            if has_pct {
+                has_percent = true;
+                prev_was_number = false;
+            } else {
+                prev_was_number = true;
+            }
+            continue;
+        }
+        if tok == "%" && prev_was_number {
+            has_percent = true;
+            prev_was_number = false;
+            continue;
+        }
+        if let Some((_, unit)) = split_leading_telemetry_number(tok) {
+            if !BYTE_UNITS.contains(&unit) && !DURATION_UNITS.contains(&unit) {
+                return false;
+            }
+            if tokens.len() == 1 && (tok == "2d" || tok == "3d") {
+                return false;
+            }
+            has_value_unit = true;
+            prev_was_number = false;
+            continue;
+        }
+        if BYTE_UNITS.contains(&tok) || DURATION_UNITS.contains(&tok) {
+            if prev_was_number {
+                has_value_unit = true;
+            }
+            prev_was_number = false;
+            continue;
+        }
+        if TELEMETRY_WORDS.contains(&tok) {
+            has_telemetry_word = true;
+            prev_was_number = false;
+            continue;
+        }
+        return false;
+    }
+
+    has_value_unit || (has_telemetry_word && has_percent)
+}
+
+fn collapse_ascii_spaces_trim(s: &str) -> String {
+    let trimmed = s.trim();
+    let mut out = String::with_capacity(trimmed.len());
+    for part in trimmed.split([' ', '\t']).filter(|part| !part.is_empty()) {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(part);
+    }
+    out
+}
+
+/// Strip dynamic telemetry segments (quota, expiry, remaining days) from a node tag while
+/// preserving static identifiers like `(#N)`, `(1)`, `[2D]`, `[10 Gbps]`, `vless`, and `Europe 1.1`.
+pub fn strip_dynamic_server_telemetry(name: &str) -> String {
+    let orig = name.trim();
+    if orig.is_empty() {
+        return String::new();
+    }
+    let bytes = orig.as_bytes();
+    let len = bytes.len();
+    let mut out = String::with_capacity(len);
+    let mut i = 0usize;
+    let mut removed_bracket = false;
+
+    while i < len {
+        let b = bytes[i];
+        if b == b'[' || b == b'(' {
+            let close_b = if b == b'[' { b']' } else { b')' };
+            let mut depth = 0usize;
+            let mut close_idx: Option<usize> = None;
+            let mut j = i;
+            while j < len {
+                if bytes[j] == b {
+                    depth += 1;
+                } else if bytes[j] == close_b {
+                    depth -= 1;
+                    if depth == 0 {
+                        close_idx = Some(j);
+                        break;
+                    }
+                }
+                j += 1;
+            }
+            if let Some(cidx) = close_idx {
+                let inner = &orig[i + 1..cidx];
+                if is_dynamic_telemetry_segment(inner) {
+                    removed_bracket = true;
+                    i = cidx + 1;
+                    continue;
+                }
+                out.push_str(&orig[i..=cidx]);
+                i = cidx + 1;
+                continue;
+            }
+        }
+        if let Some(ch) = orig[i..].chars().next() {
+            out.push(ch);
+            i += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+
+    out = collapse_ascii_spaces_trim(&out);
+    if removed_bracket {
+        for d_tail in [" |", " \u{2022}", " \u{2014}", " \u{2013}", " -"] {
+            if out.len() > d_tail.len()
+                && let Some(stripped) = out.strip_suffix(d_tail)
+            {
+                out = stripped.trim().to_string();
+                break;
+            }
+        }
+    }
+
+    const DELIMITERS: &[&str] = &[" | ", " \u{2022} ", " \u{2014} ", " \u{2013} ", " - "];
+    loop {
+        let mut best: Option<(usize, &str)> = None;
+        for &sep in DELIMITERS {
+            if let Some(idx) = out.rfind(sep)
+                && idx > 0
+                && best.is_none_or(|(prev_idx, _)| idx > prev_idx)
+            {
+                best = Some((idx, sep));
+            }
+        }
+        let Some((best_idx, best_sep)) = best else {
+            break;
+        };
+        let tail = &out[best_idx + best_sep.len()..];
+        if !is_dynamic_telemetry_segment(tail) {
+            break;
+        }
+        out = out[..best_idx].trim().to_string();
+    }
+
+    out = collapse_ascii_spaces_trim(&out);
+    if out.is_empty() {
+        orig.to_string()
+    } else {
+        out
+    }
+}
+
+fn strip_server_filter_type_suffix(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    for (open, close) in [('(', ')'), ('[', ']')] {
+        if let Some(after) = trimmed.strip_suffix(close)
+            && let Some(idx) = after.rfind(open)
+        {
+            let suffix = after[idx + 1..].trim();
+            let looks_like_proto = matches!(
+                suffix.to_ascii_lowercase().as_str(),
+                "vless"
+                    | "vmess"
+                    | "trojan"
+                    | "ss"
+                    | "shadowsocks"
+                    | "hy2"
+                    | "hysteria2"
+                    | "hysteria"
+                    | "tuic"
+                    | "wg"
+                    | "wireguard"
+                    | "awg"
+                    | "warp"
+                    | "anytls"
+                    | "naive"
+                    | "mieru"
+                    | "snell"
+                    | "sudoku"
+                    | "masque"
+                    | "trusttunnel"
+                    | "tewfai"
+                    | "shadowtls"
+                    | "openconnect"
+                    | "openvpn"
+                    | "fptn"
+                    | "tor"
+                    | "tailscale"
+                    | "socks"
+                    | "http"
+                    | "ssh"
+            );
+            if looks_like_proto {
+                return after[..idx].trim();
+            }
+        }
+    }
+    trimmed
+}
+
+/// Compare a live server `tag` against a saved `filter` string, tolerating source prefix
+/// variations and dynamic telemetry segments without collapsing numbered or protocol labels.
+pub fn server_filter_name_matches(tag: &str, filter: &str, known_prefixes: &[String]) -> bool {
+    let tag_trim = tag.trim();
+    let flt_trim = filter.trim();
+    if flt_trim.is_empty() || tag_trim.is_empty() {
+        return false;
+    }
+    if tag_trim == flt_trim {
+        return true;
+    }
+    let tag_unp = strip_node_tag_prefix(tag_trim, known_prefixes).trim();
+    let flt_unp = strip_node_tag_prefix(flt_trim, known_prefixes).trim();
+    if !tag_unp.is_empty() && tag_unp == flt_unp {
+        return true;
+    }
+
+    let tag_canon = strip_dynamic_server_telemetry(tag_trim);
+    let flt_canon = strip_dynamic_server_telemetry(flt_trim);
+    if !tag_canon.is_empty() && (tag_canon == flt_trim || tag_canon == flt_canon) {
+        return true;
+    }
+    let tag_unp_canon = strip_dynamic_server_telemetry(tag_unp);
+    let flt_unp_canon = strip_dynamic_server_telemetry(flt_unp);
+    if !tag_unp_canon.is_empty() && (tag_unp_canon == flt_unp || tag_unp_canon == flt_unp_canon) {
+        return true;
+    }
+
+    let tag_notype = strip_server_filter_type_suffix(tag_unp);
+    let flt_notype = strip_server_filter_type_suffix(flt_unp);
+    !tag_notype.is_empty() && !flt_notype.is_empty() && tag_notype == flt_notype
+}
+
+pub(super) fn tag_matches_keyword_or_telemetry(tag: &str, pattern: &str, known_prefixes: &[String]) -> bool {
+    let pat_trim = pattern.trim();
+    if pat_trim.is_empty() {
+        return false;
+    }
+    if crate::simple_regex::regex_is_match(pat_trim, tag) {
+        return true;
+    }
+    let tl = tag.to_lowercase();
+    let pl = pat_trim.to_lowercase();
+    if tl.contains(&pl) {
+        return true;
+    }
+    let canon_pat = strip_dynamic_server_telemetry(pat_trim);
+    if !canon_pat.is_empty() && canon_pat != pat_trim {
+        return server_filter_name_matches(tag, pat_trim, known_prefixes);
+    }
+    false
+}
+
+/// Case-insensitive Unicode substring check matching `subscription_keyword_name_passes` from 1.8.x:
+/// `exclude` rules always reject first; when `include` has non-empty entries, at least one must match.
+pub(crate) fn subscription_keyword_passes(
+    name: &str,
+    include: &[String],
+    exclude: &[String],
+) -> bool {
+    // Share-link fragments keep node names percent-encoded until the link is
+    // decoded; keywords must match the readable name in either form.
+    let decoded;
+    let name_lc = if name.contains('%') {
+        decoded = url_decode_percent(name);
+        decoded.to_lowercase()
+    } else {
+        name.to_lowercase()
+    };
+    for kw in exclude {
+        let k = kw.trim();
+        if !k.is_empty() && name_lc.contains(&k.to_lowercase()) {
+            return false;
+        }
+    }
+    let mut has_include = false;
+    for kw in include {
+        let k = kw.trim();
+        if k.is_empty() {
+            continue;
+        }
+        has_include = true;
+        if name_lc.contains(&k.to_lowercase()) {
+            return true;
+        }
+    }
+    !has_include
+}
+
+pub(super) fn passes_source_filters(src: &OutboundSource, tag: &str, country: &str) -> bool {
+    if !src.include_countries.is_empty()
+        && !country.is_empty()
+        && !src
+            .include_countries
+            .iter()
+            .any(|c| c.eq_ignore_ascii_case(country))
+    {
+        return false;
+    }
+    if !src.exclude_countries.is_empty()
+        && !country.is_empty()
+        && src
+            .exclude_countries
+            .iter()
+            .any(|c| c.eq_ignore_ascii_case(country))
+    {
+        return false;
+    }
+    if (!src.subscription_filter_include_keywords.is_empty()
+        || !src.subscription_filter_exclude_keywords.is_empty())
+        && !subscription_keyword_passes(
+            tag,
+            &src.subscription_filter_include_keywords,
+            &src.subscription_filter_exclude_keywords,
+        )
+    {
+        return false;
+    }
+    let src_prefixes: Vec<String> = if src.prefix_nodes && !src.node_prefix.trim().is_empty() {
+        vec![src.node_prefix.trim().to_string()]
+    } else {
+        Vec::new()
+    };
+    if !src.filter_allow_regex.is_empty()
+        && !tag_matches_keyword_or_telemetry(tag, &src.filter_allow_regex, &src_prefixes)
+    {
+        return false;
+    }
+    if !src.filter_deny_regex.is_empty()
+        && tag_matches_keyword_or_telemetry(tag, &src.filter_deny_regex, &src_prefixes)
+    {
+        return false;
+    }
+    true
+}
+
+pub(super) fn strip_node_tag_prefix<'a>(tag: &'a str, known_prefixes: &[String]) -> &'a str {
+    let mut t = tag.trim();
+    if let Some(rest) = t.strip_prefix('[')
+        && let Some((_, tail)) = rest.split_once(']')
+    {
+        t = tail.trim();
+    }
+    for prefix in known_prefixes {
+        let p = prefix.trim();
+        if !p.is_empty()
+            && let Some(after) = t.strip_prefix(p)
+            && after.starts_with(char::is_whitespace)
+        {
+            t = after.trim();
+            break;
+        }
+    }
+    t
+}
+
+pub(super) fn server_tag_matches(tag: &str, filter: &str, known_prefixes: &[String]) -> bool {
+    server_filter_name_matches(tag, filter, known_prefixes)
+}
