@@ -1455,14 +1455,16 @@ mod tests {
 
     #[test]
     fn test_ai_doctor_v4_tool_calling_loop_and_redaction_against_mock_server() {
-        // Keep this diagnostic integration test off the CI harness's 512 KiB stack.
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .thread_stack_size(8 * 1024 * 1024)
-            .enable_all()
-            .build()
-            .expect("AI Doctor test runtime");
-        runtime.block_on(async {
+        // Match the production current-thread runtime and its 512 KiB stack.
+        std::thread::Builder::new()
+            .name("ai-doctor-512k-test".to_string())
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .expect("AI Doctor test runtime");
+                runtime.block_on(async {
             let dir = std::env::temp_dir().join(format!("tachyon-ai-mock-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
@@ -1593,9 +1595,13 @@ mod tests {
             assert!(!sent.contains("my_inline_secret_xyz"));
             assert!(!sent.contains("sk-test-super-secret-token-123456"));
 
-            server_task.abort();
-            let _ = std::fs::remove_dir_all(&dir);
-        });
+                    server_task.abort();
+                    let _ = std::fs::remove_dir_all(&dir);
+                });
+            })
+            .expect("AI Doctor 512 KiB test thread")
+            .join()
+            .expect("AI Doctor test must not overflow the production-sized stack");
     }
 
     #[tokio::test]

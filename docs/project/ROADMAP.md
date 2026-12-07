@@ -26,7 +26,7 @@ Last updated: 2026-12-07
 - [x] Wire the existing `android_ads_block` list into the wizard's AdBlock policy. It reuses the existing ruleset pipeline alongside HaGeZi Pro and telemetry/privacy lists; no new engine, daemon or dependency was added.
 - [x] Reduce Google direct-route exclusions from 58 to the exact 21-domain intersection of current `google_ai.lst` and `google_services.lst` under Core `domain_suffix` matching; 37 non-overlapping entries were removed.
 - [x] Respect `community_subnets` for Telegram in Core config generation and Selective TProxy. Explicit `rule_set_with_subnets` entries still emit required Telegram DC CIDRs.
-- [ ] Audit the 97 upstream-only commits through `Dushnilin/tachyon` v2.0.1-rc.11. Prioritize routing, DNS, Entware, subscription and Core-contract correctness fixes; assess YAML persistence and protocol changes separately; defer WARP Auto and the independent `tachyon-stream` service until their complexity and router resource costs are justified.
+- [ ] Audit upstream-only commits through `Dushnilin/tachyon` v2.0.1-rc.12. Prioritize routing, DNS, Entware, subscription and Core-contract correctness fixes; assess YAML persistence and protocol changes separately; defer WARP Auto and the independent `tachyon-stream` service until their complexity and router resource costs are justified.
 
 - [x] Move country/flag detection into pure `geo.rs`; retain compatibility re-exports.
 - [x] Move portable atomic primitives into `sync_primitives.rs`; retain the old public type path.
@@ -46,7 +46,7 @@ Last updated: 2026-12-07
 - [x] Add a regression for a staged UCI JSON edit racing with profile-merge import; verify changed imported fields win while unrelated concurrent extension fields survive.
 - [x] Serialize REST Store mutations and JSON/UCI publication with the UCI gate; hold it across profile/snapshot/reset replacement capture-to-commit; test that a competing UCI writer waits.
 - [ ] Audit every remaining transaction caller and every state-aware JSON/UCI publication path for stale snapshots or side effects before commit.
-- [x] Heap-box the AI Doctor v4 async analysis future at its entry points so the large future does not overflow the 512 KiB test stack.
+- [x] Heap-box the AI Doctor v4 async analysis future at its entry points; the tool-calling regression now runs on the production current-thread runtime with the exact 512 KiB stack.
 - [x] Fix the Clippy notification fixture to use struct-update initialization rather than field reassignment.
 - [x] Fix the WARP compact-snapshot failure hint to use `raw_target`, not the removed Store settings field.
 - [ ] Exact product CI [run 47711452756](https://github.com/Joka-kun/tachyon/actions/runs/47711452756): Frontend/locale, ShellCheck/packager, Rust formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust audit, MIPS32 atomics and all six musl cross-target checks passed. ARMv6/ARMv7 release packaging is still running; the separate ARM64 package job is qualification-ref-only and did not run on `product`. Do not claim full package qualification until ARMv6/ARMv7 finishes.
