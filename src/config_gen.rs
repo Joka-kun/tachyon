@@ -15335,7 +15335,7 @@ fn compile_core_config_with_rt_dir(
     dns_servers_vec.push(json!({
         "type": "group",
         "tag": "dns-remote",
-        "mode": "stable",
+        "mode": resolve_dns_group_mode(store),
         "error_ttl": "30s",
         "timeout": "8s",
         "servers": remote_group_members
@@ -16342,7 +16342,7 @@ pub fn compile_safe_minimal_core_config_with_wan6(
     dns_servers_vec.push(json!({
         "type": "group",
         "tag": "dns-remote",
-        "mode": "stable",
+        "mode": resolve_dns_group_mode(store),
         "error_ttl": "30s",
         "timeout": "8s",
         "servers": remote_group_members
@@ -16394,6 +16394,17 @@ pub fn compile_safe_minimal_core_config_with_wan6(
             "clash_api": Value::Object(clash_api_obj)
         }
     })
+}
+
+fn resolve_dns_group_mode(store: &RouterStoreData) -> &'static str {
+    let mode = store.settings.dns_upstream_mode.trim();
+    if mode.eq_ignore_ascii_case("parallel") {
+        "parallel"
+    } else if mode.eq_ignore_ascii_case("fastest") {
+        "fastest"
+    } else {
+        "stable"
+    }
 }
 
 fn extract_url_port(raw: &str, default_port: u16) -> u16 {
@@ -23963,6 +23974,46 @@ mod bug005_config_gen_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dns_remote_group_mode_respects_dns_upstream_mode_setting() {
+        let find_dns_remote_mode = |cfg: &Value| -> String {
+            cfg["dns"]["servers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|server| server["tag"] == "dns-remote")
+                .and_then(|server| server["mode"].as_str())
+                .unwrap()
+                .to_string()
+        };
+
+        for (setting, expected) in [
+            ("parallel", "parallel"),
+            ("sequential", "stable"),
+            ("fastest", "fastest"),
+            ("  PARALLEL ", "parallel"),
+            ("", "stable"),
+        ] {
+            let mut store = RouterStoreData::default();
+            store.settings.dns_upstream_mode = setting.to_string();
+
+            let full_cfg =
+                compile_core_config_with_wan6(&store, false).expect("compile full config");
+            assert_eq!(
+                find_dns_remote_mode(&full_cfg),
+                expected,
+                "full config failed for setting={setting:?}"
+            );
+
+            let safe_cfg = compile_safe_minimal_core_config_with_wan6(&store, false);
+            assert_eq!(
+                find_dns_remote_mode(&safe_cfg),
+                expected,
+                "safe config failed for setting={setting:?}"
+            );
+        }
+    }
 
     // Synthetic policy fixture: no production subscriptions, credentials or lists.
     #[test]
