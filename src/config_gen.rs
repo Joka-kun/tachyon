@@ -3708,13 +3708,13 @@ fn normalize_singbox_json_outbounds_from_iter<'a, I>(items: I) -> Vec<ParsedProx
 where
     I: Iterator<Item = &'a Value> + Clone,
 {
-    let mut urltest_labels: HashMap<String, String> = HashMap::new();
+    let mut urltest_labels: HashMap<&str, &str> = HashMap::new();
     for item in items.clone() {
         if item.get("type").and_then(Value::as_str) == Some("urltest") {
             let lbl = json_str_at(item, &["remark", "tag"]).unwrap_or("");
             if let Some(arr) = item.get("outbounds").and_then(Value::as_array) {
                 for m in arr.iter().filter_map(Value::as_str) {
-                    urltest_labels.insert(m.to_string(), lbl.to_string());
+                    urltest_labels.insert(m, lbl);
                 }
             }
         }
@@ -3767,7 +3767,7 @@ where
             .get("__tachyon_hidden")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        let group_lbl = urltest_labels.get(&tag).map(String::as_str).unwrap_or("");
+        let group_lbl = urltest_labels.get(tag.as_str()).copied().unwrap_or("");
         let mut cc = detect_country_code(if remark.is_empty() { &tag } else { remark });
         if cc.is_empty() && !group_lbl.is_empty() {
             cc = detect_country_code(group_lbl);
@@ -18158,6 +18158,25 @@ mod tests {
             first_port_from_specs(["bad", "2012-2022"].into_iter()),
             Some(2012)
         );
+    }
+
+    #[test]
+    fn json_urltest_labels_preserve_last_group_and_hidden_metadata() {
+        let items = [
+            json!({"type": "urltest", "tag": "first", "outbounds": ["node-1"]}),
+            json!({
+                "type": "urltest",
+                "tag": "last",
+                "remark": "🇳🇱 Netherlands",
+                "outbounds": ["node-1"]
+            }),
+            json!({"type": "vless", "tag": "node-1", "__tachyon_hidden": true}),
+        ];
+        let nodes = normalize_singbox_json_outbounds(&items);
+        assert_eq!(nodes.len(), 3);
+        assert_eq!(nodes[2].country, "NL");
+        assert_eq!(nodes[2].raw_uri, "json:hidden|🇳🇱 Netherlands");
+        assert!(nodes[2].outbound_json.get("__tachyon_hidden").is_none());
     }
 
     #[test]
