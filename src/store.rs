@@ -7225,6 +7225,15 @@ impl RouterStoreData {
                             .opt("openvpn_mtu")
                             .and_then(|s| s.parse().ok())
                             .unwrap_or(0),
+                        openvpn_ca: b.opt("openvpn_ca").unwrap_or("").to_string(),
+                        openvpn_cert: b.opt("openvpn_cert").unwrap_or("").to_string(),
+                        openvpn_key: b.opt("openvpn_key").unwrap_or("").to_string(),
+                        openvpn_tls_auth: b.opt("openvpn_tls_auth").unwrap_or("").to_string(),
+                        openvpn_tls_crypt: b.opt("openvpn_tls_crypt").unwrap_or("").to_string(),
+                        openvpn_key_direction: b
+                            .opt("openvpn_key_direction")
+                            .unwrap_or("")
+                            .to_string(),
                         openvpn_config: b.opt("openvpn_config").unwrap_or("").to_string(),
                         anytls_alpn: b.list("anytls_alpn"),
                         anytls_idle_session_check_interval: b
@@ -17678,5 +17687,47 @@ config section 'discord_tcp'
         let borrowed = sync_store_to_json_sections_map(&store, Some(existing_map));
         let wrapped = sync_store_to_json_sections(&store, Some(&existing));
         assert_eq!(Value::Object(borrowed), wrapped);
+    }
+
+
+    #[test]
+    fn test_openvpn_uci_import_preserves_tls_material() {
+        let uci = r#"
+config outbound_source 'openvpn_main'
+    option name 'OpenVPN main'
+    option enabled '1'
+    option source_type 'openvpn'
+    option openvpn_proto 'udp'
+    option openvpn_cipher 'AES-256-GCM'
+    option openvpn_auth 'SHA256'
+    option openvpn_mtu '1420'
+    option openvpn_ca 'ca-pem'
+    option openvpn_cert 'cert-pem'
+    option openvpn_key 'private-key-pem'
+    option openvpn_tls_auth 'tls-auth-pem'
+    option openvpn_tls_crypt 'tls-crypt-pem'
+    option openvpn_key_direction '1'
+    option openvpn_config 'client config'
+"#;
+        let mut store = RouterStoreData::default();
+        let blocks = parse_legacy_uci_blocks(uci);
+        store.import_from_blocks_with_cache(&blocks, std::path::Path::new("/nonexistent-cache"));
+
+        let source = store
+            .outbound_sources
+            .iter()
+            .find(|source| source.id == "openvpn_main")
+            .expect("OpenVPN source imported");
+        assert_eq!(source.openvpn_proto, "udp");
+        assert_eq!(source.openvpn_cipher, "AES-256-GCM");
+        assert_eq!(source.openvpn_auth, "SHA256");
+        assert_eq!(source.openvpn_mtu, 1420);
+        assert_eq!(source.openvpn_ca, "ca-pem");
+        assert_eq!(source.openvpn_cert, "cert-pem");
+        assert_eq!(source.openvpn_key, "private-key-pem");
+        assert_eq!(source.openvpn_tls_auth, "tls-auth-pem");
+        assert_eq!(source.openvpn_tls_crypt, "tls-crypt-pem");
+        assert_eq!(source.openvpn_key_direction, "1");
+        assert_eq!(source.openvpn_config, "client config");
     }
 }
