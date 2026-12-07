@@ -254,7 +254,7 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 
 ## Upstream gap triage — 2026-12-07
 
-- Do not bulk-port the remaining 103 upstream commits. The current upstream default branch is `main`; no upstream `2.0` branch is published.
+- Do not bulk-port the remaining 111 upstream commits. Compare against the actual upstream repository `Dushnilin/tachyon/main`, not the fork-local `Joka-kun/tachyon/main` branch. At upstream commit `62093703f810ea3d4430a3c4aed44c138d2c1285` (Cargo version `2.0.1-rc.20`), `product` is 1,147 commits ahead and 111 behind with merge base `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`; fork-local `main` and `product` are unrelated. These are ancestry counts, not feature parity.
 - TDLT is a new 1,609-line codec plus roughly 500 lines of updater/catalog integration. Defer it until actual rule-set payload sizes and same-router bandwidth, CPU and flash-write savings justify the added format/parser surface.
 - `source_hostname` and per-rule `override_address` / `override_port` / `udp_timeout` require Store schema, UCI migration, UI and exact Core-schema regression coverage. Defer until a concrete routing use case is selected.
 - DNS optimistic/serve-stale, RDRC, mDNS, DHCP and split-DNS fields are Core-facing capabilities. Do not emit them until the pinned original Tachyon Core accepts each field and safe fallback behavior is tested.
@@ -405,4 +405,5 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - Preserve scheme-first inference for explicit transport URLs; the configured `h3` choice overrides the generic `https://` inference only when the user explicitly selected H3.
 - Custom DNS section rules must remain ahead of the FakeIP fallback rule. Regression coverage checks the generated H3 server and this precedence.
 - Do not weaken TLS verification to make an IP-only H3 endpoint pass. Keep known-address SNI mapping and let unsupported/missing SNI fail validation rather than silently downgrading to UDP.
+- H3 remains explicit opt-in. The exact deployed Core binary version is not recorded in the project; before production use, validate the generated H3 config with `tachyon-core check` from that exact binary. Do not upgrade or patch Core as part of this task.
 - These are compatibility/correctness fixes. No Core changes, router deployment or runtime performance percentage is claimed. Exact-source CI remains the qualification gate.
