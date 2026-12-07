@@ -55,6 +55,8 @@ use self::amnezia::AMNEZIA_VPN_MAX_PAYLOAD_BYTES;
 use self::amnezia::extract_amnezia_vpn_nodes_inner;
 pub use self::amnezia::{compact_vpn_uri, diagnose_amnezia_vpn_uri};
 pub(crate) use self::fptn::parse_fptn_token_nodes;
+#[cfg(all(test, feature = "light"))]
+use self::fptn::{count_fptn_token_servers, decode_fptn_token_json};
 #[cfg(not(feature = "light"))]
 pub use self::fptn::{
     count_fptn_token_servers, decode_fptn_token_json, decode_fptn_token_json_with_core_bin,
@@ -62,8 +64,6 @@ pub use self::fptn::{
 pub use self::fptn::{
     expand_fptn_token_outbounds, extract_fptn_server_ips, normalize_fptn_token_input,
 };
-#[cfg(all(test, feature = "light"))]
-use self::fptn::{count_fptn_token_servers, decode_fptn_token_json};
 use self::masque::{
     build_masque_config_entry_outbound, convert_usque_config_to_masque_outbound,
     normalize_masque_key_b64, normalize_masque_vhttp,
