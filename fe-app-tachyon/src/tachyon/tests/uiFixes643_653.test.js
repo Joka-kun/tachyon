@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
+import sectionCache from '../../views/section_cache';
 
 const testDir = path.dirname(fileURLToPath(import.meta.url));
 const viewsDir = path.resolve(testDir, '../../views');
@@ -181,6 +182,7 @@ function loadView(fileName, overrides = {}, extraExports = []) {
     form: formMock,
     baseclass: { extend: (obj) => obj },
     view: { extend: (obj) => obj },
+    sectionCache,
     window: {
       setTimeout: () => 0,
       clearTimeout: () => {},

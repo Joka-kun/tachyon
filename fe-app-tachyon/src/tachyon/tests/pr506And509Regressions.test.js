@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
+import sectionCache from '../../views/section_cache';
 
 const testDir = path.dirname(fileURLToPath(import.meta.url));
 const sectionTsPath = path.resolve(testDir, '../../views/section.ts');
@@ -143,6 +144,7 @@ function loadViewModule(tsPath, overrides = {}, extraExports = []) {
     baseclass: { extend: (obj) => obj },
     view: { extend: (obj) => obj },
     localDevices: {},
+    sectionCache,
     dnsSpeedTest: {},
     settings: {},
     section: {},

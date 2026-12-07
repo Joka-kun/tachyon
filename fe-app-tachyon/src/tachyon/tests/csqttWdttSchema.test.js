@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { describe, expect, it } from 'vitest';
+import sectionCache from '../../views/section_cache';
 
 const testDir = path.dirname(fileURLToPath(import.meta.url));
 const sectionTsPath = path.resolve(testDir, '../../views/section.ts');
@@ -106,6 +107,7 @@ function loadLuciView(tsPath, uciMock, extraExports = []) {
       extend: (obj) => obj,
     },
     localDevices: {},
+    sectionCache,
     main: {
       TACHYON_UCI_PACKAGE: 'tachyon',
       TACHYON_ACTION_PROVIDERS_AVAILABILITY_EVENT:
