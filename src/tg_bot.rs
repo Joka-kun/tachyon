@@ -518,13 +518,16 @@ mod p5_bug012_tz_tests {
     }
 }
 
+fn is_quiet_hours_now_for(enabled: bool, start: &str, end: &str) -> bool {
+    enabled && is_in_quiet_hours_at(local_secs_for_quiet_check(), start, end)
+}
+
 pub(crate) fn is_quiet_hours_now(tg: &crate::store::TgBotConfig) -> bool {
-    tg.quiet_hours_enabled
-        && is_in_quiet_hours_at(
-            local_secs_for_quiet_check(),
-            &tg.quiet_hours_start,
-            &tg.quiet_hours_end,
-        )
+    is_quiet_hours_now_for(
+        tg.quiet_hours_enabled,
+        &tg.quiet_hours_start,
+        &tg.quiet_hours_end,
+    )
 }
 
 pub(crate) fn is_critical_notification(kind: &str, text: &str) -> bool {
@@ -1164,27 +1167,62 @@ pub(crate) fn format_update_available_notice_text(
     }
 }
 
+pub(crate) struct UpdateAvailableNoticeConfig {
+    enabled: bool,
+    notify_update_available: bool,
+    bot_token: String,
+    admin_ids: Vec<i64>,
+    language: String,
+    quiet_hours_enabled: bool,
+    quiet_hours_start: String,
+    quiet_hours_end: String,
+}
+
+impl From<&crate::store::TgBotConfig> for UpdateAvailableNoticeConfig {
+    fn from(tg: &crate::store::TgBotConfig) -> Self {
+        Self {
+            enabled: tg.enabled,
+            notify_update_available: tg.notify_update_available,
+            bot_token: tg.bot_token.clone(),
+            admin_ids: tg.admin_ids.clone(),
+            language: tg.language.clone(),
+            quiet_hours_enabled: tg.quiet_hours_enabled,
+            quiet_hours_start: tg.quiet_hours_start.clone(),
+            quiet_hours_end: tg.quiet_hours_end.clone(),
+        }
+    }
+}
+
 pub(crate) fn submit_update_available_notice(
-    d: &crate::store::RouterStoreData,
+    config: &UpdateAvailableNoticeConfig,
     comp: &str,
     current: &str,
     latest: &str,
 ) {
-    let token = d.telegram.bot_token.trim();
-    if !d.telegram.enabled
-        || !d.telegram.notify_update_available
+    let token = config.bot_token.trim();
+    if !config.enabled
+        || !config.notify_update_available
         || token.is_empty()
-        || d.telegram.admin_ids.is_empty()
+        || config.admin_ids.is_empty()
         || latest.trim().is_empty()
-        || is_quiet_hours_now(&d.telegram)
+        || is_quiet_hours_now_for(
+            config.quiet_hours_enabled,
+            &config.quiet_hours_start,
+            &config.quiet_hours_end,
+        )
     {
         return;
     }
-    let text = format_update_available_notice_text(comp, current, latest, is_ru(d));
+    let text = format_update_available_notice_text(
+        comp,
+        current,
+        latest,
+        !config.language.trim().eq_ignore_ascii_case("en"),
+    );
     let outbox_dir = tg_outbox_dir();
     let dedup = format!("upd_{comp}_{latest}");
     let mut queued = false;
-    for &cid in &d.telegram.admin_ids {
+    for &cid in &config.admin_ids {
         if submit_outbox_notice_in(&outbox_dir, token, cid, &text, Some(&dedup)).is_ok() {
             queued = true;
         }
