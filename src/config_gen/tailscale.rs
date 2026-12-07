@@ -3,7 +3,7 @@ use crate::store::InboundServer;
 use crate::store::{OutboundSource, RoutingSection};
 use serde_json::{Map, Value, json};
 
-pub(super) fn safe_tailscale_id(value: &str) -> String {
+pub(crate) fn safe_tailscale_id(value: &str) -> String {
     value
         .chars()
         .map(|c| {
@@ -17,7 +17,7 @@ pub(super) fn safe_tailscale_id(value: &str) -> String {
 }
 
 #[derive(Clone, Debug)]
-pub(super) struct TailscaleEndpointDnsMeta {
+pub(crate) struct TailscaleEndpointDnsMeta {
     pub(super) ep_tag: String,
     pub(super) is_server: bool,
     pub(super) accept_dns: bool,
@@ -25,7 +25,7 @@ pub(super) struct TailscaleEndpointDnsMeta {
     pub(super) advertise_exit_node: bool,
 }
 
-pub(super) struct TailscaleEndpointParams<'a> {
+pub(crate) struct TailscaleEndpointParams<'a> {
     auth_key: &'a str,
     control_url: &'a str,
     hostname: &'a str,
@@ -162,7 +162,7 @@ fn resolve_tailscale_state_dir(ephemeral: bool, safe_id: &str) -> String {
     }
 }
 
-pub(super) fn build_tailscale_endpoint_json(
+pub(crate) fn build_tailscale_endpoint_json(
     tag: &str,
     state_id: &str,
     is_server: bool,
@@ -247,7 +247,7 @@ pub(super) fn build_tailscale_endpoint_json(
     Value::Object(ep)
 }
 
-pub(super) fn normalize_imported_tailscale_endpoint(
+pub(crate) fn normalize_imported_tailscale_endpoint(
     mut val: Value,
     default_tag: &str,
     dns_overrides: Option<(bool, bool)>,
