@@ -222,11 +222,9 @@ async fn commit_tx_boxed_store(
     candidate: Box<RouterStoreData>,
 ) -> anyhow::Result<()> {
     let state = Arc::clone(state);
-    tokio::spawn(async move {
-        super::commit_store_and_publish(&state, candidate, "save").await
-    })
-    .await
-    .map_err(|e| anyhow::anyhow!("commit task panicked: {e}"))?
+    tokio::spawn(async move { super::commit_store_and_publish(&state, candidate, "save").await })
+        .await
+        .map_err(|e| anyhow::anyhow!("commit task panicked: {e}"))?
 }
 
 async fn commit_tx_boxed(state: &Arc<AppState>, candidate: RouterStoreData) -> anyhow::Result<()> {
