@@ -1,6 +1,6 @@
 # Tachyon Fork — Engineering Notes
 
-Last updated: 2026-12-06
+Last updated: 2026-12-07
 
 ## Store revision and transaction contract
 
@@ -166,3 +166,26 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - Incomplete plans fall back to full TProxy, leaving Tachyon Core's routing rules authoritative instead of silently dropping traffic from the kernel target sets.
 - nftables and iptables consume the complete-plan API. iptables builds one plan and reuses it across IPv4, IPv6 and router-originated OUTPUT rules; config generation passes the effective runtime IPv6 state.
 - Full TProxy can use more router CPU than selective interception. Do not claim a performance improvement until same-device CPU/RSS/throughput measurements are available.
+
+## Smart Detect indexing and TRS match cache — 2026-12-07
+
+- Multi-section eligibility operations build one borrowed source-ID index and reuse it across sections. The index stores the first enabled source for each ID, matching the prior `iter().find(|source| source.enabled && source.id == source_ref)` behavior for duplicate IDs.
+- One-off `is_section_eligible` calls retain a linear lookup to avoid allocating a HashMap for a single query. Both paths share the same eligibility predicate, and regression tests compare their results.
+- The section-ID index is built only when a configured multi-target list exists; the ordinary fallback path does not allocate it.
+- TRS exclusion matching uses a bounded 512-entry LRU for positive and negative results, keyed by hostname and ruleset path. Entries are invalidated when the ruleset file or matcher executable fingerprint changes; matcher failures and unavailable fingerprints are not cached.
+- These are structural improvements only. Do not claim a throughput, CPU or latency percentage until same-device OpenWrt measurements are recorded.
+
+## Tachyon Core RC13 compatibility backports — 2026-12-07
+
+- Tachyon Core remains unchanged. Compatibility handling lives in the fork's CoreManager/config fallback layer only.
+- Diagnostic index parsing accepts both closed `array[index]` and unclosed `array[index:` forms.
+- An unimplemented DNS server is removed together with references to its tag/ID. Removal reports a change even when the server has no tag or ID.
+- Unsupported `reject_unresolved_direct` is stripped from route rules. Unsupported `ip_is_local`/`source_ip_is_local` is removed only when another meaningful matcher remains; otherwise the affected rule is removed so it cannot become a catch-all.
+- Unknown fields in individual route/DNS rules are removed only when another matcher remains.
+- Broken remote rulesets fall back to a local source stub with remote-only fields removed (`delta_update`, `initial_path`, `mmap`, cache options and remote mode).
+- Regression tests cover the colon-form diagnostic, DNS reference cleanup, missing server tags, safe rule removal and remote-ruleset fallback. The RC13 safe-minimal behavior was already present in the fork; it was not duplicated.
+
+## CI concurrency — 2026-12-07
+
+- Pushes to the integrated product branch no longer cancel an already-running qualification. Stale pull-request runs may still be cancelled. This prevents a sequence of product commits from repeatedly aborting Rust and ARM package checks.
+
