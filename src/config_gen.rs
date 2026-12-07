@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64_STD;
-#[cfg(not(feature = "light"))]
+#[cfg(any(test, feature = "server-inbounds"))]
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64_URL;
 use serde_json::{Map, Value, json};
 
