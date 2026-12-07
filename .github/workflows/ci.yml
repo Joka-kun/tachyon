@@ -25,7 +25,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -95,7 +95,7 @@ jobs:
           cargo check --locked --target riscv64gc-unknown-linux-musl
 
       - name: Download built frontend assets
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ci-edition-frontend-assets
           path: .
@@ -116,10 +116,10 @@ jobs:
       package_source_sha: ${{ steps.package_source.outputs.sha }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -152,7 +152,7 @@ jobs:
 
       - name: Upload generated product frontend candidate
         if: (github.event_name == 'push' && github.ref == 'refs/heads/product') || (github.event_name == 'pull_request' && github.base_ref == 'product')
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: product-generated-frontend-${{ github.sha }}
           path: ${{ runner.temp }}/product-frontend
@@ -206,7 +206,7 @@ jobs:
           fi
 
       - name: Upload Full and Light frontend assets for package tests
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ci-edition-frontend-assets
           path: |
@@ -220,7 +220,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Verify OpenWrt package service hooks
         run: python3 tools/test_openwrt_service_state.py
@@ -254,7 +254,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout exact product source
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.frontend.outputs.package_source_sha }}
           fetch-depth: 2
@@ -348,7 +348,7 @@ jobs:
           sha256sum -c SHA256SUMS
 
       - name: Upload qualified ARM64 package artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: product-openwrt-aarch64-2.0.0-ci-${{ steps.source.outputs.sha }}
           path: ${{ runner.temp }}/product-arm64-candidate
