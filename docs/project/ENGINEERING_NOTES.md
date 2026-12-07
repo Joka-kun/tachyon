@@ -300,3 +300,16 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - Pass the request context through `dispatch_api`, `dispatch_other_api_boxed` and `dispatch_other_api`; this reduces each dispatcher from eight arguments to four without heap allocation.
 - Remove the misplaced `clippy::too_many_arguments` attribute from the two-argument timestamp helper and remove the now-unneeded suppressions from the dispatch chain.
 - Existing route and API replacement tests continue to exercise the dispatcher; exact-head CI remains the acceptance gate.
+
+## Server inbound module boundary — 2026-12-07
+
+- Keep server-side inbound endpoint generation, active-client filtering, TLS requirements and certificate/key path selection in `src/config_gen/server_inbounds.rs`.
+- Compile the module only under the existing `server-inbounds` feature. The parent module re-exports only `build_inbound_servers`, `server_requires_tls` and `server_tls_cert_key_paths` through the existing internal API.
+- Preserve Full/Light feature parity and the current Core JSON contract. This is a behavior-preserving boundary extraction; Tachyon Core and its schema remain unchanged.
+
+## XHTTP transport module boundary — 2026-12-07
+
+- `src/config_gen/xhttp.rs` owns XHTTP extra-layer parsing/merging, parameter normalization, transport construction and Core-compatible transport sanitization.
+- The parent `config_gen.rs` imports only `build_xhttp_transport` and `sanitize_xhttp_transports`; parsing and normalization helpers remain private to the child module.
+- Existing parent-module regression tests continue to exercise Xray JSON/VLESS conversion and sanitizer behavior. Preserve the existing transport JSON output; no Core source, schema or runtime engine changes are intended.
+- This is a module-boundary change, not a runtime performance claim. Keep the exact-source Full/Light CI gate green before further extraction.
