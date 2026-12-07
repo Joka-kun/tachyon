@@ -28,11 +28,11 @@ use crate::sys_info;
 use crate::transaction;
 
 mod ui;
-pub use ui::{
-    resolve_static_asset, resolve_static_asset_in_roots, serve_login_page, serve_luci_shell,
-    serve_translations_js, translations_etag, TACHYON_FAVICON_SVG,
-};
 use ui::sanitize_luci_subview;
+pub use ui::{
+    TACHYON_FAVICON_SVG, resolve_static_asset, resolve_static_asset_in_roots, serve_login_page,
+    serve_luci_shell, serve_translations_js, translations_etag,
+};
 
 static PURE_UCI_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
 static JSON_SECTIONS_STORE: OnceLock<RwLock<Map<String, Value>>> = OnceLock::new();
@@ -13611,7 +13611,6 @@ fn apply_dns_benchmark_recommendation_to_section(sec: &mut Map<String, Value>, r
     sec.insert("fallback_dns_server".to_string(), json!(""));
 }
 
-
 #[inline(never)]
 async fn execute_cli_part_dns_fuzzer(
     method: &str,
@@ -14276,11 +14275,7 @@ async fn execute_cli_part_dns_fuzzer(
             let cache_path = crate::store::runtime_state_dir().join("dns-benchmark-cache.json");
             let dtype_arg = rest.first().map(|s| s.trim()).filter(|s| !s.is_empty());
             let daddr_arg = rest.get(1).map(|s| s.trim()).filter(|s| !s.is_empty());
-            let rec = resolve_dns_benchmark_apply_recommendation(
-                &cache_path,
-                dtype_arg,
-                daddr_arg,
-            );
+            let rec = resolve_dns_benchmark_apply_recommendation(&cache_path, dtype_arg, daddr_arg);
             let dtype = rec
                 .get("dns_type")
                 .and_then(Value::as_str)
@@ -26270,14 +26265,12 @@ mod scheduled_mirror_refresh_tests {
     }
 }
 
-
 #[cfg(test)]
 mod dns_benchmark_recommendation_tests {
     use super::{
-        apply_dns_benchmark_recommendation_to_section,
-        resolve_dns_benchmark_apply_recommendation,
+        apply_dns_benchmark_recommendation_to_section, resolve_dns_benchmark_apply_recommendation,
     };
-    use serde_json::{json, Map};
+    use serde_json::{Map, json};
 
     fn test_cache_path(label: &str) -> (std::path::PathBuf, std::path::PathBuf) {
         let nonce = std::time::SystemTime::now()

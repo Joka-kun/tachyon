@@ -17689,7 +17689,6 @@ config section 'discord_tcp'
         assert_eq!(Value::Object(borrowed), wrapped);
     }
 
-
     #[test]
     fn test_openvpn_uci_import_preserves_tls_material() {
         let uci = r#"
