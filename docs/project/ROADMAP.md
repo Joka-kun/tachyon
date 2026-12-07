@@ -5,11 +5,11 @@ Last updated: 2026-12-07
 ## Current baseline
 
 - Repository: `Joka-kun/tachyon`; active working branch: `product`.
-- Latest source change and current branch tip: `e139934a4142379f8017aa95ef77604395daae92` (behavior-preserving extraction of 1,200 LuCI shell, translation and static-asset lines into `src/ubus_bridge/ui.rs`; existing API re-exports remain unchanged). Exact-tree CI [47831320549](https://github.com/Joka-kun/tachyon/actions/runs/47831320549) is pending.
-- Fork package version remains `2.0.0`. The latest reviewed upstream baseline is `v2.0.1-rc.14` at `d5cdc92bd342d7fec82f3e6616cc5f89d50eb259`, the current upstream default branch `main` (no upstream `2.0` branch). Selected RC14 stack-safety and OpenVPN UCI-import changes are backported; do not bump the package version or merge upstream blindly.
-- Git ancestry against upstream `main`: `product` is 1012 commits ahead and 103 behind; merge base `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`. These are graph counts, not a recommendation to merge; only selectively backport relevant fixes.
+- Latest source change and current branch tip: `3341d3e9981f563fa0d076da8137edaff48464c3` (UBUS UI extraction plus formatting and test-scope fixes). The 1,200-line LuCI shell/translation/static-asset block lives in `src/ubus_bridge/ui.rs`; UBUS dispatch remains in the parent module. Exact-tree CI [47838335979](https://github.com/Joka-kun/tachyon/actions/runs/47838335979) is pending.
+- Fork package version remains `2.0.0`. The latest reviewed upstream baseline is `v2.0.1-rc.15` at `57f3d38ac021db2b8a62de2cfe7f79d35ce66950`, the current upstream default branch `main` (no upstream `2.0` branch). Selected RC14 stack-safety and OpenVPN UCI-import changes are backported; do not bump the package version or merge upstream blindly.
+- Git ancestry against upstream `main`: `product` is 1027 commits ahead and 104 behind; merge base `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`. These are graph counts, not a recommendation to merge; only selectively backport relevant fixes.
 - Branches: `main`, `product`, and `qualification/product-upstream-config-plan-projection-20261206`. Open PRs: **0**. No new branches or PRs were created.
-- ARM64 package qualification runs on `product`. The old qualification ref is obsolete/inert: head `0145d71` is 2 commits ahead and 166 behind `product`; PR #294 was closed as a duplicate and its config-plan startup projection/parity tests are present in `product`. Diff review found its remaining unique AI migration auto-adds `google_services` from `google_ai` combinations, conflicting with the current product invariant that `google_ai` stays proxy-oriented and `google_services` is not injected automatically. Its API rollback/Store paths also predate the product's shared UCI transaction gate and checked commit helpers. Do not port these stale paths. The available GitHub integration has no branch-delete operation, so leave this ref untouched rather than replacing it or using it for new work.
+- ARM64 package qualification runs on `product`. The old qualification ref is obsolete/inert: head `0145d71` is 2 commits ahead and 181 behind `product`; PR #294 was closed as a duplicate and its config-plan startup projection/parity tests are present in `product`. Diff review found its remaining unique AI migration auto-adds `google_services` from `google_ai` combinations, conflicting with the current product invariant that `google_ai` stays proxy-oriented and `google_services` is not injected automatically. Its API rollback/Store paths also predate the product's shared UCI transaction gate and checked commit helpers. Do not port these stale paths. The available GitHub integration has no branch-delete operation, so leave this ref untouched rather than replacing it or using it for new work.
 - `main` remains the default branch and is retained.
 
 ## Scope and invariants
@@ -34,12 +34,13 @@ Last updated: 2026-12-07
 - [x] Remove duplicate Telegram mirror sync after quick fixes, snapshot restore and snapshot import.
 - [x] Correct snapshot-merge test fixtures so the canonical Store and shared JSON mirror use the same three-way-merge baseline.
 - [x] Move ARM64 package qualification into the `product` workflow. The qualification ref no longer triggers CI.
-- [x] Re-audit the exact `product` tree at `e139934`: 644 tracked blobs, 28,891,105 bytes; 0 duplicate blob groups, no temporary/backup/old/scratch path matches and no tracked build-output directories. The previously identified unreferenced Worker Cycle 2 snapshot remains removed; no runtime source, test, migration fixture or provenance file was deleted.
+- [x] Re-audit the exact `product` tree at `3341d3`: 644 tracked blobs, 28,892,035 bytes; 0 duplicate blob groups, no temporary/backup/old/scratch path matches and no tracked build-output directories. The previously identified unreferenced Worker Cycle 2 snapshot remains removed; no runtime source, test, migration fixture or provenance file was deleted.
 - [x] Add a complete Selective TProxy target plan shared by nftables and iptables. Missing, unsupported, truncated or over-budget CIDR inputs now select full TProxy instead of silently omitting targets.
 - [x] Reuse one iptables target plan across IPv4, IPv6 and router OUTPUT rules; use effective runtime IPv6 state in config generation.
 - [x] Add regression coverage for unavailable community subnet caches, router-originated traffic and nested remote-subnet conditions (active parent and child fixtures).
 - [x] Complete a first-pass audit of the rc.12 upstream gap; several high-value refactors are already present in the fork, and optional feature modules were deliberately not imported.
 - [x] Review upstream RC14 stack and OpenVPN import changes selectively: heap-box identified heavy async paths and Store bootstrap (`2c2946c`); preserve all OpenVPN CA/certificate/key/TLS UCI fields in the fork importer (`30f648e`).
+- [ ] Review upstream RC15 selectively. Confirmed high-value DNS issue: `dns_upstream_mode` is persisted and DNS benchmark apply writes it, but both normal and Safe Minimal `dns-remote` groups still hardcode `stable`. Backport the mode mapping with regression coverage before claiming DNS benchmark mode is fully applied. Also audit AWG v3.1 gating and WARP scanner improvements; do not bulk-merge.
 - [x] Port selected rc.13 Core-compatibility safeguards: parse unclosed indexed errors, safely strip unsupported route fields, remove unsupported DNS server references, retain safe partial DNS fallback for untagged servers, and sanitize remote-only rule-set fields (`8d1f19c`, `226eb4c`).
 - [x] Retry Core startup once after stripping recognized unsupported optional fields before falling back to Safe Minimal (`da2793e`).
 - [x] Extend the early-exit probe from 200 ms to 800 ms and add a delayed-exit regression test; this improves startup reliability but adds up to 600 ms to successful start/reload checks (`144fc5c`).
@@ -58,9 +59,9 @@ Last updated: 2026-12-07
 
 ## Current CI qualification
 
-- Current product source commit: `e139934a4142379f8017aa95ef77604395daae92`. Exact-tree workflow [47831320549](https://github.com/Joka-kun/tachyon/actions/runs/47831320549) is pending.
+- Current product source commit: `3341d3e9981f563fa0d076da8137edaff48464c3`. Exact-tree workflow [47838335979](https://github.com/Joka-kun/tachyon/actions/runs/47838335979) is pending.
 - The immediately preceding source baseline `cc662f9` completed exact-head CI successfully: 4/4 jobs passed (Rust Check/Test/Pure-Rust Audit; Frontend/Locale; ShellCheck/Packager; ARM64 package qualification).
-- The current source tree includes stack-safety hardening, fail-closed TRS path validation, DNS recommendation application, OpenVPN UCI import parity and the UBUS UI module extraction. Do not claim these changes qualified until workflow 47831320549 completes successfully.
+- The current source tree includes stack-safety hardening, fail-closed TRS path validation, DNS recommendation persistence, OpenVPN UCI import parity and the UBUS UI module extraction. Do not claim the latest tree qualified until workflow 47838335979 completes successfully.
 - CI does not replace same-device runtime benchmarking for throughput, latency, CPU, peak RSS or allocation claims.
 - No release, package promotion, installation or deployment was performed.
 
