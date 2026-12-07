@@ -5,7 +5,7 @@ Last updated: 2026-12-07
 ## Current baseline
 
 - Repository: `Joka-kun/tachyon`; active working branch: `product`.
-- Latest source baseline: `413dc9fe5cab795a6e796d8f94c14ce606353c89`. The 1,200-line LuCI shell/translation/static-asset block lives in `src/ubus_bridge/ui.rs`; merged-subscription outbound construction avoids cloning the full `OutboundSource` and a second deep clone of its cached-node vector; Full and Safe Minimal honor `dns_upstream_mode`; empty subscription saves preserve the last successful-update timestamp; AWG 2.0/3.0/3.1 fields are version-gated; Tailscale endpoint generation/import is isolated in `src/config_gen/tailscale.rs`. Exact-source CI [47842198753](https://github.com/Joka-kun/tachyon/actions/runs/47842198753) is pending.
+- Latest source baseline: `b4091cc72d2f9ff2b5a67e348dc58f375f32e2bc`. The LuCI shell/translation/static-asset block is isolated in `src/ubus_bridge/ui.rs`; filesystem/command handlers are isolated in `src/ubus_bridge/files.rs` and directory listing avoids a redundant `read_dir`; Tailscale endpoint generation/import is isolated in `src/config_gen/tailscale.rs` with crate-scoped exports; merged-subscription generation avoids cloning the full `OutboundSource` and a second deep clone of its node vector; Full and Safe Minimal honor `dns_upstream_mode`; empty subscription saves preserve the last successful-update timestamp; AWG 2.0/3.0/3.1 fields are version-gated; REST route metadata is bundled in `ApiRequest` instead of eight dispatcher arguments. Exact-source CI [47848418823](https://github.com/Joka-kun/tachyon/actions/runs/47848418823) is running.
 - Fork package version remains `2.0.0`. The latest reviewed upstream baseline is `v2.0.1-rc.15` at `57f3d38ac021db2b8a62de2cfe7f79d35ce66950`, the current upstream default branch `main` (no upstream `2.0` branch). Selected RC14 stack-safety and OpenVPN UCI-import changes are backported; do not bump the package version or merge upstream blindly.
 - Git ancestry against upstream `main`: `product` is 1042 commits ahead and 104 behind; merge base `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`. These are graph counts, not a recommendation to merge; only selectively backport relevant fixes.
 - Branches: `main`, `product`, and `qualification/product-upstream-config-plan-projection-20261206`. Open PRs: **0**. No new branches or PRs were created.
@@ -63,10 +63,9 @@ Last updated: 2026-12-07
 
 ## Current CI qualification
 
-- Current product source commit: `413dc9fe5cab795a6e796d8f94c14ce606353c89`. Exact-source workflow [47842198753](https://github.com/Joka-kun/tachyon/actions/runs/47842198753) is pending.
-- The preceding UI-extraction source baseline `3341d3e` has passed Frontend CI, ShellCheck/Packager, Rust formatting, Clippy, Full/Light unit tests, service-probe prerequisites, Pure-Rust musl dependency checks and MIPS32 atomic checks. Its ARMv6/ARMv7 package qualification is still running in [47838335979](https://github.com/Joka-kun/tachyon/actions/runs/47838335979).
-- The preceding UI-extraction source baseline `3341d3e` has passed Frontend CI, ShellCheck/Packager, Rust formatting, Clippy, Full/Light unit tests, service-probe prerequisites, Pure-Rust musl dependency checks and MIPS32 atomic checks. Its ARMv6/ARMv7 package qualification is still running in [47838335979](https://github.com/Joka-kun/tachyon/actions/runs/47838335979).
-- The latest source adds merged-subscription allocation reduction, DNS mode propagation, empty-subscription timestamp preservation, AWG protocol-version gating and a behavior-preserving Tailscale module extraction. Do not claim the latest tree qualified until exact-source workflow 47842198753 completes successfully.
+- Current product source commit: `b4091cc72d2f9ff2b5a67e348dc58f375f32e2bc`. Exact-source workflow [47848418823](https://github.com/Joka-kun/tachyon/actions/runs/47848418823) is running.
+- On this run, ShellCheck/Packager has passed; Frontend CI is in progress; Rust Check/Test/Pure-Rust Audit and ARM package qualification have not completed. Do not claim this source tree qualified until the exact-source run finishes.
+- The earlier source baseline `3341d3e` passed all 4 jobs, including ARM64 package qualification. This result does not qualify the later Tailscale, UBUS filesystem or REST dispatch changes.
 - CI does not replace same-device runtime benchmarking for throughput, latency, CPU, peak RSS or allocation claims.
 - No release, package promotion, installation or deployment was performed.
 
@@ -84,6 +83,9 @@ Last updated: 2026-12-07
 
 ## P1 — Performance and architecture
 - [x] Apply the actual DNS benchmark recommendation instead of fixed Cloudflare/Google defaults; preserve the current UCI/Store transaction and Core reload path.
+- [x] Extract Tailscale endpoint generation/import into `src/config_gen/tailscale.rs` without changing the parent-module call contract.
+- [x] Extract UBUS filesystem/command handlers into `src/ubus_bridge/files.rs`; reuse one directory scan for listing and success detection.
+- [x] Replace eight REST dispatch parameters with a small `ApiRequest` context and remove the misplaced/obsolete `too_many_arguments` suppressions.
 - [x] Avoid cloning the full `OutboundSource` and cloning merged cached nodes twice during merged-subscription outbound generation. The builder now accepts an owned node vector while borrowing source metadata; regression coverage compares the merged result with a premerged equivalent. This is a structural allocation reduction, not a measured runtime percentage.
 
 - [x] Use compact `startup_projection()` snapshots for AI Doctor, UBUS config-plan, engine-plan and inbound checks.
@@ -99,7 +101,7 @@ Last updated: 2026-12-07
 
 ## P2 — Hygiene and branch consolidation
 
-- [x] Scan the exact `product` tree at `e896b55`: 644 tracked blobs, 28,894,587 bytes, 0 duplicate blob groups, no suspicious temporary/backup paths and no tracked build-output directories. No additional safe file deletion candidate was established.
+- [x] Scan the exact `product` tree at `b4091cc`: 646 tracked blobs, 28,913,538 bytes, 0 duplicate blob groups, no suspicious temporary/backup paths and no tracked build-output directories. No additional safe file deletion candidate was established.
 - [x] Verify there are no open PRs.
 - [x] Consolidate ARM64 qualification onto `product`; the old qualification ref is inert and has no CI dependency.
 - [x] Run the exact-tree deletion gate across source, generators, scripts, packaging, CI, docs, tests and downstream consumers. Remove the stale `docs/project/tasks/WORKER_CYCLE_2_20261205.md` snapshot: it was not referenced by current Roadmap/Engineering Notes, build scripts or CI and duplicated the live project-status source. No runtime source or test files were deleted.

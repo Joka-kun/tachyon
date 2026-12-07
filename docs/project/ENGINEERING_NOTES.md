@@ -284,5 +284,19 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 ## Config generator module boundary — 2026-12-07
 
 - Move Tailscale endpoint parameter extraction, endpoint JSON generation and imported-endpoint normalization into src/config_gen/tailscale.rs.
-- Keep the existing parent-module API through narrow pub(super) re-exports; tests and call sites remain stable.
+- Preserve the parent-module API through `pub(super)` re-exports; child declarations use `pub(crate)` only where required for that re-export, while fields and implementation details remain narrower.
 - This is a behavior-preserving boundary extraction. No Tachyon Core source, schema or runtime engine changes.
+
+## UBUS filesystem bridge module — 2026-12-07
+
+- Move UBUS file listing, stat, read, write, remove, exec, path resolution and command/path allowlist helpers into `src/ubus_bridge/files.rs`.
+- Keep UBUS dispatch in the parent module and expose only the narrow handler/helper surface it consumes; test-only path predicates stay test-only.
+- `push_dir_entries_into` now returns whether the directory could be opened. `handle_file_list` uses that single enumeration both to detect failure and collect entries, removing the previous open-then-reopen directory scan.
+- Preserve the existing allowlists, virtual subscription-cache resolution and response codes. This is a behavior-preserving extraction plus one redundant filesystem scan removal, not a measured runtime percentage.
+
+## REST dispatch request context — 2026-12-07
+
+- Bundle `method`, `path`, `query`, `body` and `host_hdr` in a small `Copy` `ApiRequest<'a>`.
+- Pass the request context through `dispatch_api`, `dispatch_other_api_boxed` and `dispatch_other_api`; this reduces each dispatcher from eight arguments to four without heap allocation.
+- Remove the misplaced `clippy::too_many_arguments` attribute from the two-argument timestamp helper and remove the now-unneeded suppressions from the dispatch chain.
+- Existing route and API replacement tests continue to exercise the dispatcher; exact-head CI remains the acceptance gate.
