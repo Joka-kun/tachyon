@@ -15840,7 +15840,7 @@ fn compile_core_config_with_rt_dir(
                 "server": "dns-remote"
             }));
         }
-        if crate::net_stack::selective_tproxy_active(store) {
+        if crate::net_stack::selective_tproxy_targets_if_complete(store, ipv6_active).is_some() {
             let expand_v4_mapped = has_source_dns && ipv6_active;
             for sec in store.sections.iter().filter(|s| s.enabled) {
                 if sec.disable_fakeip
