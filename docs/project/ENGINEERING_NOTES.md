@@ -442,3 +442,17 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - Keep URLTest deny matching prefix-free, matching the previous call path. Preserve percent-decoding for share-link names and the historical behavior of whitespace-only allow/deny values; regression tests cover these edge cases.
 - `passes_source_filters` remains as a compatibility wrapper for isolated callers/tests. Hot loops must reuse `CompiledSourceFilter` rather than call the wrapper per node.
 - This is a structural reduction in repeated regex compilation and temporary allocations. No runtime throughput percentage is claimed without same-device benchmarks.
+
+
+## Reusable NFA scratch buffers — 2026-12-08
+
+- Each compiled source-filter regex now owns a `ReusableRegex` with a `RegexMatchScratch` sized to that NFA's state count. The text-character buffer, current/active/next state vectors, epsilon stack and visited bitmap are reused across node checks.
+- `expand_epsilon` resets visited/stack/active state on every closure; regression coverage alternates matches and misses to catch stale-state leakage. The standalone `CompiledRegex::is_match` API still creates an ephemeral scratch, while hot source-filter paths call `is_match_with_scratch`.
+- A per-node lowercase buffer is shared between keyword matching and regex substring fallback when the raw tag has no percent escapes. Percent-decoded subscription-name semantics remain separate and unchanged.
+- This removes repeated NFA scratch allocation from the hot per-node path. No same-router runtime percentage is claimed.
+
+## Device CIDR target deduplication — 2026-12-08
+
+- ARP and DHCP MAC-to-address mappings now deduplicate with a `HashSet` per MAC; final explicit/MAC-expanded CIDR targets are collected in a set and sorted before returning.
+- This replaces repeated linear `Vec::contains` scans with expected constant-time membership plus one deterministic sort. Regression input repeats ARP rows, DHCP leases, MACs and literal CIDRs.
+- The output list is now explicitly sorted for deterministic config generation. No runtime percentage is claimed.
