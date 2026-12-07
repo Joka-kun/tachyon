@@ -3639,7 +3639,7 @@ fn build_filtered_source_nodes_from_nodes(
     }
 
     let mut used_tags: HashSet<String> = HashSet::new();
-    let mut renamed_tags: HashMap<String, String> = HashMap::new();
+    let mut renamed_tags: HashMap<&str, String> = HashMap::new();
     let mut hidden_sub_tags: HashSet<String> = HashSet::new();
     let mut staged: Vec<(String, Value, bool, bool)> = Vec::new();
 
