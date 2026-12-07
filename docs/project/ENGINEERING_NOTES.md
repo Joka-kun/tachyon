@@ -456,3 +456,9 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - ARP and DHCP MAC-to-address mappings now deduplicate with a `HashSet` per MAC; final explicit/MAC-expanded CIDR targets are collected in a set and sorted before returning.
 - This replaces repeated linear `Vec::contains` scans with expected constant-time membership plus one deterministic sort. Regression input repeats ARP rows, DHCP leases, MACs and literal CIDRs.
 - The output list is now explicitly sorted for deterministic config generation. No runtime percentage is claimed.
+
+
+## Test-only one-shot matcher wrappers — 2026-12-08
+
+- Production subscription filtering now uses a compiled per-source plan and reusable NFA scratch. The old one-shot `passes_source_filters`, `regex_is_match` and `CompiledRegex::is_match` wrappers are only compatibility helpers for the existing unit tests.
+- Gate those wrappers with `#[cfg(test)]` rather than keeping dead production entry points or suppressing `dead_code`. The tests still exercise the same regex and filter semantics.
