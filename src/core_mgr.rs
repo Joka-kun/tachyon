@@ -9136,10 +9136,6 @@ fn build_subscription_refresh_commit_plan(
     }
 }
 
-/// Copy only the fields used by the subscription fetch and stale-request guard.
-/// In particular, cached_nodes is intentionally omitted: merged dependencies
-/// carry their own node snapshot, and the selected source cache is read at commit.
-
 fn apply_subscription_refresh_commit_updates(
     candidate: &mut crate::store::RouterStoreData,
     updates: Vec<SubscriptionRefreshPlannedUpdate>,
@@ -9191,6 +9187,9 @@ fn apply_subscription_refresh_commit_updates(
     attempted_ids
 }
 
+/// Copy only the fields used by the subscription fetch and stale-request guard.
+/// In particular, cached_nodes is intentionally omitted: merged dependencies
+/// carry their own node snapshot, and the selected source cache is read at commit.
 fn snapshot_subscription_source_for_refresh(
     src: &crate::store::OutboundSource,
 ) -> Box<crate::store::OutboundSource> {
@@ -9229,6 +9228,8 @@ fn snapshot_subscription_source_for_refresh(
         sub_download_bytes: src.sub_download_bytes,
         sub_total_bytes: src.sub_total_bytes,
         sub_expire_unix: src.sub_expire_unix,
+        last_updated_unix: src.last_updated_unix,
+        sub_last_error: src.sub_last_error.clone(),
         ..Default::default()
     })
 }
@@ -13738,7 +13739,6 @@ mod subscription_memory_update_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
-
 
 #[cfg(test)]
 mod subscription_lkg_guard_tests {
