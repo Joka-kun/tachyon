@@ -520,7 +520,29 @@ fn collect_exclusion_trs_tokens(data: &RouterStoreData) -> Vec<String> {
     out
 }
 
-fn find_trs_list_paths(data: &RouterStoreData, token: &str) -> Vec<std::path::PathBuf> {
+fn is_safe_trs_list_token(token: &str) -> bool {
+    if token.is_empty()
+        || token.len() > 128
+        || token.contains('/')
+        || token.contains('\\')
+        || token.chars().any(|character| character.is_control())
+    {
+        return false;
+    }
+
+    let mut components = Path::new(token).components();
+    matches!(components.next(), Some(std::path::Component::Normal(_)))
+        && components.next().is_none()
+}
+
+fn find_trs_list_paths(
+    data: &RouterStoreData,
+    token: &str,
+) -> Result<Vec<std::path::PathBuf>, ()> {
+    if !is_safe_trs_list_token(token) {
+        return Err(());
+    }
+
     let mut dirs = Vec::new();
     if !data.settings.rulesets_dir.trim().is_empty() {
         dirs.push(Path::new(data.settings.rulesets_dir.trim()).to_path_buf());
@@ -541,7 +563,7 @@ fn find_trs_list_paths(data: &RouterStoreData, token: &str) -> Vec<std::path::Pa
             }
         }
     }
-    paths
+    Ok(paths)
 }
 
 fn trs_file_fingerprint(path: &Path) -> Option<(u64, u32, u64)> {
@@ -645,7 +667,15 @@ async fn explain_exclusion_trs_match_with_rt(
     let mut unavailable_reason = None;
 
     for token in tokens {
-        let paths = find_trs_list_paths(data, &token);
+        let paths = match find_trs_list_paths(data, &token) {
+            Ok(paths) => paths,
+            Err(()) => {
+                unavailable_reason.get_or_insert_with(|| {
+                    "Configured exclusion list name is not a single safe filename".to_string()
+                });
+                continue;
+            }
+        };
         if paths.is_empty() {
             unavailable_reason.get_or_insert_with(|| {
                 format!(
@@ -2730,6 +2760,59 @@ mod tests {
                 "leaf".to_string()
             ]
         );
+    }
+
+    #[test]
+    fn trs_list_path_resolution_rejects_non_filename_tokens() {
+        let data = RouterStoreData::default();
+        for token in [
+            "../outside",
+            "/etc/passwd",
+            r"..\\outside",
+            "nested/list",
+            ".",
+            "..",
+            "",
+        ] {
+            assert!(
+                find_trs_list_paths(&data, token).is_err(),
+                "unsafe token was accepted: {token}"
+            );
+        }
+        assert!(find_trs_list_paths(&data, "russia_outside").unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn unsafe_trs_exclusion_token_fails_closed() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-smart-detect-unsafe-trs-{}-{unique}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("create temporary directory");
+        let matcher_path = dir.join("matcher");
+        std::fs::write(&matcher_path, b"not executed").expect("create matcher placeholder");
+        let data = RouterStoreData {
+            settings: crate::store::GlobalSettings {
+                rulesets_dir: dir.to_string_lossy().into_owned(),
+                smart_detect_exclude_lists: vec!["../outside".to_string()],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        let result = explain_exclusion_trs_match_with_rt(
+            &matcher_path,
+            "example.com",
+            &data,
+            &RwLock::new(SmartDetectRuntimeState::default()),
+        )
+        .await;
+        assert!(matches!(result, TrsExclusionResult::Unavailable(_)));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[cfg(unix)]
