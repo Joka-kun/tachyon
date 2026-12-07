@@ -1545,7 +1545,7 @@ impl CoreManager {
             && norm.contains("dns.servers")
             && let Some(idx) = Self::extract_bracket_index(&norm, "servers")
         {
-            let removed_tag = cfg_val
+            let removed_server = cfg_val
                 .pointer_mut("/dns/servers")
                 .and_then(Value::as_array_mut)
                 .and_then(|arr| {
@@ -1556,28 +1556,30 @@ impl CoreManager {
                             .and_then(Value::as_str)
                             .map(ToString::to_string);
                         arr.remove(idx);
-                        tag
+                        Some(tag)
                     } else {
                         None
                     }
                 });
-            if let Some(tag) = removed_tag {
-                if let Some(srvs) = cfg_val
-                    .pointer_mut("/dns/servers")
-                    .and_then(Value::as_array_mut)
-                {
-                    for srv in srvs {
-                        if let Some(members) = srv.get_mut("servers").and_then(Value::as_array_mut)
-                        {
-                            members.retain(|m| m.as_str() != Some(tag.as_str()));
+            if let Some(tag) = removed_server {
+                if let Some(tag) = tag {
+                    if let Some(srvs) = cfg_val
+                        .pointer_mut("/dns/servers")
+                        .and_then(Value::as_array_mut)
+                    {
+                        for srv in srvs {
+                            if let Some(members) = srv.get_mut("servers").and_then(Value::as_array_mut)
+                            {
+                                members.retain(|m| m.as_str() != Some(tag.as_str()));
+                            }
                         }
                     }
-                }
-                if let Some(rules) = cfg_val
-                    .pointer_mut("/dns/rules")
-                    .and_then(Value::as_array_mut)
-                {
-                    rules.retain(|r| r.get("server").and_then(Value::as_str) != Some(tag.as_str()));
+                    if let Some(rules) = cfg_val
+                        .pointer_mut("/dns/rules")
+                        .and_then(Value::as_array_mut)
+                    {
+                        rules.retain(|r| r.get("server").and_then(Value::as_str) != Some(tag.as_str()));
+                    }
                 }
                 return true;
             }
@@ -11564,6 +11566,23 @@ mod core_mgr_tests {
             CoreManager::extract_bracket_index("dns.servers[abc: bad", "servers"),
             None
         );
+    }
+
+
+    #[test]
+    fn test_strip_unimplemented_dns_server_without_tag_reports_change() {
+        let mut cfg = json!({
+            "dns": {
+                "servers": [{ "type": "openconnect", "server": "corp.internal" }],
+                "rules": []
+            }
+        });
+
+        assert!(CoreManager::strip_optional_unknown_fields(
+            &mut cfg,
+            "run: dns section: dns.servers[0: dns server type \"openconnect\" not implemented yet"
+        ));
+        assert_eq!(cfg["dns"]["servers"].as_array().unwrap().len(), 0);
     }
 
     #[test]
