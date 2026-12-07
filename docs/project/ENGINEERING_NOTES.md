@@ -173,6 +173,9 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - One-off `is_section_eligible` calls retain a linear lookup to avoid allocating a HashMap for a single query. Both paths share the same eligibility predicate, and regression tests compare their results.
 - The section-ID index is built only when a configured multi-target list exists; the ordinary fallback path does not allocate it.
 - TRS exclusion matching uses a bounded 512-entry LRU for positive and negative results, keyed by hostname and ruleset path. Entries are invalidated when the ruleset file or matcher executable fingerprint changes; matcher failures and unavailable fingerprints are not cached.
+- The matcher has a three-state contract: `Matched`, `NoMatch`, and `Unavailable`. Missing configured lists or matcher binaries, process errors, non-zero exits, timeouts and unrecognized non-empty output are unavailable—not a negative match. Only a successful explicit match or no-match (including the Core's empty no-match output) is cacheable.
+- Unavailable exclusions fail closed: the Smart Detect tick pauses and records a rate-limited diagnostic event; domain-probe evaluation also treats unavailable as an exclusion reason and must not add a rule. Never silently convert unavailable into `NoMatch`.
+- Regression coverage distinguishes matched, no-match, empty output, missing list, missing matcher, non-zero exit and unknown output.
 - These are structural improvements only. Do not claim a throughput, CPU or latency percentage until same-device OpenWrt measurements are recorded.
 
 ## Tachyon Core RC13 compatibility backports — 2026-12-07
