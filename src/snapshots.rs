@@ -3213,6 +3213,15 @@ mod tests {
             "Gaming".to_string(),
             json!({ ".type": "section", ".name": "Gaming", "name": "Игровой профиль" }),
         );
+        // The exported profile must own the section in canonical Store data too.
+        {
+            let mut source_store = state.data.write().await;
+            source_store.sections.push(crate::store::RoutingSection {
+                id: "Gaming".to_string(),
+                label: "Игровой профиль".to_string(),
+                ..Default::default()
+            });
+        }
 
         let exp = Box::pin(snapshot_export(&state, &sections, Some("code:routes"))).await;
         assert_eq!(exp.get("success").and_then(Value::as_bool), Some(true));
@@ -3256,9 +3265,16 @@ mod tests {
         {
             ImportOutcome::AppliedState { response } => {
                 assert_eq!(response.get("success").and_then(Value::as_bool), Some(true));
-                let published_sections = crate::ubus_bridge::get_json_sections_snapshot();
-                assert!(published_sections.contains_key("Existing"));
-                assert!(published_sections.contains_key("Gaming"));
+                let merged_store = state.data.read().await;
+                assert!(
+                    merged_store.sections.iter().any(|section| section.id == "Existing"),
+                    "merge must retain the target Store section"
+                );
+                assert!(
+                    merged_store.sections.iter().any(|section| section.id == "Gaming"),
+                    "merge must import the source Store section"
+                );
+                drop(merged_store);
                 assert!(
                     state.pending_mirror_sections_seed().is_none(),
                     "successfully published import seed must be acknowledged"
