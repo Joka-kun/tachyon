@@ -419,8 +419,6 @@ function getEffectiveSecurity(sectionId) {
     protocol === 'json_inbound' ||
     protocol === 'awg' ||
     protocol === 'shadowtls' ||
-    protocol === 'http' ||
-    protocol === 'mixed' ||
     protocol === 'mieru' ||
     protocol === 'wdtt'
   ) {
@@ -447,7 +445,16 @@ function getEffectiveSecurity(sectionId) {
 }
 
 function normalizeHost(host) {
-  return `${host || ''}`.trim().replace(/^\[|\]$/g, '');
+  const cleaned = `${host || ''}`.trim().replace(/^\[|\]$/g, '');
+  const slashIdx = cleaned.indexOf('/');
+  if (slashIdx > 0) {
+    const addr = cleaned.slice(0, slashIdx).trim();
+    const mask = cleaned.slice(slashIdx + 1).trim();
+    if (/^\d{1,3}$/.test(mask) && (addr.includes('.') || addr.includes(':'))) {
+      return addr;
+    }
+  }
+  return cleaned;
 }
 
 function getBrowserHost() {
@@ -3646,7 +3653,7 @@ function loadRoutingSectionChoices(option) {
       isRoutingSectionAction(section.action)
     ) {
       seen.add(sectionName);
-      const label = section.label || section.name || sectionName;
+      const label = section?.label || section?.name || sectionName;
       const actionTag = section.action ? ` (${section.action})` : '';
       option.keylist.push(sectionName);
       option.vallist.push(
@@ -4559,7 +4566,7 @@ function autoConfigureServer(sectionId) {
     const serverSections = uci.sections(UCI_PACKAGE, 'server') || [];
     const usedPorts = new Set([1602, 1053, 5354]);
     for (const s of serverSections) {
-      if (s['.name'] === sectionId) continue;
+      if (!s || !s['.name'] || s['.name'] === sectionId) continue;
       const p = uci.get(UCI_PACKAGE, s['.name'], 'listen_port');
       if (!p) continue;
       const tokens = `${p}`.split(/[\s,]+/).filter(Boolean);
@@ -4715,7 +4722,7 @@ function autoConfigureServer(sectionId) {
 
       const usedSubnets = new Set();
       for (const s of serverSections) {
-        if (s['.name'] === sectionId) continue;
+        if (!s || !s['.name'] || s['.name'] === sectionId) continue;
         const la = uci.get(UCI_PACKAGE, s['.name'], 'awg_local_address');
         if (la) usedSubnets.add(la);
       }
@@ -4971,7 +4978,7 @@ function autoConfigureServer(sectionId) {
     } else if (protocol === 'masque') {
       const usedPools = new Set();
       for (const s of serverSections) {
-        if (s['.name'] === sectionId) continue;
+        if (!s || !s['.name'] || s['.name'] === sectionId) continue;
         const p4 = getFirstListValue(s['.name'], 'masque_ipv4_pool');
         if (p4) usedPools.add(p4);
       }
@@ -5008,7 +5015,7 @@ function autoConfigureServer(sectionId) {
       const ocDefaults = getOpenconnectFlavorDefaults(ocFlavor);
       const usedOcAddrs = new Set();
       for (const s of serverSections) {
-        if (s['.name'] === sectionId) continue;
+        if (!s || !s['.name'] || s['.name'] === sectionId) continue;
         const oa = uci.get(UCI_PACKAGE, s['.name'], 'openconnect_address');
         if (oa) usedOcAddrs.add(oa);
       }
@@ -5072,6 +5079,11 @@ function autoConfigureServer(sectionId) {
       );
       setWidgetValue(sectionId, 'server_password', generatePassword());
     } else if (protocol === 'http' || protocol === 'mixed') {
+      const curSecurity = getCurrentOptionValue(sectionId, 'security', 'none');
+      if (curSecurity !== 'none' && curSecurity !== 'tls') {
+        setWidgetValue(sectionId, 'security', 'none');
+      }
+      syncSecurityChoices(sectionId);
       setWidgetValue(
         sectionId,
         'server_username',
@@ -5240,6 +5252,8 @@ function addTlsDepends(option) {
   option.depends('protocol', 'tewfai');
   option.depends('protocol', 'masque');
   option.depends('protocol', 'openconnect');
+  option.depends('protocol', 'http');
+  option.depends('protocol', 'mixed');
 }
 
 function addRealityDepends(option) {
