@@ -11,7 +11,8 @@ use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD as B64_STD, URL_SAFE_NO_PAD as B64_URL};
 use serde_json::{Map, Value, json};
 
-use crate::deflate::{inflate_zlib_bounded, looks_like_zlib_or_qt};
+#[cfg(test)]
+use crate::deflate::inflate_zlib_bounded;
 
 #[cfg(any(feature = "parental", feature = "server-inbounds"))]
 use crate::store::unix_now_secs;
@@ -19,8 +20,10 @@ use crate::store::{
     BalancerConfig, GlobalSettings, OutboundGroup, OutboundSource, ParsedProxyNode,
     RouterStoreData, RoutingSection, TrafficCondition, url_encode_component,
 };
+#[cfg(all(test, feature = "server-inbounds"))]
+use crate::store::InboundClient;
 #[cfg(feature = "server-inbounds")]
-use crate::store::{InboundClient, InboundServer};
+use crate::store::InboundServer;
 
 mod amnezia;
 mod fptn;
