@@ -79,9 +79,7 @@ use self::masque::{
 #[cfg(test)]
 use self::masque::{is_valid_masque_private_key_b64, is_valid_masque_public_key_b64};
 pub use self::proxy_uri::parse_proxy_uri;
-use self::proxy_uri::{
-    append_mieru_port_specs, build_mieru_parsed_node, first_port_from_specs,
-};
+use self::proxy_uri::{append_mieru_port_specs, build_mieru_parsed_node, first_port_from_specs};
 #[cfg(feature = "server-inbounds")]
 use self::server_inbounds::build_endpoint_server;
 #[cfg(feature = "server-inbounds")]
@@ -3695,7 +3693,8 @@ fn build_filtered_source_nodes_from_nodes(
 
         if !src.include_urltest_groups
             && urltest_member_tags.contains(n.tag.as_str())
-            && (aux_balancer_members.contains(n.tag.as_str()) || dedup_dropped_hidden.contains(n.tag.as_str()))
+            && (aux_balancer_members.contains(n.tag.as_str())
+                || dedup_dropped_hidden.contains(n.tag.as_str()))
         {
             continue;
         }
@@ -3755,7 +3754,8 @@ fn build_filtered_source_nodes_from_nodes(
         let visible_in_selector = !(aux_balancer_members.contains(n.tag.as_str())
             || (src.include_urltest_groups
                 && src.hide_urltest_group_outbounds
-                && ((urltest_member_tags.contains(n.tag.as_str()) && n.raw_uri != "json:exposed")
+                && ((urltest_member_tags.contains(n.tag.as_str())
+                    && n.raw_uri != "json:exposed")
                     || is_hidden_sub))
             || (src.hide_detour_outbounds
                 && (is_hidden_detour || detour_targets.contains(n.tag.as_str()))));

@@ -12231,7 +12231,9 @@ mod core_mgr_tests {
         assert!(!super::is_subscription_stub_host("127.0.0.1"));
         assert!(!super::is_subscription_stub_host("real.example.org"));
         assert!(super::is_subscription_client_stub_tag("APP NOT SUPPORTED"));
-        assert!(super::is_subscription_client_stub_tag("КЛИЕНТ НЕ ПОДДЕРЖИВАЕТСЯ"));
+        assert!(super::is_subscription_client_stub_tag(
+            "КЛИЕНТ НЕ ПОДДЕРЖИВАЕТСЯ"
+        ));
         assert!(!super::is_subscription_client_stub_tag("🇳🇱 Netherlands"));
     }
 

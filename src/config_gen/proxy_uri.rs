@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::xhttp::build_xhttp_transport;
 use super::{
     Map, ParsedProxyNode, Value, build_tls_object, build_tls_object_with_default,
     build_transport_object, decode_b64_flex, decode_ss_userinfo, detect_country_code,
@@ -13,8 +14,6 @@ use super::{
     parse_query_params, parse_wdtt_uri, serialize_mieru_outbound, split_host_port, url_decode,
     url_decode_percent,
 };
-use super::xhttp::build_xhttp_transport;
-
 pub fn parse_proxy_uri(uri: &str, idx: usize) -> Option<ParsedProxyNode> {
     let uri = uri.trim();
     if uri.is_empty() || uri.starts_with('#') {
