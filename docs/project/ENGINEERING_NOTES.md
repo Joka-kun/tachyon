@@ -432,3 +432,13 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - This replaces repeated linear scans of the output vector with expected O(n) membership checks while keeping output order and tag-renaming behavior stable.
 - Regression coverage includes duplicates, missing members and original-order preservation. No measured router throughput percentage is claimed.
 
+
+
+## Compiled source-filter plans — 2026-12-08
+
+- Each parsed `OutboundSource` now builds one `CompiledSourceFilter` and reuses it across node filtering, URLTest group checks and WDTT/CSQTT proxy-link parsing.
+- `CompiledTagFilter` compiles the existing Thompson-NFA expression once, caches its lowercase fallback and precomputes whether telemetry-aware matching is needed. It preserves the existing regex engine and matching semantics.
+- Include/exclude keywords are trimmed and lowercased once per source. The optional node prefix is borrowed as a one-item slice; the hot node loop no longer constructs a temporary `Vec<String>`.
+- Keep URLTest deny matching prefix-free, matching the previous call path. Preserve percent-decoding for share-link names and the historical behavior of whitespace-only allow/deny values; regression tests cover these edge cases.
+- `passes_source_filters` remains as a compatibility wrapper for isolated callers/tests. Hot loops must reuse `CompiledSourceFilter` rather than call the wrapper per node.
+- This is a structural reduction in repeated regex compilation and temporary allocations. No runtime throughput percentage is claimed without same-device benchmarks.
