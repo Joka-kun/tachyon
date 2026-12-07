@@ -7624,6 +7624,8 @@ fn compile_core_config_with_rt_dir(
     let ipv6_active = ipv6_state.is_active();
     // Reuse one lazy DHCP snapshot across server isolation and local DNS generation.
     let mut dhcp_split_dns_ctx = None;
+    // Use one WAN DNS snapshot throughout this compilation, without caching across reloads.
+    let wan_dns_cache = std::cell::OnceCell::new();
     let (source_dns_v4, source_dns_v6) = collect_source_aware_dns_cidrs(store, ipv6_active);
     let has_source_dns = !source_dns_v4.is_empty() || !source_dns_v6.is_empty();
     let mut inbounds: Vec<Value> = Vec::new();
@@ -9890,12 +9892,12 @@ fn compile_core_config_with_rt_dir(
         boot_list.retain(|x| !extract_host_only(x).contains(':'));
     }
     if store.settings.fallback_wan_bootstrap {
-        for wan_ip in get_wan_dns_servers() {
+        for wan_ip in wan_dns_cache.get_or_init(get_wan_dns_servers) {
             if !ipv6_active && wan_ip.contains(':') {
                 continue;
             }
-            if !boot_list.iter().any(|x| x.eq_ignore_ascii_case(&wan_ip)) {
-                boot_list.push(wan_ip);
+            if !boot_list.iter().any(|x| x.eq_ignore_ascii_case(wan_ip)) {
+                boot_list.push(wan_ip.clone());
             }
         }
     }
@@ -10206,16 +10208,16 @@ fn compile_core_config_with_rt_dir(
             }
         } else {
             if store.settings.fallback_wan_main {
-                for wan_ip in get_wan_dns_servers() {
+                for wan_ip in wan_dns_cache.get_or_init(get_wan_dns_servers) {
                     if !ipv6_active && wan_ip.contains(':') {
                         continue;
                     }
                     if !fallback_candidates
                         .iter()
-                        .any(|x| x.eq_ignore_ascii_case(&wan_ip))
-                        && !main_list.iter().any(|m| m.eq_ignore_ascii_case(&wan_ip))
+                        .any(|x| x.eq_ignore_ascii_case(wan_ip))
+                        && !main_list.iter().any(|m| m.eq_ignore_ascii_case(wan_ip))
                     {
-                        fallback_candidates.push(wan_ip);
+                        fallback_candidates.push(wan_ip.clone());
                     }
                 }
             }
@@ -10446,14 +10448,14 @@ fn compile_core_config_with_rt_dir(
         ));
     }
     if !section_dns_plans.is_empty() {
-        let wan_dns = get_wan_dns_servers();
+        let wan_dns = wan_dns_cache.get_or_init(get_wan_dns_servers);
         let eff_dns_strategy = crate::store::effective_dns_strategy(&store.settings, ipv6_state);
         let expand_v4_mapped = has_source_dns && ipv6_active;
         for plan in &section_dns_plans {
             match plan {
                 SectionDnsPlan::CustomDns(sec) => {
                     let (servers, wan_set, has_explicit) =
-                        resolve_section_dns_servers(sec, &wan_dns, ipv6_active, &eff_dns_strategy);
+                        resolve_section_dns_servers(sec, wan_dns, ipv6_active, &eff_dns_strategy);
                     let target_server_tag = if servers.is_empty() {
                         if store.settings.fakeip_enabled
                             && (sec.disable_fakeip
@@ -10569,8 +10571,13 @@ fn compile_core_config_with_rt_dir(
                     } else {
                         Some(target_outbound_tag.as_str())
                     };
-                    let mut entries =
-                        build_section_routed_dns_entries(sec, &store.settings, detour, ipv6_active);
+                    let mut entries = build_section_routed_dns_entries(
+                        sec,
+                        &store.settings,
+                        detour,
+                        ipv6_active,
+                        wan_dns,
+                    );
                     if entries.is_empty() {
                         continue;
                     }
@@ -12438,6 +12445,7 @@ fn build_section_routed_dns_entries(
     settings: &GlobalSettings,
     detour: Option<&str>,
     ipv6_active: bool,
+    wan_dns: &[String],
 ) -> Vec<Value> {
     if !sec.routed_dns_use_global {
         let configured_type = if sec.routed_dns_type.trim().is_empty() {
@@ -12531,8 +12539,8 @@ fn build_section_routed_dns_entries(
             push_entry(&mut entries, &mut seen_keys, "udp", raw_fb);
         }
         if settings.fallback_wan_main {
-            for wan_ip in get_wan_dns_servers() {
-                push_entry(&mut entries, &mut seen_keys, "udp", &wan_ip);
+            for wan_ip in wan_dns {
+                push_entry(&mut entries, &mut seen_keys, "udp", wan_ip);
             }
         }
         for raw_boot in collect_dns_tokens(&settings.bootstrap_dns_servers) {
@@ -26141,6 +26149,38 @@ vless://11111111-1111-4111-8111-111111111111@valid.example.org:443?security=tls#
             .expect("custom udp dns server");
         assert_eq!(udp_srv["type"], "udp");
         assert_eq!(udp_srv["server"], "9.9.9.9");
+    }
+
+    #[test]
+    fn test_routed_dns_uses_supplied_wan_snapshot_without_plaintext_fallback_for_doh() {
+        let sec = RoutingSection {
+            routed_dns_use_global: true,
+            ..Default::default()
+        };
+        let mut settings = GlobalSettings {
+            dns_type: "udp".to_string(),
+            dns_servers: vec!["192.0.2.1".to_string()],
+            dns_fallback_servers: Vec::new(),
+            fallback_dns_server: String::new(),
+            bootstrap_dns_servers: Vec::new(),
+            fallback_wan_main: true,
+            ..Default::default()
+        };
+        let wan_dns = vec![
+            "192.0.2.53".to_string(),
+            "192.0.2.53".to_string(),
+            "2001:db8::53".to_string(),
+        ];
+        let entries = build_section_routed_dns_entries(&sec, &settings, None, false, &wan_dns);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0]["server"], "192.0.2.1");
+        assert_eq!(entries[1]["server"], "192.0.2.53");
+
+        settings.dns_type = "doh".to_string();
+        settings.dns_servers = vec!["https://dns.example.org/dns-query".to_string()];
+        let encrypted = build_section_routed_dns_entries(&sec, &settings, None, false, &wan_dns);
+        assert_eq!(encrypted.len(), 1);
+        assert_eq!(encrypted[0]["type"], "https");
     }
 
     #[test]

@@ -98,6 +98,7 @@ Last updated: 2026-12-07
 - [x] Extract JSON and Clash YAML subscription payload parsing into `src/config_gen/subscription.rs` while preserving the parent-module API (`6fa9cb6`).
 - [x] Avoid temporary lowercase FPTN strings and per-host dedup allocations with ASCII-insensitive prefix checks and borrowed `(host, port)` keys (`463f82f`).
 - [x] Reuse one lazy DHCP split-DNS snapshot across server isolation and local DNS generation within a config compilation (`82d953d`).
+- [x] Reuse one lazy WAN DNS snapshot across bootstrap, main fallback and custom/routed DNS during config compilation. Added deterministic routed-DNS regression coverage for deduplication, IPv6 filtering and encrypted DNS without plaintext WAN fallback. Exact-source CI pending.
 - [x] Gate test-only imports behind the matching feature/test conditions after module extraction (`69d72e3`).
 - [x] Remove the duplicate section-preview telemetry fallback parser (324 lines) and reuse canonical `main.stripDynamicServerTelemetry` from `src/helpers/serverFilterName.ts`; preserve local filter-list comparison (`f233038`).
 - [x] Apply the actual DNS benchmark recommendation instead of fixed Cloudflare/Google defaults; preserve the current UCI/Store transaction and Core reload path.
