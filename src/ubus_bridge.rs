@@ -28,14 +28,10 @@ use crate::sys_info;
 use crate::transaction;
 
 mod ui;
-#[cfg(test)]
-use ui::sanitize_luci_subview;
 pub use ui::{
     TACHYON_FAVICON_SVG, resolve_static_asset, serve_login_page, serve_luci_shell,
     serve_translations_js, translations_etag,
 };
-#[allow(unused_imports)]
-pub use ui::resolve_static_asset_in_roots;
 
 static PURE_UCI_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
 static JSON_SECTIONS_STORE: OnceLock<RwLock<Map<String, Value>>> = OnceLock::new();
