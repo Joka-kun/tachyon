@@ -14327,7 +14327,31 @@ fn compile_core_config_with_rt_dir(
     #[cfg_attr(not(feature = "server-inbounds"), allow(unused_mut))]
     let mut lan_accessible_inbounds: Vec<String> = Vec::new();
     #[cfg_attr(not(feature = "server-inbounds"), allow(unused_mut))]
+    let mut isolated_server_inbounds: Vec<String> = Vec::new();
+    #[cfg_attr(not(feature = "server-inbounds"), allow(unused_mut))]
     let mut server_isolate_rules: Vec<Value> = Vec::new();
+    #[cfg(feature = "server-inbounds")]
+    let iso_domain_suffixes: Vec<String> = {
+        let dhcp_ctx = crate::net_stack::read_runtime_dhcp_split_dns_context();
+        let mut suffixes = vec![
+            ".local".to_string(),
+            ".lan".to_string(),
+            ".home.arpa".to_string(),
+            ".internal".to_string(),
+            ".localdomain".to_string(),
+        ];
+        for dom in &dhcp_ctx.local_domain_suffixes {
+            let clean = dom.trim().trim_start_matches('.').to_ascii_lowercase();
+            if clean.is_empty() {
+                continue;
+            }
+            let dotted = format!(".{clean}");
+            if !suffixes.iter().any(|existing| existing.eq_ignore_ascii_case(&dotted)) {
+                suffixes.push(dotted);
+            }
+        }
+        suffixes
+    };
     #[cfg(feature = "server-inbounds")]
     for srv in store.servers.iter().filter(|s| s.enabled) {
         let inb_tag = server_effective_inbound_tag(srv);
@@ -14336,37 +14360,108 @@ fn compile_core_config_with_rt_dir(
         }
         push_unique_str(&mut all_server_inbounds, &inb_tag);
         if srv.isolate_lan_for_users {
+            push_unique_str(&mut isolated_server_inbounds, &inb_tag);
             let mut sub_cidrs: Vec<String> = Vec::new();
             let mut has_explicit_subnets = false;
             for raw_sub in &srv.isolated_subnets {
                 if !raw_sub.trim().is_empty() {
                     has_explicit_subnets = true;
-                    if let Some(cidr) = parse_valid_cidr_token(raw_sub)
-                        && (ipv6_active || !cidr.contains(':'))
-                    {
+                    if let Some(cidr) = parse_valid_cidr_token(raw_sub) {
                         push_unique_str(&mut sub_cidrs, &cidr);
                     }
                 }
             }
+            let auth_users: Vec<String> = srv
+                .isolated_users
+                .iter()
+                .map(|u| u.trim().to_string())
+                .filter(|u| !u.is_empty())
+                .collect();
             if !has_explicit_subnets || !sub_cidrs.is_empty() {
-                let mut rule = json!({
+                // Resolve through remote DNS before rejecting local names/IPs. This prevents
+                // isolated server users from falling back to the router's local resolver.
+                let mut resolve_rule = json!({
+                    "action": "resolve",
+                    "inbound": [inb_tag],
+                    "server": "dns-remote",
+                });
+                if is_tachyon_core {
+                    resolve_rule["reject_unresolved_direct"] = json!(true);
+                }
+                if !auth_users.is_empty() {
+                    resolve_rule["auth_user"] = json!(auth_users.clone());
+                }
+                server_isolate_rules.push(resolve_rule);
+
+                let mut domain_rule = json!({
                     "action": "reject",
                     "inbound": [inb_tag],
-                    "ip_is_private": true
+                    "domain": ["localhost", "ip6-localhost", "ip6-loopback"],
+                    "domain_suffix": iso_domain_suffixes.clone(),
                 });
-                let auth_users: Vec<String> = srv
-                    .isolated_users
-                    .iter()
-                    .map(|u| u.trim().to_string())
-                    .filter(|u| !u.is_empty())
-                    .collect();
                 if !auth_users.is_empty() {
-                    rule["auth_user"] = json!(auth_users);
+                    domain_rule["auth_user"] = json!(auth_users.clone());
                 }
-                if !sub_cidrs.is_empty() {
-                    rule["ip_cidr"] = json!(sub_cidrs);
+                server_isolate_rules.push(domain_rule);
+
+                if is_tachyon_core {
+                    let mut local_rule = json!({
+                        "action": "reject",
+                        "inbound": [inb_tag],
+                        "ip_is_local": true,
+                    });
+                    if !auth_users.is_empty() {
+                        local_rule["auth_user"] = json!(auth_users.clone());
+                    }
+                    server_isolate_rules.push(local_rule);
                 }
-                server_isolate_rules.push(rule);
+
+                if !has_explicit_subnets {
+                    let mut priv_rule = json!({
+                        "action": "reject",
+                        "inbound": [inb_tag],
+                        "ip_is_private": true,
+                    });
+                    if !auth_users.is_empty() {
+                        priv_rule["auth_user"] = json!(auth_users.clone());
+                    }
+                    server_isolate_rules.push(priv_rule);
+
+                    let all_private_cidrs = vec![
+                        "0.0.0.0/8",
+                        "127.0.0.0/8",
+                        "10.0.0.0/8",
+                        "172.16.0.0/12",
+                        "192.168.0.0/16",
+                        "169.254.0.0/16",
+                        "100.64.0.0/10",
+                        "198.18.0.0/15",
+                        "::/128",
+                        "::1/128",
+                        "fc00::/7",
+                        "fe80::/10",
+                        "::ffff:0:0/96",
+                    ];
+                    let mut cidr_rule = json!({
+                        "action": "reject",
+                        "inbound": [inb_tag],
+                        "ip_cidr": all_private_cidrs,
+                    });
+                    if !auth_users.is_empty() {
+                        cidr_rule["auth_user"] = json!(auth_users.clone());
+                    }
+                    server_isolate_rules.push(cidr_rule);
+                } else {
+                    let mut cidr_rule = json!({
+                        "action": "reject",
+                        "inbound": [inb_tag],
+                        "ip_cidr": sub_cidrs,
+                    });
+                    if !auth_users.is_empty() {
+                        cidr_rule["auth_user"] = json!(auth_users.clone());
+                    }
+                    server_isolate_rules.push(cidr_rule);
+                }
             }
         } else {
             push_unique_str(&mut lan_accessible_inbounds, &inb_tag);
@@ -14476,10 +14571,25 @@ fn compile_core_config_with_rt_dir(
         }
     }
 
-    // Splice all server-pre rules at `ts_route_insert_idx` in exact top-to-bottom order:
-    // isolate -> hijack-dns -> lo/lan direct -> Tailscale CGNAT/ULA/preferred_by -> ip_is_private -> routing_mode.
+    // Isolation is a security boundary: insert it immediately after sniff, before
+    // excluded_ips, parental controls, bypass policies, and server routing-mode rules.
+    let sniff_insert_idx = rules
+        .iter()
+        .position(|r| r.get("action").and_then(Value::as_str) == Some("sniff"))
+        .map_or(0, |i| i + 1);
+    let isolation_rule_count = server_isolate_rules.len();
+    if !server_isolate_rules.is_empty() {
+        rules.splice(sniff_insert_idx..sniff_insert_idx, server_isolate_rules);
+    }
+    let effective_ts_route_insert_idx = if ts_route_insert_idx >= sniff_insert_idx {
+        ts_route_insert_idx + isolation_rule_count
+    } else {
+        ts_route_insert_idx
+    };
+
+    // Splice remaining server-pre rules at the section boundary:
+    // hijack-dns -> lo/lan direct -> Tailscale CGNAT/ULA/preferred_by -> ip_is_private -> routing_mode.
     let mut combined_server_pre_rules: Vec<Value> = Vec::new();
-    combined_server_pre_rules.extend(server_isolate_rules);
     if !all_server_inbounds.is_empty() {
         combined_server_pre_rules.push(json!({
             "action": "hijack-dns",
@@ -14521,7 +14631,7 @@ fn compile_core_config_with_rt_dir(
     combined_server_pre_rules.extend(server_mode_rules);
     if !combined_server_pre_rules.is_empty() {
         rules.splice(
-            ts_route_insert_idx..ts_route_insert_idx,
+            effective_ts_route_insert_idx..effective_ts_route_insert_idx,
             combined_server_pre_rules,
         );
     }
@@ -14561,7 +14671,7 @@ fn compile_core_config_with_rt_dir(
             "listen_port": diag_proxy_port
         }));
         rules.insert(
-            ts_route_insert_idx,
+            effective_ts_route_insert_idx,
             json!({
                 "inbound": ["diag-proxy-in"],
                 "outbound": diag_out
@@ -14580,7 +14690,7 @@ fn compile_core_config_with_rt_dir(
             "listen_port": lists_proxy_port
         }));
         rules.insert(
-            ts_route_insert_idx,
+            effective_ts_route_insert_idx,
             json!({
                 "inbound": ["download-lists-mixed-in"],
                 "outbound": detour_tag
@@ -15730,6 +15840,17 @@ fn compile_core_config_with_rt_dir(
                 "rewrite_ttl": store.settings.dns_rewrite_ttl
             }));
         }
+    }
+
+    if !isolated_server_inbounds.is_empty() {
+        dns_rules_vec.insert(
+            0,
+            json!({
+                "action": "route",
+                "inbound": isolated_server_inbounds,
+                "server": "dns-remote"
+            }),
+        );
     }
 
     let has_bootstrap_dns = dns_servers_vec
@@ -29278,9 +29399,12 @@ PersistentKeepalive = 25
         assert!(idx_ts_cgnat < idx_private_direct);
         assert!(idx_private_direct < idx_mode_section);
 
-        // When isolate_lan_for_users = true, emit reject ip_is_private and omit LAN/lo/dnsmasq bypasses
+        // Isolated server traffic must not escape through global direct/bypass rules.
+        store.settings.excluded_ips = vec!["192.168.1.50".to_string()];
+        store.settings.wifi_calling_direct = true;
         store.servers[0].isolate_lan_for_users = true;
         store.servers[0].isolated_users = vec!["guest@ts".to_string()];
+        store.servers[0].isolated_subnets = vec!["203.0.113.0/24".to_string()];
         let iso_cfg =
             compile_core_config_with_lan_env(&store, false, Some(("br-lan", &lan_cidrs)), None)
                 .expect("compile isolated server config");
@@ -29289,13 +29413,81 @@ PersistentKeepalive = 25
         assert!(!iso_outbounds.iter().any(|o| o["tag"] == "lan-direct-out"));
         let iso_dns_servers = iso_cfg["dns"]["servers"].as_array().unwrap();
         assert!(!iso_dns_servers.iter().any(|s| s["tag"] == "dnsmasq-server"));
+        let iso_dns_rules = iso_cfg["dns"]["rules"].as_array().unwrap();
+        assert_eq!(iso_dns_rules[0]["action"], "route");
+        assert_eq!(iso_dns_rules[0]["inbound"], json!(["srv-ts"]));
+        assert_eq!(iso_dns_rules[0]["server"], "dns-remote");
+
         let iso_rules = iso_cfg["route"]["rules"].as_array().unwrap();
-        assert!(iso_rules.iter().any(|r| {
-            r["action"] == "reject"
-                && r["inbound"] == json!(["srv-ts"])
-                && r["ip_is_private"] == json!(true)
-                && r["auth_user"] == json!(["guest@ts"])
-        }));
+        let idx_resolve = iso_rules
+            .iter()
+            .position(|r| r["action"] == "resolve" && r["inbound"] == json!(["srv-ts"]))
+            .expect("remote resolve rule for isolated inbound");
+        let idx_domain = iso_rules
+            .iter()
+            .position(|r| {
+                r["action"] == "reject"
+                    && r["inbound"] == json!(["srv-ts"])
+                    && r["domain"].as_array().is_some_and(|a| a.contains(&json!("localhost")))
+            })
+            .expect("local-domain reject");
+        let idx_local = iso_rules
+            .iter()
+            .position(|r| {
+                r["action"] == "reject"
+                    && r["inbound"] == json!(["srv-ts"])
+                    && r["ip_is_local"] == json!(true)
+            })
+            .expect("host-local reject");
+        let explicit_rule = iso_rules
+            .iter()
+            .find(|r| {
+                r["action"] == "reject"
+                    && r["inbound"] == json!(["srv-ts"])
+                    && r["ip_cidr"] == json!(["203.0.113.0/24"])
+            })
+            .expect("explicit public subnet reject");
+        assert!(explicit_rule.get("ip_is_private").is_none());
+
+        let idx_excluded = iso_rules
+            .iter()
+            .position(|r| {
+                r["source_ip_cidr"].as_array().is_some_and(|a| {
+                    a.iter().any(|v| v.as_str() == Some("192.168.1.50/32"))
+                }) && r["outbound"] == "direct"
+            })
+            .expect("global excluded_ips direct rule");
+        let idx_wifi = iso_rules
+            .iter()
+            .position(|r| r["port"] == json!([500, 4500]) && r["outbound"] == "direct")
+            .expect("Wi-Fi calling direct rule");
+        let idx_last_isolation = iso_rules
+            .iter()
+            .rposition(|r| r["inbound"] == json!(["srv-ts"]) && r["action"] == "reject")
+            .expect("last isolation reject");
+        assert!(idx_resolve < idx_domain && idx_domain < idx_local);
+        assert!(idx_last_isolation < idx_excluded && idx_last_isolation < idx_wifi);
+
+        // Default isolation also blocks private, loopback, link-local and IPv6 local ranges.
+        store.servers[0].isolated_subnets.clear();
+        let default_iso_cfg =
+            compile_core_config_with_lan_env(&store, false, Some(("br-lan", &lan_cidrs)), None)
+                .expect("compile default isolated server config");
+        let default_rules = default_iso_cfg["route"]["rules"].as_array().unwrap();
+        let private_rule = default_rules
+            .iter()
+            .find(|r| r["inbound"] == json!(["srv-ts"]) && r["ip_is_private"] == json!(true))
+            .expect("private-address reject");
+        assert_eq!(private_rule["auth_user"], json!(["guest@ts"]));
+        let cidr_rule = default_rules
+            .iter()
+            .find(|r| {
+                r["inbound"] == json!(["srv-ts"])
+                    && r["action"] == "reject"
+                    && r["ip_cidr"].as_array().is_some_and(|a| a.contains(&json!("::1/128")))
+            })
+            .expect("IPv4/IPv6 private CIDR reject");
+        assert!(cidr_rule["ip_cidr"].as_array().unwrap().contains(&json!("198.18.0.0/15")));
     }
 
     #[test]
