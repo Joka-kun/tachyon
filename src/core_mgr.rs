@@ -5356,7 +5356,6 @@ impl CoreManager {
         }
         for _ in 0..4 {
             let trimmed = cur.trim();
-            let lc = trimmed.to_ascii_lowercase();
             let mut next: Option<String> = None;
             for prefix in [
                 "happ://add/",
@@ -5368,7 +5367,7 @@ impl CoreManager {
                 "hiddify://import/",
                 "hiddify://add/",
             ] {
-                if lc.starts_with(prefix) {
+                if subscription_prefix_matches(trimmed, prefix) {
                     let rest = trimmed[prefix.len()..].trim();
                     let decoded = if rest.contains('%') && !rest.contains("://") {
                         config_gen::url_decode_percent(rest)
@@ -5382,9 +5381,9 @@ impl CoreManager {
                 }
             }
             if next.is_none()
-                && (lc.starts_with("clash://install-config")
-                    || lc.starts_with("clashmeta://install-config")
-                    || lc.starts_with("sing-box://import-remote-profile"))
+                && (subscription_prefix_matches(trimmed, "clash://install-config")
+                    || subscription_prefix_matches(trimmed, "clashmeta://install-config")
+                    || subscription_prefix_matches(trimmed, "sing-box://import-remote-profile"))
                 && let Some((_, q)) = trimmed.split_once('?')
             {
                 for pair in q.split('&') {
@@ -5399,7 +5398,7 @@ impl CoreManager {
                     }
                 }
             }
-            if next.is_none() && lc.starts_with("ssconf://") {
+            if next.is_none() && subscription_prefix_matches(trimmed, "ssconf://") {
                 let rest = trimmed["ssconf://".len()..].trim();
                 if rest.starts_with("http://") || rest.starts_with("https://") {
                     next = Some(rest.to_string());
@@ -5407,7 +5406,7 @@ impl CoreManager {
                     next = Some(format!("https://{rest}"));
                 }
             }
-            if next.is_none() && lc.starts_with("sub://") {
+            if next.is_none() && subscription_prefix_matches(trimmed, "sub://") {
                 let rest = trimmed["sub://".len()..].trim();
                 let (b64_part, _) = rest.split_once('#').unwrap_or((rest, ""));
                 if let Some(decoded) = decode_base64_flex_bytes(b64_part)
@@ -5454,11 +5453,8 @@ impl CoreManager {
         };
 
         let mut out: Vec<ParsedProxyNode> = Vec::new();
-        let candidate_lc = candidate_str.to_ascii_lowercase();
-        if candidate_lc.starts_with("fptn:")
-            || candidate_lc.starts_with("fptnb:")
-            || candidate_lc.starts_with("fptn://")
-            || candidate_lc.starts_with("fptnb://")
+        if subscription_prefix_matches(candidate_str, "fptn:")
+            || subscription_prefix_matches(candidate_str, "fptnb:")
         {
             out = config_gen::parse_fptn_token_nodes(candidate_str);
         }
@@ -5523,12 +5519,11 @@ impl CoreManager {
         }
 
         if out.is_empty() && depth < 4 {
-            let mut b64_candidates: Vec<String> = vec![candidate_str.to_string()];
-            if candidate_str.contains('%') {
-                b64_candidates.push(config_gen::url_decode_percent(candidate_str));
-            }
-            for cand in b64_candidates {
-                if let Some(decoded_bytes) = decode_base64_flex_bytes(&cand) {
+            let percent_decoded = candidate_str
+                .contains('%')
+                .then(|| config_gen::url_decode_percent(candidate_str));
+            for cand in std::iter::once(candidate_str).chain(percent_decoded.as_deref()) {
+                if let Some(decoded_bytes) = decode_base64_flex_bytes(cand) {
                     let decoded_str = decode_text_lossy_with_bom(&decoded_bytes);
                     let decoded_trim = decoded_str.trim_start_matches('\u{feff}').trim();
                     if !decoded_trim.is_empty() && decoded_trim != candidate_str {
@@ -8721,6 +8716,12 @@ fn decode_text_lossy_with_bom(bytes: &[u8]) -> String {
     }
     let body = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
     String::from_utf8_lossy(body).into_owned()
+}
+
+fn subscription_prefix_matches(value: &str, prefix: &str) -> bool {
+    value
+        .get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
 }
 
 fn strip_subscription_comment_wrapper(raw: &str) -> &str {
@@ -12188,6 +12189,25 @@ mod core_mgr_tests {
         ));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn subscription_prefix_checks_preserve_payload_case_and_utf8() {
+        assert!(super::subscription_prefix_matches("FpTn:ABC", "fptn:"));
+        assert!(!super::subscription_prefix_matches("é", "x"));
+        assert!(!super::subscription_prefix_matches("абв", "fptn:"));
+        assert_eq!(
+            CoreManager::unwrap_subscription_entry("HaPp://AdD/https://example.org/CaseSensitive"),
+            "https://example.org/CaseSensitive"
+        );
+        assert_eq!(
+            CoreManager::unwrap_subscription_entry(
+                "CLASH://INSTALL-CONFIG?URL=https%3A%2F%2Fexample.org%2FCaseSensitive"
+            ),
+            "https://example.org/CaseSensitive"
+        );
+        let ordinary = "vless://11111111-1111-4111-8111-111111111111@example.org:443#Имя";
+        assert_eq!(CoreManager::unwrap_subscription_entry(ordinary), ordinary);
     }
 
     #[test]
