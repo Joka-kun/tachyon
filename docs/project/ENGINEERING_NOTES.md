@@ -256,4 +256,10 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - The importer maps the six previously omitted CA/certificate/key/TLS/key-direction fields and has a regression fixture covering the complete source material.
 - Existing sensitive-key redaction covers private key, certificate, TLS-auth, TLS-crypt and raw config. Keep these values out of logs and support output.
 - This is a fork-side UCI import change only; Tachyon Core source and runtime remain unchanged.
+## Merged subscription outbound allocation path — 2026-12-07
 
+- `build_all_source_outbounds_from_sources` previously cloned the entire `OutboundSource` into a temporary merged source, then `build_filtered_source_nodes` cloned its `cached_nodes` a second time before rewriting tags and JSON.
+- The merged path now keeps source metadata borrowed from the original source and builds one owned `merged_nodes` vector from the source cache plus dependency nodes. The filtering/build path consumes that vector directly.
+- Non-merged sources retain the existing behavior: clone their cached node vector once because the builder mutates tags and outbound JSON while constructing the result.
+- Regression coverage compares a merged source's output with an equivalent premerged source, preserving tag and outbound semantics.
+- This removes one full `OutboundSource` clone and one deep clone of the merged cached-node vector per merged-source build. The improvement is structural; do not claim a throughput/RSS percentage until same-device allocation and peak-memory measurements are recorded.
