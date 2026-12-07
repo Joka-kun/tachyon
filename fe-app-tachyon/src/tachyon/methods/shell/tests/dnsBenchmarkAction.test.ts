@@ -170,4 +170,37 @@ describe('TachyonShellMethods DNS Benchmark Actions', () => {
       }),
     );
   });
+  
+  it('forwards the selected DNS benchmark recommendation as inline JSON', async () => {
+    const recommendation = {
+      dns_type: 'doh',
+      dns_upstream_mode: 'parallel',
+      dns_server: [
+        'common.dot.dns.yandex.net/dns-query',
+        'cloudflare-dns.com/dns-query',
+      ],
+      bootstrap_dns_server: ['1.0.0.1', '77.88.8.1'],
+      dns_fallback_server: ['77.88.8.8', '9.9.9.9'],
+      reason: 'Fastest measured resolvers',
+    };
+    mocks.executeShellCommand.mockResolvedValueOnce({
+      stdout: JSON.stringify({
+        success: true,
+        message: 'Applied',
+        recommendation,
+      }),
+      stderr: '',
+      code: 0,
+    });
+
+    const res = await TachyonShellMethods.applyDnsBenchmark(recommendation);
+    expect(res.success).toBe(true);
+    expect(mocks.executeShellCommand).toHaveBeenCalledWith(
+      expect.objectContaining({
+        args: ['dns_benchmark_apply', JSON.stringify(recommendation)],
+        timeout: 30000,
+      }),
+    );
+  });
+
 });
