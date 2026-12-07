@@ -2425,14 +2425,9 @@ mod tests {
             Some(true)
         );
         assert_eq!(
-            lookup_trs_match_cache(
-                &mut st,
-                "host-1.example",
-                &list_path,
-                file_fp,
-                &matcher_path,
-                matcher_fp,
-            ),
+            st.trs_match_cache
+                .get(&("host-1.example".to_string(), list_path.clone()))
+                .map(|entry| entry.matched),
             Some(false)
         );
 
