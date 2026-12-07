@@ -236,3 +236,18 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 ## Node 24-compatible GitHub Actions — 2026-12-07
 
 - CI, build and docs workflows pin Node 24-compatible GitHub Actions releases to immutable commit SHAs. Keep the SHA pins and version comments together; do not revert to deprecated Node 20 action releases.
+
+## Async stack budget — 2026-12-07
+
+- Keep large async state machines out of parent futures on constrained 512 KiB thread stacks. The product branch boxes CoreManager stop, wizard preview and telemetry/reconciliation futures, and splits Store bootstrap into non-inlined helpers with heap-backed Store data.
+- Box only identified large boundaries. Box::pin adds a small heap allocation; it is a stack-safety trade-off, not a blanket optimization or a throughput claim.
+- The UBUS fast path already boxes its large dispatch future at the caller boundary; avoid adding redundant nested boxes without evidence.
+- Preserve narrow Store projections and the established UCI/mirror/Store lock order.
+
+## OpenVPN UCI import parity — 2026-12-07
+
+- Legacy UCI import now populates all existing OpenVPN fields: protocol, cipher, auth, MTU, CA, certificate, private key, TLS-auth, TLS-crypt, key direction and raw config.
+- The importer maps the six previously omitted CA/certificate/key/TLS/key-direction fields and has a regression fixture covering the complete source material.
+- Existing sensitive-key redaction covers private key, certificate, TLS-auth, TLS-crypt and raw config. Keep these values out of logs and support output.
+- This is a fork-side UCI import change only; Tachyon Core source and runtime remain unchanged.
+
