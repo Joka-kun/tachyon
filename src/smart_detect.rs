@@ -2763,7 +2763,6 @@ mod tests {
             store.settings.rulesets_dir = rules_dir.to_string_lossy().into_owned();
             store.settings.smart_detect_exclude_lists = vec!["russia_outside".to_string()];
         }
-        let core = CoreManager::new(Arc::clone(&state));
         let rt_lock = RwLock::new(SmartDetectRuntimeState::default());
         let data_snap = {
             let store = state.data.read().await;
@@ -2776,40 +2775,62 @@ mod tests {
         };
 
         assert_eq!(
-            explain_exclusion_trs_match_with_rt(&core, "ru-bank.example", &data_snap, &rt_lock,)
-                .await
-                .as_deref(),
-            Some("excluded_trs:russia_outside")
+            explain_exclusion_trs_match_with_rt(
+                &mock_bin,
+                "ru-bank.example",
+                &data_snap,
+                &rt_lock,
+            )
+            .await,
+            TrsExclusionResult::Matched("excluded_trs:russia_outside".to_string())
         );
         assert_eq!(spawn_count(), 1);
         assert_eq!(
-            explain_exclusion_trs_match_with_rt(&core, "ru-bank.example", &data_snap, &rt_lock,)
-                .await
-                .as_deref(),
-            Some("excluded_trs:russia_outside")
+            explain_exclusion_trs_match_with_rt(
+                &mock_bin,
+                "ru-bank.example",
+                &data_snap,
+                &rt_lock,
+            )
+            .await,
+            TrsExclusionResult::Matched("excluded_trs:russia_outside".to_string())
         );
         assert_eq!(spawn_count(), 1);
 
         assert_eq!(
-            explain_exclusion_trs_match_with_rt(&core, "other.example", &data_snap, &rt_lock,)
-                .await,
-            None
+            explain_exclusion_trs_match_with_rt(
+                &mock_bin,
+                "other.example",
+                &data_snap,
+                &rt_lock,
+            )
+            .await,
+            TrsExclusionResult::NoMatch
         );
         assert_eq!(spawn_count(), 2);
         assert_eq!(
-            explain_exclusion_trs_match_with_rt(&core, "other.example", &data_snap, &rt_lock,)
-                .await,
-            None
+            explain_exclusion_trs_match_with_rt(
+                &mock_bin,
+                "other.example",
+                &data_snap,
+                &rt_lock,
+            )
+            .await,
+            TrsExclusionResult::NoMatch
         );
         assert_eq!(spawn_count(), 2);
 
         // A length change invalidates both positive/negative results for the changed list.
         std::fs::write(&trs_path, "ru-bank.example\nother.example\n").unwrap();
         assert_eq!(
-            explain_exclusion_trs_match_with_rt(&core, "other.example", &data_snap, &rt_lock,)
-                .await
-                .as_deref(),
-            Some("excluded_trs:russia_outside")
+            explain_exclusion_trs_match_with_rt(
+                &mock_bin,
+                "other.example",
+                &data_snap,
+                &rt_lock,
+            )
+            .await,
+            TrsExclusionResult::Matched("excluded_trs:russia_outside".to_string())
         );
         assert_eq!(spawn_count(), 3);
 
