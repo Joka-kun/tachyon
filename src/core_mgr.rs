@@ -8709,7 +8709,7 @@ fn is_subscription_stub_host(host: &str) -> bool {
 }
 
 fn is_subscription_client_stub_tag(tag: &str) -> bool {
-    const STUB_TAGS: [&str; 19] = [
+    const STUB_TAGS: [&str; 18] = [
         "клиент не поддерживается",
         "не поддерживается",
         "unsupported client",
@@ -8728,7 +8728,6 @@ fn is_subscription_client_stub_tag(tag: &str) -> bool {
         "unsupported app",
         "подписка истекла",
         "subscription expired",
-        "subscription is expired",
     ];
     let lowered = tag
         .chars()
