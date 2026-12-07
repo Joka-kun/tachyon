@@ -55,6 +55,15 @@ AI Doctor v4 assembles a comparatively large async analysis future. Heap-pin tha
 
 ## Read models and performance
 
+### Periodic updater snapshots and failure backoff — 2026-12-07
+
+- `maybe_run_auto_update_tick` must not clone the full `RouterStoreData` for update-notice eligibility. Compute both component-specific decisions under one short read guard, snapshot only the fields needed for Telegram delivery, then release the guard.
+- `UpdateAvailableNoticeConfig` contains only Telegram enable/notify flags, bot token, admin IDs, language and quiet-hours settings. Do not copy `managed_routers` or unrelated Store collections for a notice.
+- Keep update-cache file reads, outbox writes and bot wakeup outside the Store lock.
+- Automatic update checks use per-component `PortableAtomicU64` retry-until timestamps. A failed check suppresses only that component's periodic retry for five minutes; a successful automatic check clears its backoff. Manual checks bypass this backoff. The state is process-local and resets on restart.
+- Treat these as structural allocation/network-retry reductions, not measured speedups. Record same-device CPU, RSS, allocations, lock hold time and retry counts before making percentage claims.
+
+
 - Read-only diagnostics should copy only the fields required by the view, not full `RouterStoreData` or `LiveTelemetry`.
 - CLI snapshot metadata and LiveTelemetry reads should use method-specific projections; avoid full Store clones for version/settings/status-only methods.
 - Telegram device lists use compact `DeviceViewEntry` rows and build detail-only indexes only for detail screens.
