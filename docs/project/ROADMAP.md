@@ -5,11 +5,11 @@ Last updated: 2026-12-07
 ## Current baseline
 
 - Repository: `Joka-kun/tachyon`; active working branch: `product`.
-- Latest source baseline: `fbe203d12d6d34fecdc7e0d926599be5583691c0`. The backend subscription path now uses borrowed `Cow<str>` wrapper unwrapping, bounded ASCII-insensitive URL/tag prefix checks, borrowed source-filter indexes and direct auxiliary-set insertion. Protocol URI decoding is consolidated in `src/config_gen/proxy_uri.rs`. The LuCI section cache subsystem is now isolated in `section_cache.ts` with injected UCI/FS and normalization dependencies; `section.ts` keeps the same call sites and a missing-cache fallback test was added. Exact-source CI for the preceding backend baseline `8e3ae4f` is at ARMv6/ARMv7 packaging; CI for this frontend extraction is pending. No runtime speedup percentage is claimed.
+- Latest source baseline: `80dd8f666e106d6a2fbd7ab4d8a9e585c0413561` (current `product` head at this update). The borrowed subscription/parser paths and `section_cache.ts` extraction remain in place. The updater no longer clones full `RouterStoreData` for Telegram update notices: it computes both eligibility flags under one short read guard and copies only the delivery fields. Failed periodic checks now have a per-component five-minute retry backoff using `PortableAtomicU64`; manual checks remain unthrottled. These are structural reductions only; no runtime percentage is claimed.
 - Fork package version remains `2.0.0`. The latest reviewed upstream baseline is `v2.0.1-rc.15` at `57f3d38ac021db2b8a62de2cfe7f79d35ce66950`, the current upstream default branch `main` (no upstream `2.0` branch). Selected RC14 stack-safety and OpenVPN UCI-import changes are backported; do not bump the package version or merge upstream blindly.
-- Git ancestry against upstream `main`: `product` is 1122 commits ahead and 107 behind; merge base `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`. Relative to `v2.0.1-rc.15`, the fork is 104 commits behind; upstream `main` has three commits after RC15. These are graph counts, not a feature-parity score or a recommendation to merge.
+- Git ancestry: the current GitHub compare between repository branches `main` and `product` returns `404: No common ancestor`. The earlier recorded merge base and ahead/behind counts are stale; do not merge or rebase these histories until provenance is reconciled. Use path/content delta and exact upstream provenance checks instead.
 - Branches: `main`, `product`, and `qualification/product-upstream-config-plan-projection-20261206`. Open PRs: **0**. No new branches or PRs were created.
-- ARM64 package qualification runs on `product`. The old qualification ref is obsolete/inert: head `0145d71` is 2 commits ahead and 196 behind `product`; PR #294 was closed as a duplicate and its config-plan startup projection/parity tests are present in `product`. Diff review found its remaining unique AI migration auto-adds `google_services` from `google_ai` combinations, conflicting with the current product invariant that `google_ai` stays proxy-oriented and `google_services` is not injected automatically. Its API rollback/Store paths also predate the product's shared UCI transaction gate and checked commit helpers. Do not port these stale paths. The available GitHub integration has no branch-delete operation, so leave this ref untouched rather than replacing it or using it for new work.
+- ARM64 package qualification runs on `product`. Current compare (`base=qualification`, `head=product`) reports `product` 279 commits ahead and 2 behind `qualification/product-upstream-config-plan-projection-20261206`; the previous record (2 ahead/196 behind) is stale. PR #294 was closed as a duplicate and its config-plan startup projection/parity tests are present in `product`. The qualification ref's remaining unique AI migration auto-adds `google_services` from `google_ai` combinations, conflicting with the product invariant that `google_ai` stays proxy-oriented and `google_services` is not injected automatically. Do not port those stale paths. No branch-delete operation is available; leave the ref untouched.
 - `main` remains the default branch and is retained.
 
 
@@ -18,7 +18,7 @@ Last updated: 2026-12-07
 - The current upstream tree has 695 tracked paths versus 654 in `product`; 66 upstream file paths are absent. This is a path-level comparison, not a count of missing capabilities.
 - Several upstream performance improvements already have close equivalents in the fork: API bootstrap/config snapshots, MCP route-explain projection, AdGuard inline-rule snapshots, diagnostics/leak-check/AI-Doctor snapshots, DNS leak-check projection, service-health projection, transaction preflight/verify phases, Smart Detect bounded TRS cache/cooldowns, and desync address health/quarantine.
 - Do not bulk-import optional subsystems: WARP Auto, `tachyon-stream`, YAML persistence migration, Full-only Route Guard (about 1.4k lines), Full-only DNS Path Doctor (about 1.2k lines), or safe-update commit-confirm (about 700+ backend lines plus UI). Review their specific value and integration cost first.
-- Immediate optimization candidates: remove the updater's remaining read-only full `RouterStoreData` clone by taking a compact Telegram notice snapshot; add failed-check backoff with the existing portable atomic type; then correct DNS `tcp`/`h3` resolver entry generation and test custom-DNS rule precedence. Do not modify Tachyon Core or deploy to a router as part of these repository changes.
+- Immediate optimization candidates: the updater's full Store clone and repeated failed-check retry path are addressed. Next, correct DNS `tcp`/`h3` resolver entry generation and test custom-DNS rule precedence. Do not modify Tachyon Core or deploy to a router as part of repository changes.
 
 ## Scope and invariants
 
@@ -31,6 +31,10 @@ Last updated: 2026-12-07
 - Delete files only after proving they are unused by source, generators, scripts, packaging, CI, docs, tests and downstream consumers.
 
 ## Completed in this pass
+
+- [x] Remove the updater's read-only full Store clone and add compact Telegram notice snapshots plus per-component failed-check backoff (`7431f63`, `5f137d5`, `a267803`, `b48590c`, `80dd8f6`).
+- [x] Restore strict, non-mutating frontend CI after the one-off section-cache formatting pass; generated frontend assets and formatted source were committed once (`aa53682`, `7d959c1`).
+
 
 - [x] Flatten JSON inbound arrays and apply every actual inbound tag to LAN isolation, remote DNS and routing-mode rules. Add regression coverage for isolation ordering before bypass rules (`87b6cb96`).
 - [x] Fix HTTP/Mixed TLS handling, CIDR host normalization and null-safe server-section scans.
@@ -109,6 +113,10 @@ Last updated: 2026-12-07
 - [ ] Keep Tachyon Core and the live router unchanged until a separately approved qualification and deployment step.
 
 ## P1 — Performance and architecture
+
+- [x] Replace the periodic updater's full `RouterStoreData` clone with two component eligibility decisions and a compact `UpdateAvailableNoticeConfig`; release the Store guard before cache/outbox I/O. Add a snapshot regression test (`7431f63`, `5f137d5`, `a267803`, `b48590c`).
+- [x] Add a five-minute per-component backoff after failed automatic update checks using the existing `PortableAtomicU64`; skip version/cache work while the backoff is active, leave manual checks unthrottled, and test expiry/reset (`80dd8f6`).
+
 - [x] Extract the remaining protocol-specific URI decoders into `src/config_gen/proxy_uri.rs`, keeping the parent parser API and shared Core helpers stable.
 - [x] Borrow source-filter graph indexes and group metadata (`nodes_by_tag`, URLTest members, auxiliary members, best-group labels, detours and original-to-final tag keys) instead of allocating duplicate strings; preserve group priority, selector visibility and output naming.
 - [x] Borrow Core subscription URLTest member tags from the input JSON instead of allocating owned strings; preserve case-sensitive tag matching and selector visibility behavior.
