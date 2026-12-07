@@ -591,88 +591,144 @@ fn insert_trs_match_cache_bounded(
     );
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum TrsExclusionResult {
+    Matched(String),
+    NoMatch,
+    Unavailable(String),
+}
+
 async fn explain_exclusion_trs_match_with_rt(
-    core: &CoreManager,
+    matcher_path: &Path,
     host: &str,
     data: &RouterStoreData,
     rt_lock: &RwLock<SmartDetectRuntimeState>,
-) -> Option<String> {
+) -> TrsExclusionResult {
     let tokens = collect_exclusion_trs_tokens(data);
     if tokens.is_empty() {
-        return None;
+        return TrsExclusionResult::NoMatch;
     }
-    let bin_path = core.resolve_bin_path().await;
-    if bin_path.trim().is_empty() || !Path::new(&bin_path).exists() {
-        return None;
+    if !matcher_path.is_file() {
+        return TrsExclusionResult::Unavailable(
+            "Tachyon Core matcher executable is unavailable".to_string(),
+        );
     }
-    let matcher_path = Path::new(&bin_path).to_path_buf();
+
+    let matcher_path = matcher_path.to_path_buf();
     let matcher_fp = trs_file_fingerprint(&matcher_path);
+    let mut unavailable_reason = None;
 
     for token in tokens {
-        for path in find_trs_list_paths(data, &token) {
+        let paths = find_trs_list_paths(data, &token);
+        if paths.is_empty() {
+            unavailable_reason.get_or_insert_with(|| {
+                format!("Configured exclusion list '{token}' is not present in the rulesets directories")
+            });
+            continue;
+        }
+
+        for path in paths {
             let file_fp = trs_file_fingerprint(&path);
             if let (Some(file_fp), Some(matcher_fp)) = (file_fp, matcher_fp) {
                 let cached = {
                     let mut rt = rt_lock.write().await;
-                    lookup_trs_match_cache(&mut rt, host, &path, file_fp, &matcher_path, matcher_fp)
-                };
-                match cached {
-                    Some(true) => return Some(format!("excluded_trs:{token}")),
-                    Some(false) => continue,
-                    None => {}
-                }
-            }
-
-            let mut cmd = tokio::process::Command::new(&bin_path);
-            cmd.args(["rule-set", "match", "--domain", host])
-                .arg(&path)
-                .stdout(std::process::Stdio::piped())
-                .stderr(std::process::Stdio::null())
-                .kill_on_drop(true);
-            if let Ok(Ok(out)) = tokio::time::timeout(Duration::from_secs(2), cmd.output()).await
-                && out.status.success()
-            {
-                let text = String::from_utf8_lossy(&out.stdout);
-                let matched = text
-                    .lines()
-                    .any(|line| line.trim().starts_with("[0] match"));
-                if let (Some(file_fp), Some(matcher_fp)) = (file_fp, matcher_fp) {
-                    let mut rt = rt_lock.write().await;
-                    insert_trs_match_cache_bounded(
+                    lookup_trs_match_cache(
                         &mut rt,
                         host,
                         &path,
                         file_fp,
                         &matcher_path,
                         matcher_fp,
-                        matched,
-                    );
+                    )
+                };
+                match cached {
+                    Some(true) => {
+                        return TrsExclusionResult::Matched(format!("excluded_trs:{token}"));
+                    }
+                    Some(false) => continue,
+                    None => {}
                 }
-                if matched {
-                    return Some(format!("excluded_trs:{token}"));
+            }
+
+            let mut cmd = tokio::process::Command::new(&matcher_path);
+            cmd.args(["rule-set", "match", "--domain", host])
+                .arg(&path)
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null())
+                .kill_on_drop(true);
+
+            let output = match tokio::time::timeout(Duration::from_secs(2), cmd.output()).await {
+                Ok(Ok(out)) if out.status.success() => out,
+                Ok(Ok(out)) => {
+                    unavailable_reason.get_or_insert_with(|| {
+                        format!(
+                            "Core matcher exited with status {:?} for exclusion list '{token}'",
+                            out.status.code()
+                        )
+                    });
+                    continue;
                 }
+                Ok(Err(err)) => {
+                    unavailable_reason.get_or_insert_with(|| {
+                        format!("Core matcher could not read exclusion list '{token}': {err}")
+                    });
+                    continue;
+                }
+                Err(_) => {
+                    unavailable_reason.get_or_insert_with(|| {
+                        format!("Core matcher timed out for exclusion list '{token}'")
+                    });
+                    continue;
+                }
+            };
+
+            let output_text = String::from_utf8_lossy(&output.stdout);
+            let matched = output_text
+                .lines()
+                .any(|line| line.trim().starts_with("[0] match"));
+
+            if let (Some(file_fp), Some(matcher_fp)) = (file_fp, matcher_fp) {
+                let mut rt = rt_lock.write().await;
+                insert_trs_match_cache_bounded(
+                    &mut rt,
+                    host,
+                    &path,
+                    file_fp,
+                    &matcher_path,
+                    matcher_fp,
+                    matched,
+                );
+            }
+            if matched {
+                return TrsExclusionResult::Matched(format!("excluded_trs:{token}"));
             }
         }
     }
-    None
+
+    match unavailable_reason {
+        Some(reason) => TrsExclusionResult::Unavailable(reason),
+        None => TrsExclusionResult::NoMatch,
+    }
 }
 
 async fn explain_exclusion_trs_match(
     core: &CoreManager,
     host: &str,
     data: &RouterStoreData,
-) -> Option<String> {
-    explain_exclusion_trs_match_with_rt(core, host, data, runtime_state()).await
-}
-
-async fn domain_matches_exclusion_trs_lists(
-    core: &CoreManager,
-    host: &str,
-    data: &RouterStoreData,
-) -> bool {
-    explain_exclusion_trs_match(core, host, data)
-        .await
-        .is_some()
+) -> TrsExclusionResult {
+    let bin_path = core.resolve_bin_path().await;
+    if bin_path.trim().is_empty() {
+        return TrsExclusionResult::Unavailable(
+            "Tachyon Core matcher path is empty".to_string(),
+        );
+    }
+    explain_exclusion_trs_match_with_rt(
+        Path::new(&bin_path),
+        host,
+        data,
+        runtime_state(),
+    )
+    .await
 }
 
 pub fn explain_domain_exclusion(host: &str, data: &RouterStoreData) -> Option<String> {
@@ -1637,11 +1693,38 @@ pub async fn run_smart_detect_tick(state: &Arc<AppState>, core: &Arc<CoreManager
     };
 
     for host in ready_to_probe {
-        if domain_matches_exclusion_trs_lists(core, &host, &data_snap).await {
-            let mut rt = runtime_state().write().await;
-            rt.streaks.remove(&host);
-            rt.cooldowns.insert(host, unix_now_secs());
-            continue;
+        match explain_exclusion_trs_match(core, &host, &data_snap).await {
+            TrsExclusionResult::Matched(_) => {
+                let mut rt = runtime_state().write().await;
+                rt.streaks.remove(&host);
+                rt.cooldowns.insert(host, unix_now_secs());
+                continue;
+            }
+            TrsExclusionResult::NoMatch => {}
+            TrsExclusionResult::Unavailable(reason) => {
+                let now_ts = unix_now_secs();
+                let mut rt = runtime_state().write().await;
+                rt.paused_reason = "trs_exclusion_unavailable".to_string();
+                let recently_reported = rt.recent_events.iter().any(|event| {
+                    event.action == "skipped_trs_unavailable"
+                        && event.detail == reason
+                        && now_ts.saturating_sub(event.timestamp) < 300
+                });
+                if !recently_reported {
+                    record_event(
+                        &mut rt,
+                        SmartDetectEvent {
+                            timestamp: now_ts,
+                            domain: host.clone(),
+                            saved_rule: String::new(),
+                            section_id: String::new(),
+                            action: "skipped_trs_unavailable".to_string(),
+                            detail: reason,
+                        },
+                    );
+                }
+                break;
+            }
         }
         let probe_result = match (&probe_data, &probe_plan) {
             (Some(data), Some(Ok(plan))) => {
@@ -2546,6 +2629,79 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn trs_exclusion_check_distinguishes_no_match_from_unavailable() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-smart-detect-trs-outcome-{}-{unique}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("create rulesets directory");
+        std::fs::write(dir.join("test.trs"), b"fixture").expect("write TRS fixture");
+
+        let write_matcher = |name: &str, output: &str, exit_code: i32| {
+            let path = dir.join(name);
+            let script = format!(
+                "#!/bin/sh\nprintf '%s\\n' '{output}'\nexit {exit_code}\n"
+            );
+            std::fs::write(&path, script).expect("write matcher fixture");
+            let mut permissions = std::fs::metadata(&path).expect("matcher metadata").permissions();
+            permissions.set_mode(0o755);
+            std::fs::set_permissions(&path, permissions).expect("make matcher executable");
+            path
+        };
+
+        let mut data = RouterStoreData::default();
+        data.settings.rulesets_dir = dir.to_string_lossy().into_owned();
+        data.settings.smart_detect_exclude_lists = vec!["test".to_string()];
+        let rt = RwLock::new(SmartDetectRuntimeState::default());
+
+        let no_match = write_matcher("matcher-no-match", "[0] no match", 0);
+        assert_eq!(
+            explain_exclusion_trs_match_with_rt(&no_match, "example.com", &data, &rt).await,
+            TrsExclusionResult::NoMatch
+        );
+
+        let matched = write_matcher("matcher-match", "[0] match", 0);
+        assert_eq!(
+            explain_exclusion_trs_match_with_rt(&matched, "example.com", &data, &rt).await,
+            TrsExclusionResult::Matched("excluded_trs:test".to_string())
+        );
+
+        let failed = write_matcher("matcher-failed", "", 2);
+        assert!(matches!(
+            explain_exclusion_trs_match_with_rt(&failed, "example.com", &data, &rt).await,
+            TrsExclusionResult::Unavailable(_)
+        ));
+
+        let mut missing_list = data.clone();
+        missing_list.settings.smart_detect_exclude_lists = vec!["missing".to_string()];
+        assert!(matches!(
+            explain_exclusion_trs_match_with_rt(&no_match, "example.com", &missing_list, &rt).await,
+            TrsExclusionResult::Unavailable(_)
+        ));
+
+        let missing_matcher = dir.join("missing-matcher");
+        assert!(matches!(
+            explain_exclusion_trs_match_with_rt(
+                &missing_matcher,
+                "example.com",
+                &data,
+                &rt
+            )
+            .await,
+            TrsExclusionResult::Unavailable(_)
+        ));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[tokio::test]
     async fn trs_match_cache_reuses_positive_and_negative_results_and_invalidates_changed_files() {
         use std::os::unix::fs::PermissionsExt;
