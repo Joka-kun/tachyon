@@ -13453,7 +13453,7 @@ mod core_mgr_tests {
 #[cfg(test)]
 mod subscription_memory_update_tests {
     use super::{
-        SubscriptionFetchResult, SubscriptionRefreshPlannedUpdate,
+        CoreManager, SubscriptionFetchResult, SubscriptionRefreshPlannedUpdate,
         apply_subscription_memory_only_updates, build_subscription_refresh_snapshot,
     };
     use crate::store::{OutboundSource, RouterStoreData, StoreDataLock};
