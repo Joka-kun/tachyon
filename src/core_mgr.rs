@@ -2850,83 +2850,83 @@ impl CoreManager {
                 if let Some(child) = retried_child {
                     child
                 } else {
-                    safe_minimal_active = true;
-                let (key, label) = Self::attribute_error_to_store_entity(
-                    &first_err,
-                    &prepared_cfg,
-                    &store_snapshot,
-                );
-                let pretty = Self::format_fault_reason(&first_err);
-                quarantined.entry(key).or_insert_with(|| {
-                    format!("{label}: сбой запуска ({pretty}). Включён безопасный режим.")
-                });
-                quarantined
-                    .entry("_core_runtime".to_string())
-                    .or_insert_with(|| {
-                        format!(
-                            "Ядро завершилось при запуске ({pretty}). Выполнен перезапуск в безопасном минимальном режиме (DNS + direct)."
-                        )
+                        safe_minimal_active = true;
+                    let (key, label) = Self::attribute_error_to_store_entity(
+                        &first_err,
+                        &prepared_cfg,
+                        &store_snapshot,
+                    );
+                    let pretty = Self::format_fault_reason(&first_err);
+                    quarantined.entry(key).or_insert_with(|| {
+                        format!("{label}: сбой запуска ({pretty}). Включён безопасный режим.")
                     });
-                Self::write_section_errors(&quarantined);
-                if self.state.live.read().await.lkg_observing
-                    && !self.auto_rollback_in_flight.load(Ordering::Acquire)
-                {
-                    drop(reload_guard_opt.take());
-                    let early_reason =
-                        format!("Ранний сбой запуска tachyon-core ({pretty}); выполнен автооткат");
-                    match boxed_fut(|| self.auto_rollback_to_working_config(&early_reason, None))
+                    quarantined
+                        .entry("_core_runtime".to_string())
+                        .or_insert_with(|| {
+                            format!(
+                                "Ядро завершилось при запуске ({pretty}). Выполнен перезапуск в безопасном минимальном режиме (DNS + direct)."
+                            )
+                        });
+                    Self::write_section_errors(&quarantined);
+                    if self.state.live.read().await.lkg_observing
+                        && !self.auto_rollback_in_flight.load(Ordering::Acquire)
+                    {
+                        drop(reload_guard_opt.take());
+                        let early_reason =
+                            format!("Ранний сбой запуска tachyon-core ({pretty}); выполнен автооткат");
+                        match boxed_fut(|| self.auto_rollback_to_working_config(&early_reason, None))
+                            .await
+                        {
+                            Ok(true) => return Ok(()),
+                            Ok(false) => {
+                                self.state.live.write().await.push_event(
+                                    "warn",
+                                    "core_mgr",
+                                    &format!(
+                                        "Ранний сбой запуска tachyon-core ({pretty}); автооткат не применился, запуск в безопасном минимальном режиме"
+                                    ),
+                                );
+                            }
+                            Err(rb_err) => {
+                                self.state.live.write().await.push_event(
+                                    "warn",
+                                    "core_mgr",
+                                    &format!(
+                                        "Ранний сбой запуска tachyon-core ({pretty}); ошибка автоотката ({rb_err:#}), запуск в безопасном минимальном режиме"
+                                    ),
+                                );
+                            }
+                        }
+                        reload_guard_opt = Some(self.reload_lock.lock().await);
+                    }
+                    self.state.live.write().await.push_event(
+                        "warn",
+                        "core_mgr",
+                        &format!(
+                            "Ранний сбой запуска tachyon-core ({pretty}); повторный запуск в безопасном минимальном режиме"
+                        ),
+                    );
+                    let safe_cfg = config_gen::compile_safe_minimal_core_config_with_wan6(
+                        &store_snapshot,
+                        startup_wan6.wan6_available,
+                    );
+                    if let Err(e) = crypto_gen::write_json_if_changed(&cfg_path, &safe_cfg) {
+                        cleanup_failed_start(
+                            veto.is_some(),
+                            format!("failed to write safe fallback config: {e:#}"),
+                        )
+                        .await;
+                        return Err(e);
+                    }
+                    match boxed_fut(|| Self::spawn_and_verify_core(&bin_path, &cfg_path, mem_limit))
                         .await
                     {
-                        Ok(true) => return Ok(()),
-                        Ok(false) => {
-                            self.state.live.write().await.push_event(
-                                "warn",
-                                "core_mgr",
-                                &format!(
-                                    "Ранний сбой запуска tachyon-core ({pretty}); автооткат не применился, запуск в безопасном минимальном режиме"
-                                ),
-                            );
-                        }
-                        Err(rb_err) => {
-                            self.state.live.write().await.push_event(
-                                "warn",
-                                "core_mgr",
-                                &format!(
-                                    "Ранний сбой запуска tachyon-core ({pretty}); ошибка автоотката ({rb_err:#}), запуск в безопасном минимальном режиме"
-                                ),
-                            );
+                        Ok(c) => c,
+                        Err(second_err) => {
+                            cleanup_failed_start(veto.is_some(), second_err.clone()).await;
+                            anyhow::bail!("{second_err}");
                         }
                     }
-                    reload_guard_opt = Some(self.reload_lock.lock().await);
-                }
-                self.state.live.write().await.push_event(
-                    "warn",
-                    "core_mgr",
-                    &format!(
-                        "Ранний сбой запуска tachyon-core ({pretty}); повторный запуск в безопасном минимальном режиме"
-                    ),
-                );
-                let safe_cfg = config_gen::compile_safe_minimal_core_config_with_wan6(
-                    &store_snapshot,
-                    startup_wan6.wan6_available,
-                );
-                if let Err(e) = crypto_gen::write_json_if_changed(&cfg_path, &safe_cfg) {
-                    cleanup_failed_start(
-                        veto.is_some(),
-                        format!("failed to write safe fallback config: {e:#}"),
-                    )
-                    .await;
-                    return Err(e);
-                }
-                match boxed_fut(|| Self::spawn_and_verify_core(&bin_path, &cfg_path, mem_limit))
-                    .await
-                {
-                    Ok(c) => c,
-                    Err(second_err) => {
-                        cleanup_failed_start(veto.is_some(), second_err.clone()).await;
-                        anyhow::bail!("{second_err}");
-                    }
-                }
                 }
             }
             Err(msg) => {
