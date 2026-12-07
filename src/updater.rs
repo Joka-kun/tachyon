@@ -5818,9 +5818,18 @@ pub async fn maybe_run_auto_update_tick(core: &Arc<CoreManager>) {
             let _ = perform_check_update(core, "tachyon", None).await;
         }
 
-        let d_snap = core.state.data.read().await.clone();
-        for comp in ["sing_box", "tachyon"] {
-            if !should_notify_update_available(&d_snap, comp) {
+        let d = core.state.data.read().await;
+        let notify_sing_box = should_notify_update_available(&d, "sing_box");
+        let notify_tachyon = should_notify_update_available(&d, "tachyon");
+        #[cfg(feature = "tg-bot")]
+        let notice_config = crate::tg_bot::UpdateAvailableNoticeConfig::from(&d.telegram);
+        drop(d);
+
+        for (comp, should_notify) in [
+            ("sing_box", notify_sing_box),
+            ("tachyon", notify_tachyon),
+        ] {
+            if !should_notify {
                 continue;
             }
             let cpath = cdir.join(format!("{comp}.json"));
@@ -5850,9 +5859,9 @@ pub async fn maybe_run_auto_update_tick(core: &Arc<CoreManager>) {
                     latest.to_string()
                 };
                 #[cfg(feature = "tg-bot")]
-                crate::tg_bot::submit_update_available_notice(&d_snap, comp, cur, &latest_label);
+                crate::tg_bot::submit_update_available_notice(&notice_config, comp, cur, &latest_label);
                 #[cfg(not(feature = "tg-bot"))]
-                let _ = (&d_snap, comp, cur, &latest_label);
+                let _ = (cur, &latest_label);
             }
         }
     }
