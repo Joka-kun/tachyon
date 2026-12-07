@@ -5,7 +5,7 @@ Last updated: 2026-12-07
 ## Current baseline
 
 - Repository: `Joka-kun/tachyon`; active working branch: `product`.
-- Latest source baseline: `596f568e7f641b13536f07a9e33997480b16869f`. Desync argument parsing/outbound generation, Amnezia VPN/Xray, FPTN, server-inbound and XHTTP logic are isolated in focused modules. Amnezia/Xray and FPTN paths borrow existing JSON/source data instead of cloning whole subtrees; section preview reuses the shared telemetry normalizer. Server-inbound module visibility is now corrected: the endpoint builder is parent-only, crate-level helpers are narrowly re-exported, and `InboundClient` is imported in the feature-gated module. The rustfmt-only follow-up `c7542a8` formatted the extracted modules. CI publication race is fixed by rebasing generated frontend assets onto current `product` before a non-forced push. Exact-source CI for this fix is triggered by this documentation update; prior run [47854279320](https://github.com/Joka-kun/tachyon/actions/runs/47854279320) passed frontend, asset sync and rustfmt, then failed Clippy on the server-inbound visibility errors fixed here.
+- Latest source baseline: `3e4f7143e12c0fec69bdbe76fa8f335a0dc4076e`. Desync, AmneziaWG/Phobos, FPTN, JSON/Clash subscription, server-inbound and XHTTP logic are isolated in focused modules. Amnezia/Xray normalization borrows outbound JSON slices; FPTN parsing avoids temporary lowercase strings and uses borrowed host keys; section preview reuses the shared telemetry normalizer. `compile_core_config_with_rt_dir` lazily reuses one parsed DHCP split-DNS context across server isolation and local DNS generation, avoiding a second `/etc/config/dhcp` read and parse. Amnezia parser helpers are exposed only to the parent module; public API remains narrow. CI publication rebases generated frontend assets onto current `product` before a non-forced push. Exact-source CI [47860054978](https://github.com/Joka-kun/tachyon/actions/runs/47860054978) is queued for `3e4f714`; the preceding run [47857659263](https://github.com/Joka-kun/tachyon/actions/runs/47857659263) on `da0fbd50` passed formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust dependency audit, MIPS32 atomic compatibility and musl cross-compilation; ARMv6/ARMv7 package qualification is still running.
 - Fork package version remains `2.0.0`. The latest reviewed upstream baseline is `v2.0.1-rc.15` at `57f3d38ac021db2b8a62de2cfe7f79d35ce66950`, the current upstream default branch `main` (no upstream `2.0` branch). Selected RC14 stack-safety and OpenVPN UCI-import changes are backported; do not bump the package version or merge upstream blindly.
 - Git ancestry against upstream `main`: `product` is 1042 commits ahead and 104 behind; merge base `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`. These are graph counts, not a recommendation to merge; only selectively backport relevant fixes.
 - Branches: `main`, `product`, and `qualification/product-upstream-config-plan-projection-20261206`. Open PRs: **0**. No new branches or PRs were created.
@@ -60,13 +60,14 @@ Last updated: 2026-12-07
 - [x] Apply the measured DNS benchmark recommendation end-to-end through backend, CLI, UI and regression tests (`ef5a82b`, `d5320a9`, `41c4b92`, `aa35d39`).
 - [x] Preserve the complete OpenVPN UCI source material, including CA, certificate, private key, TLS-auth/TLS-crypt and key direction (`30f648e`).
 - [x] Extract the LuCI login/shell, translation cache and static-asset resolver block (1,200 lines) from `src/ubus_bridge.rs` into `src/ubus_bridge/ui.rs`; preserve the existing public re-export surface and keep UBUS dispatch/transaction logic in the parent module (`e139934`).
+- [x] Re-audit the exact `product` tree at `3e4f714`: 652 tracked blobs, no duplicate blob groups and no suspicious temporary/backup/old/scratch paths; no safe deletion candidates were found.
 
 ## Current CI qualification
 
-- Current product source commit: `596f568e7f641b13536f07a9e33997480b16869f`. A new exact-source workflow is triggered by this documentation-only successor.
-- Previous run [47854279320](https://github.com/Joka-kun/tachyon/actions/runs/47854279320) passed ShellCheck, frontend tests, generated-asset publication and rustfmt. Clippy then found three compile errors in the extracted server-inbound boundary; unit tests and ARM package qualification were skipped. These are fixed in `596f568`.
-- The CI workflow now rebases generated frontend commits onto the latest `product` branch, refuses conflicts and retries fast-forward publication without force-push (`8dea725`).
-- Do not claim the current tree qualified until a new exact-source run passes Clippy, unit tests, Pure-Rust audits and ARMv6/ARMv7 package qualification.
+- Current product source commit: `3e4f7143e12c0fec69bdbe76fa8f335a0dc4076e`. Exact-source workflow [47860054978](https://github.com/Joka-kun/tachyon/actions/runs/47860054978) is queued for this commit.
+- Preceding run [47857659263](https://github.com/Joka-kun/tachyon/actions/runs/47857659263) on `da0fbd50` passed formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust dependency audit, MIPS32 atomic compatibility and musl cross-compilation. Its ARMv6/ARMv7 package qualification was still running at this update.
+- The CI workflow rebases generated frontend commits onto the latest `product` branch, refuses conflicts and retries fast-forward publication without force-push (`8dea725`).
+- Do not claim the current tree qualified until exact-source run `47860054978` passes Clippy, unit tests, Pure-Rust audits and ARMv6/ARMv7 package qualification.
 - CI does not replace same-device runtime benchmarking. No throughput, CPU, RSS or latency percentage is claimed without comparable router measurements.
 - No release, installation, promotion or deployment has been performed.
 
@@ -86,6 +87,10 @@ Last updated: 2026-12-07
 - [x] Extract FPTN token normalization, decoding, outbound expansion and server-IP discovery into `src/config_gen/fptn.rs`; retain the parent-module API and cover preferred-server ordering (`58c5a44`, `37ad9a5`).
 - [x] Extract Desync argument parsing, UDP option normalization, per-source/section outbound generation and settings application into `src/config_gen/desync.rs`; retain the parent-module compatibility surface (`e6bc71d`).
 - [x] Borrow Amnezia/Xray outbound arrays and source text where possible, using owned strings only for transformed VPN blocks (`4327f7d`, `6c460e1`).
+- [x] Consolidate AmneziaWG/Phobos parsing in `src/config_gen/amnezia.rs`; expose parser helpers only to the parent module (`4cf2436`, `3e4f714`).
+- [x] Extract JSON and Clash YAML subscription payload parsing into `src/config_gen/subscription.rs` while preserving the parent-module API (`6fa9cb6`).
+- [x] Avoid temporary lowercase FPTN strings and per-host dedup allocations with ASCII-insensitive prefix checks and borrowed `(host, port)` keys (`463f82f`).
+- [x] Reuse one lazy DHCP split-DNS snapshot across server isolation and local DNS generation within a config compilation (`82d953d`).
 - [x] Gate test-only imports behind the matching feature/test conditions after module extraction (`69d72e3`).
 - [x] Remove the duplicate section-preview telemetry fallback parser (324 lines) and reuse canonical `main.stripDynamicServerTelemetry` from `src/helpers/serverFilterName.ts`; preserve local filter-list comparison (`f233038`).
 - [x] Apply the actual DNS benchmark recommendation instead of fixed Cloudflare/Google defaults; preserve the current UCI/Store transaction and Core reload path.
