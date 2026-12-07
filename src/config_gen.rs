@@ -15827,8 +15827,7 @@ fn compile_core_config_with_rt_dir(
                 continue;
             }
             for inb_tag in server_effective_inbound_tags(srv) {
-                if emitted_server_tags.contains(&inb_tag)
-                    && !server_dns_inbounds.contains(&inb_tag)
+                if emitted_server_tags.contains(&inb_tag) && !server_dns_inbounds.contains(&inb_tag)
                 {
                     server_dns_inbounds.push(inb_tag);
                 }
@@ -29575,9 +29574,15 @@ PersistentKeepalive = 25
         let cfg = compile_core_config(&store).expect("compile multi-tag JSON inbound");
         let inbounds = cfg["inbounds"].as_array().expect("inbounds array");
         for tag in ["custom-mixed-in", "custom-socks-in"] {
-            assert!(inbounds.iter().any(|inb| inb["tag"] == tag), "missing {tag}");
+            assert!(
+                inbounds.iter().any(|inb| inb["tag"] == tag),
+                "missing {tag}"
+            );
         }
-        assert!(!inbounds.iter().any(Value::is_array), "JSON array must be flattened");
+        assert!(
+            !inbounds.iter().any(Value::is_array),
+            "JSON array must be flattened"
+        );
 
         let rules = cfg["route"]["rules"].as_array().expect("route rules");
         for tag in ["custom-mixed-in", "custom-socks-in"] {
@@ -29626,10 +29631,7 @@ PersistentKeepalive = 25
                 rule["action"] == "reject"
                     && rule["inbound"].as_array().is_some_and(|tags| {
                         tags.iter().any(|tag| {
-                            matches!(
-                                tag.as_str(),
-                                Some("custom-mixed-in" | "custom-socks-in")
-                            )
+                            matches!(tag.as_str(), Some("custom-mixed-in" | "custom-socks-in"))
                         })
                     })
             })
@@ -29639,21 +29641,16 @@ PersistentKeepalive = 25
         let excluded = rules
             .iter()
             .position(|rule| {
-                rule["source_ip_cidr"]
-                    .as_array()
-                    .is_some_and(|items| {
-                        items
-                            .iter()
-                            .any(|item| item.as_str() == Some("192.168.1.50/32"))
-                    })
-                    && rule["outbound"] == "direct"
+                rule["source_ip_cidr"].as_array().is_some_and(|items| {
+                    items
+                        .iter()
+                        .any(|item| item.as_str() == Some("192.168.1.50/32"))
+                }) && rule["outbound"] == "direct"
             })
             .expect("global excluded_ips direct rule");
         let wifi = rules
             .iter()
-            .position(|rule| {
-                rule["port"] == json!([500, 4500]) && rule["outbound"] == "direct"
-            })
+            .position(|rule| rule["port"] == json!([500, 4500]) && rule["outbound"] == "direct")
             .expect("Wi-Fi calling direct rule");
         assert!(last_isolation < excluded && last_isolation < wifi);
     }
