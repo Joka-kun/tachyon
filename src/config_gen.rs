@@ -11919,8 +11919,14 @@ fn infer_dns_entry_type<'a>(raw_server: &str, configured_type: &'a str) -> &'a s
     let lower = raw_server.trim().to_ascii_lowercase();
     if lower.starts_with("tdns://") {
         "tdns"
+    } else if lower.starts_with("h3://") {
+        "h3"
     } else if lower.starts_with("https://") {
-        "doh"
+        if configured_type.trim().eq_ignore_ascii_case("h3") {
+            "h3"
+        } else {
+            "doh"
+        }
     } else if lower.starts_with("tls://") || lower.starts_with("dot://") {
         "dot"
     } else if lower.starts_with("quic://") || lower.starts_with("doq://") {
@@ -12233,6 +12239,26 @@ fn build_dns_server_entry(
                 "server": host,
                 "server_port": extract_url_port(raw_server, 53),
             })
+        }
+        "tcp" => json!({
+            "type": "tcp",
+            "tag": tag,
+            "server": host,
+            "server_port": extract_url_port(raw_server, 53),
+        }),
+        "h3" => {
+            let mut o = json!({
+                "type": "h3",
+                "tag": tag,
+                "server": host,
+                "server_port": extract_url_port(raw_server, 443),
+                "tls": make_tls(),
+            });
+            let path = extract_url_path(raw_server).unwrap_or_else(|| "/dns-query".to_string());
+            o["path"] = json!(if path == "/" { "/dns-query" } else { &path });
+            o["method"] = json!("POST");
+            o["headers"] = json!({ "accept": "application/dns-message" });
+            o
         }
         "doh" | "https" => {
             let mut o = json!({
@@ -17447,12 +17473,11 @@ mod bug005_config_gen_tests {
         ];
         let cfg = compile_core_config(&store).expect("compile dns config");
         let servers = cfg["dns"]["servers"].as_array().expect("dns servers");
-        assert!(
-            servers
-                .iter()
-                .any(|s| s["type"] == "tcp" && s["server"] == "9.9.9.9"),
-            "tcp:// primary DNS must use type tcp: {servers:?}"
-        );
+        let tcp = servers
+            .iter()
+            .find(|s| s["type"] == "tcp" && s["server"] == "9.9.9.9")
+            .expect("tcp:// primary DNS must use type tcp");
+        assert_eq!(tcp["server_port"], 53);
         assert!(
             !servers.iter().any(|s| s["server"] == "bad-malformed"),
             "malformed tdns:// must not fall through to plain DNS: {servers:?}"
@@ -17462,6 +17487,67 @@ mod bug005_config_gen_tests {
                 .iter()
                 .any(|s| s["type"] == "tdns" && s["server"] == "dns.example.com"),
             "valid tdns:// in dns_fallback_servers must be kept when primary is encrypted: {servers:?}"
+        );
+    }
+
+    #[test]
+    fn test_custom_dns_h3_transport_and_rule_precedence() {
+        let mut store = RouterStoreData::factory_defaults();
+        store.settings.fakeip_enabled = true;
+        store.settings.dns_type = "udp".to_string();
+        store.settings.dns_servers = vec!["1.1.1.1".to_string()];
+        store.sections = vec![RoutingSection {
+            id: "custom_h3".to_string(),
+            enabled: true,
+            action: "dns".to_string(),
+            connection_type: "dns".to_string(),
+            dns_type: "h3".to_string(),
+            dns_servers: vec!["https://dns.cloudflare.com/dns-query".to_string()],
+            user_domains: vec!["custom.example".to_string()],
+            ..Default::default()
+        }];
+
+        assert_eq!(
+            infer_dns_entry_type("h3://dns.cloudflare.com/dns-query", "udp"),
+            "h3"
+        );
+        let scheme_entry = build_dns_server_entry(
+            "dns-h3-scheme",
+            "h3",
+            "h3://dns.cloudflare.com/dns-query",
+            None,
+        );
+        assert_eq!(scheme_entry["type"], "h3");
+
+        let cfg = compile_core_config_with_wan6(&store, false).expect("compile custom H3 DNS");
+        let servers = cfg["dns"]["servers"].as_array().expect("DNS servers");
+        let h3 = servers
+            .iter()
+            .find(|server| server["tag"] == "dns-sec-custom_h3")
+            .expect("custom H3 DNS server");
+        assert_eq!(h3["type"], "h3");
+        assert_eq!(h3["server"], "dns.cloudflare.com");
+        assert_eq!(h3["server_port"], 443);
+        assert_eq!(h3["path"], "/dns-query");
+        assert_eq!(h3["method"], "POST");
+        assert_eq!(h3["headers"]["accept"], "application/dns-message");
+        assert_eq!(h3["tls"]["server_name"], "dns.cloudflare.com");
+
+        let rules = cfg["dns"]["rules"].as_array().expect("DNS rules");
+        let custom_rule = rules
+            .iter()
+            .position(|rule| {
+                rule["server"] == "dns-sec-custom_h3"
+                    && rule["domain_suffix"] == json!(["custom.example"])
+            })
+            .expect("custom DNS rule");
+        let fakeip_rule = rules
+            .iter()
+            .position(|rule| rule["server"] == "dns-fakeip")
+            .expect("FakeIP fallback rule");
+        assert!(
+            custom_rule < fakeip_rule,
+            "custom DNS rules must run before the FakeIP fallback: {rules:?}"
         );
     }
 
