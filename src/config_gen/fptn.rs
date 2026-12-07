@@ -9,15 +9,20 @@ use serde_json::{Map, Value, json};
 use super::{detect_country_code, parse_proxy_uri};
 use crate::store::{ParsedProxyNode, RouterStoreData};
 
+#[inline]
+fn starts_with_ascii_case_insensitive(value: &str, prefix: &str) -> bool {
+    value
+        .get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+}
+
 /// Decode all servers from an FPTN token (`fptn:`, `fptn://`, `fptnb:`, `fptnb://`, or raw JSON)
 /// into individual `ParsedProxyNode` entries.
 pub(crate) fn parse_fptn_token_nodes(uri: &str) -> Vec<ParsedProxyNode> {
     let uri_trimmed = uri.trim();
-    let lower_uri = uri_trimmed.to_ascii_lowercase();
-    let is_fptn = lower_uri.starts_with("fptn:")
-        || lower_uri.starts_with("fptnb:")
-        || lower_uri.starts_with("fptn//")
-        || lower_uri.starts_with("fptnb//");
+    let is_fptn = ["fptn:", "fptnb:", "fptn//", "fptnb//"]
+        .iter()
+        .any(|prefix| starts_with_ascii_case_insensitive(uri_trimmed, prefix));
     if !is_fptn {
         return Vec::new();
     }
@@ -25,7 +30,8 @@ pub(crate) fn parse_fptn_token_nodes(uri: &str) -> Vec<ParsedProxyNode> {
         return Vec::new();
     };
     let mut out = Vec::new();
-    let mut seen_hosts = HashSet::new();
+    // The decoded JSON owns these host strings for the lifetime of this set.
+    let mut seen_hosts: HashSet<(&str, u16)> = HashSet::new();
     for key in [
         "servers",
         "censorship_zone_servers",
@@ -48,7 +54,7 @@ pub(crate) fn parse_fptn_token_nodes(uri: &str) -> Vec<ParsedProxyNode> {
             if port == 0 {
                 continue;
             }
-            if !seen_hosts.insert((host.to_string(), port)) {
+            if !seen_hosts.insert((host, port)) {
                 continue;
             }
             let srv_name = srv
@@ -92,7 +98,6 @@ pub(crate) fn parse_fptn_token_nodes(uri: &str) -> Vec<ParsedProxyNode> {
 }
 
 fn parse_fptn_prefix(trimmed: &str) -> Option<(bool, &str)> {
-    let lower = trimmed.to_ascii_lowercase();
     for (prefix, is_brotli) in [
         ("fptnb://", true),
         ("fptnb//", true),
@@ -101,7 +106,7 @@ fn parse_fptn_prefix(trimmed: &str) -> Option<(bool, &str)> {
         ("fptn//", false),
         ("fptn:", false),
     ] {
-        if lower.starts_with(prefix) {
+        if starts_with_ascii_case_insensitive(trimmed, prefix) {
             let rest = trimmed[prefix.len()..].trim_start_matches('/');
             return Some((is_brotli, rest));
         }
@@ -451,7 +456,47 @@ mod tests {
     use base64::engine::general_purpose::STANDARD as B64_STD;
     use serde_json::json;
 
-    use super::expand_fptn_token_outbounds;
+    use super::{expand_fptn_token_outbounds, parse_fptn_prefix, parse_fptn_token_nodes};
+
+    #[test]
+    fn fptn_prefix_detection_is_ascii_case_insensitive() {
+        assert_eq!(
+            parse_fptn_prefix("FPTNB://YWJj"),
+            Some((true, "YWJj"))
+        );
+        assert_eq!(
+            parse_fptn_prefix("FpTn://YWJj"),
+            Some((false, "YWJj"))
+        );
+        assert_eq!(parse_fptn_prefix("not-fptn://YWJj"), None);
+    }
+
+    #[test]
+    fn fptn_node_parser_deduplicates_borrowed_hosts_by_port() {
+        let payload = json!({
+            "username": "user",
+            "password": "pass",
+            "servers": [
+                { "name": "first", "host": "198.51.100.10", "port": 443 },
+                { "name": "duplicate", "host": "198.51.100.10", "port": 443 },
+                { "name": "alternate-port", "host": "198.51.100.10", "port": 8443 }
+            ]
+        });
+        let token = format!(
+            "FPTN:{}",
+            B64_STD.encode(serde_json::to_vec(&payload).expect("serialize FPTN payload"))
+        );
+
+        let nodes = parse_fptn_token_nodes(&token);
+        let endpoints: Vec<(&str, u16)> = nodes
+            .iter()
+            .map(|node| (node.server.as_str(), node.server_port))
+            .collect();
+        assert_eq!(
+            endpoints,
+            vec![("198.51.100.10", 443), ("198.51.100.10", 8443)]
+        );
+    }
 
     #[test]
     fn preferred_server_match_is_case_insensitive_and_stable() {
