@@ -65,6 +65,8 @@ use self::masque::{
 use self::masque::{is_valid_masque_private_key_b64, is_valid_masque_public_key_b64};
 pub use self::proxy_uri::parse_proxy_uri;
 #[cfg(feature = "server-inbounds")]
+use self::server_inbounds::build_endpoint_server;
+#[cfg(feature = "server-inbounds")]
 pub(super) use self::server_inbounds::{
     build_inbound_servers, server_requires_tls, server_tls_cert_key_paths,
 };

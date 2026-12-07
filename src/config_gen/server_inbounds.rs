@@ -6,6 +6,8 @@
 
 use super::*;
 
+use crate::store::InboundClient;
+
 #[cfg(feature = "server-inbounds")]
 fn active_inbound_clients(srv: &InboundServer) -> Vec<&InboundClient> {
     let now_secs = unix_now_secs();
@@ -61,7 +63,7 @@ fn build_inbound_transport(srv: &InboundServer) -> Option<Value> {
 }
 
 #[cfg(feature = "server-inbounds")]
-fn build_endpoint_server(srv: &InboundServer) -> Option<Value> {
+pub(super) fn build_endpoint_server(srv: &InboundServer) -> Option<Value> {
     let tag = format!("srv-{}", srv.id);
     match srv.protocol.as_str() {
         "awg" | "wireguard" => {
@@ -210,7 +212,7 @@ fn server_protocol_supports_reality(protocol: &str) -> bool {
 }
 
 #[cfg(feature = "server-inbounds")]
-pub fn server_requires_tls(srv: &InboundServer) -> bool {
+pub(crate) fn server_requires_tls(srv: &InboundServer) -> bool {
     if matches!(
         srv.protocol.as_str(),
         "json_inbound" | "awg" | "wireguard" | "tailscale"
@@ -227,7 +229,7 @@ pub fn server_requires_tls(srv: &InboundServer) -> bool {
 }
 
 #[cfg(feature = "server-inbounds")]
-pub fn server_tls_cert_key_paths(srv: &InboundServer) -> (String, String) {
+pub(crate) fn server_tls_cert_key_paths(srv: &InboundServer) -> (String, String) {
     let safe_id = server_safe_cert_name(&srv.id);
     let cert_base = if crate::platform::is_entware() {
         format!(
@@ -257,7 +259,7 @@ pub fn server_tls_cert_key_paths(srv: &InboundServer) -> (String, String) {
 }
 
 #[cfg(feature = "server-inbounds")]
-pub(super) fn build_inbound_servers(srv: &InboundServer) -> Vec<Value> {
+pub(crate) fn build_inbound_servers(srv: &InboundServer) -> Vec<Value> {
     if srv.protocol == "json_inbound" && !srv.inbound_json.trim().is_empty() {
         return match serde_json::from_str::<Value>(&srv.inbound_json) {
             Ok(Value::Array(arr)) => arr.into_iter().filter(|v| v.is_object()).collect(),
