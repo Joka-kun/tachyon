@@ -16,6 +16,7 @@ import { Tachyon } from '../../../types';
 export function renderDnsBenchmarkModal() {
   let pollInterval: number | null = null;
   let isRunning = false;
+  let lastRecommendation: Tachyon.DnsBenchmarkRecommendation | null = null;
 
   const progressBar = E('div', {
     class: 'progress-fill',
@@ -192,11 +193,13 @@ export function renderDnsBenchmarkModal() {
     rec: Tachyon.DnsBenchmarkRecommendation | null,
   ) => {
     if (!rec) {
+      lastRecommendation = null;
       recommendationContainer.style.display = 'none';
       recommendationContainer.innerHTML = '';
       return;
     }
 
+    lastRecommendation = rec;
     recommendationContainer.style.display = 'block';
     recommendationContainer.innerHTML = '';
 
@@ -446,8 +449,26 @@ export function renderDnsBenchmarkModal() {
     }
 
     try {
-      const res = await TachyonShellMethods.applyDnsBenchmark();
+      const res = await TachyonShellMethods.applyDnsBenchmark(
+        lastRecommendation || undefined,
+      );
       if (res.success) {
+        try {
+          const uciApi = (
+            globalThis as {
+              uci?: {
+                reset?: () => void;
+                unload?: (pkg: string) => void;
+              };
+            }
+          ).uci;
+          if (uciApi) {
+            if (typeof uciApi.reset === 'function') uciApi.reset();
+            if (typeof uciApi.unload === 'function') uciApi.unload('tachyon');
+          }
+        } catch {
+          // Ignore client UCI cache reset errors before the page reload.
+        }
         ui.addNotification(
           _('Tachyon'),
           E(
