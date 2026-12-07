@@ -27,7 +27,7 @@ fn strip_ini_comment(raw: &str, preserve_semicolons: bool) -> &str {
     raw.trim_end()
 }
 
-fn normalize_awg_tag_chain(raw: &str) -> Option<String> {
+pub(super) fn normalize_awg_tag_chain(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed == "0" {
         return None;
@@ -46,7 +46,7 @@ fn normalize_awg_tag_chain(raw: &str) -> Option<String> {
     Some(trimmed.to_string())
 }
 
-fn parse_awg_h_value(raw: &str) -> Option<Value> {
+pub(super) fn parse_awg_h_value(raw: &str) -> Option<Value> {
     let t = raw.trim();
     if t.is_empty() {
         return None;
@@ -87,7 +87,7 @@ fn parse_awg_h_value(raw: &str) -> Option<Value> {
     None
 }
 
-fn is_valid_non_zero_awg_hpk(raw: &str) -> bool {
+pub(super) fn is_valid_non_zero_awg_hpk(raw: &str) -> bool {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return false;
@@ -99,7 +99,7 @@ fn is_valid_non_zero_awg_hpk(raw: &str) -> bool {
     trimmed.bytes().any(|b| b != b'A' && b != b'=')
 }
 
-fn normalize_awg_jmin_jmax(jmin: u16, jmax: u16) -> (u16, u16) {
+pub(super) fn normalize_awg_jmin_jmax(jmin: u16, jmax: u16) -> (u16, u16) {
     if jmin > 0 && jmax == 0 {
         (jmin, jmin)
     } else if jmin > jmax {
@@ -117,7 +117,7 @@ fn parse_awg_bool(raw: &str) -> Option<bool> {
     }
 }
 
-fn parse_awg_int_or_range(raw: &str) -> Option<Value> {
+pub(super) fn parse_awg_int_or_range(raw: &str) -> Option<Value> {
     let t = raw.trim();
     if t.is_empty() {
         return None;
@@ -1643,7 +1643,7 @@ pub fn diagnose_amnezia_vpn_uri(uri: &str) -> Result<(), &'static str> {
     out
 }
 
-fn parse_amnezia_conf_outbounds(src_id: &str, idx: usize, conf: &str) -> Vec<(String, Value)> {
+pub(super) fn parse_amnezia_conf_outbounds(src_id: &str, idx: usize, conf: &str) -> Vec<(String, Value)> {
     let base_tag = if idx == 0 {
         format!("awgconf-{src_id}")
     } else {
