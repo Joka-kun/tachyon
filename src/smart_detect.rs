@@ -520,6 +520,110 @@ fn collect_exclusion_trs_tokens(data: &RouterStoreData) -> Vec<String> {
     out
 }
 
+fn find_trs_list_paths(data: &RouterStoreData, token: &str) -> Vec<std::path::PathBuf> {
+    let mut dirs = Vec::new();
+    if !data.settings.rulesets_dir.trim().is_empty() {
+        dirs.push(Path::new(data.settings.rulesets_dir.trim()).to_path_buf());
+    }
+    dirs.push(Path::new("/etc/tachyon/rulesets").to_path_buf());
+    dirs.push(Path::new("/tmp/tachyon-rulesets").to_path_buf());
+
+    let mut paths = Vec::new();
+    for dir in dirs {
+        for name in [
+            format!("trs-{token}.trs"),
+            format!("{token}.trs"),
+            format!("community-{token}.trs"),
+        ] {
+            let p = dir.join(name);
+            if p.is_file() && !paths.contains(&p) {
+                paths.push(p);
+            }
+        }
+    }
+    paths
+}
+
+fn trs_file_fingerprint(path: &Path) -> Option<(u64, u32, u64)> {
+    let meta = std::fs::metadata(path).ok()?;
+    let modified = meta.modified().ok()?;
+    let dur = modified
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or(Duration::ZERO);
+    Some((dur.as_secs(), dur.subsec_nanos(), meta.len()))
+}
+
+fn lookup_trs_match_cache(
+    st: &mut SmartDetectRuntimeState,
+    host: &str,
+    path: &Path,
+    file_fp: (u64, u32, u64),
+    matcher_path: &Path,
+    matcher_fp: (u64, u32, u64),
+) -> Option<bool> {
+    let key = (host.to_string(), path.to_path_buf());
+    if let Some(entry) = st.trs_match_cache.get_mut(&key) {
+        let file_unchanged = (entry.mtime_secs, entry.mtime_nanos, entry.file_len) == file_fp;
+        let matcher_unchanged = entry.matcher_path.as_path() == matcher_path
+            && (
+                entry.matcher_mtime_secs,
+                entry.matcher_mtime_nanos,
+                entry.matcher_file_len,
+            ) == matcher_fp;
+        if file_unchanged && matcher_unchanged {
+            st.trs_cache_seq = st.trs_cache_seq.saturating_add(1);
+            entry.last_used_seq = st.trs_cache_seq;
+            return Some(entry.matched);
+        }
+        st.trs_match_cache.remove(&key);
+    }
+    None
+}
+
+fn insert_trs_match_cache_bounded(
+    st: &mut SmartDetectRuntimeState,
+    host: &str,
+    path: &Path,
+    file_fp: (u64, u32, u64),
+    matcher_path: &Path,
+    matcher_fp: (u64, u32, u64),
+    matched: bool,
+) {
+    let key = (host.to_string(), path.to_path_buf());
+    if !st.trs_match_cache.contains_key(&key)
+        && st.trs_match_cache.len() >= MAX_TRS_MATCH_CACHE
+        && let Some(victim) = st
+            .trs_match_cache
+            .iter()
+            .min_by_key(|(_, entry)| entry.last_used_seq)
+            .map(|(key, _)| key.clone())
+    {
+        st.trs_match_cache.remove(&victim);
+    }
+    st.trs_cache_seq = st.trs_cache_seq.saturating_add(1);
+    st.trs_match_cache.insert(
+        key,
+        TrsMatchCacheEntry {
+            mtime_secs: file_fp.0,
+            mtime_nanos: file_fp.1,
+            file_len: file_fp.2,
+            matcher_path: matcher_path.to_path_buf(),
+            matcher_mtime_secs: matcher_fp.0,
+            matcher_mtime_nanos: matcher_fp.1,
+            matcher_file_len: matcher_fp.2,
+            matched,
+            last_used_seq: st.trs_cache_seq,
+        },
+    );
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum TrsExclusionResult {
+    Matched(String),
+    NoMatch,
+    Unavailable(String),
+}
+
 async fn explain_exclusion_trs_match_with_rt(
     matcher_path: &Path,
     host: &str,
