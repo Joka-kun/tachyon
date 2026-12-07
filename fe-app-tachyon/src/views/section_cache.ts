@@ -1,6 +1,5 @@
-'use strict';
-
 // @ts-nocheck
+
 
 function createSectionCacheApi(deps) {
   const {
