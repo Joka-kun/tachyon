@@ -13626,11 +13626,13 @@ config schedule 'Nahui'
             .find(|s| s.id == "srv_lan_proxy")
             .expect("json_inbound server");
         assert!(!srv.open_firewall_port);
-        let (eff_listen, eff_port, eff_proto) = srv.effective_firewall_listen_port_proto();
-        assert_eq!(eff_listen, "192.168.10.1");
-        assert_eq!(eff_port, 8443);
-        assert_eq!(eff_proto, "http");
-        assert!(InboundServer::is_non_wan_listen_addr(&eff_listen));
+        let listeners = srv.effective_firewall_listeners();
+        assert_eq!(listeners.len(), 1);
+        assert_eq!(listeners[0].0, "192.168.10.1");
+        assert_eq!(listeners[0].1, 8443);
+        assert_eq!(listeners[0].2, "http");
+        assert_eq!(listeners[0].3, None);
+        assert!(InboundServer::is_non_wan_listen_addr(&listeners[0].0));
         assert!(InboundServer::is_non_wan_listen_addr("127.0.0.1"));
         assert!(InboundServer::is_non_wan_listen_addr("fd00::1"));
         assert!(!InboundServer::is_non_wan_listen_addr("0.0.0.0"));
