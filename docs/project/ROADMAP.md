@@ -5,7 +5,7 @@ Last updated: 2026-12-07
 ## Current baseline
 
 - Repository: `Joka-kun/tachyon`; active working branch: `product`.
-- Latest product code head: `7b8584b2e8224f67176f5d11fe86e66b6dc1802b` (exact-head CI: run `47811062096`, pending).
+- Latest product code head: `71935a5cfdb54a12731d32dc5446103230cdd370` (exact-head CI: run `47811257111`, in progress).
 - Fork package version remains `2.0.0`. Upstream has published `v2.0.1-rc.13` at `8f16e9a1`; upstream `main` is `da964f5cc6f7c955a70b220df602112c3a6bec2c`. The fork has selected rc.13 compatibility backports; do not bump the package version or merge upstream blindly.
 - Git ancestry against upstream `main`: `product` is 975 commits ahead and 102 behind; merge base `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`. This remains a heavily diverged fork, not a fully synchronized rc.13 release.
 - Branches: `main`, `product`, and `qualification/product-upstream-config-plan-projection-20261206`. Open PRs: **0**. No new branches or PRs were created.
@@ -34,7 +34,7 @@ Last updated: 2026-12-07
 - [x] Remove duplicate Telegram mirror sync after quick fixes, snapshot restore and snapshot import.
 - [x] Correct snapshot-merge test fixtures so the canonical Store and shared JSON mirror use the same three-way-merge baseline.
 - [x] Move ARM64 package qualification into the `product` workflow. The qualification ref no longer triggers CI.
-- [x] Re-audit the exact `product` tree at `7b8584b`: 644 tracked files, 28,868,375 bytes; no obvious temporary, backup or tracked build-output artifacts. No safe file deletion candidate was identified.
+- [x] Re-audit the exact `product` tree at `71935a5`: 644 tracked files, 28,871,523 bytes; no obvious temporary, backup or tracked build-output artifacts. No safe file deletion candidate was identified.
 - [x] Add a complete Selective TProxy target plan shared by nftables and iptables. Missing, unsupported, truncated or over-budget CIDR inputs now select full TProxy instead of silently omitting targets.
 - [x] Reuse one iptables target plan across IPv4, IPv6 and router OUTPUT rules; use effective runtime IPv6 state in config generation.
 - [x] Add regression coverage for unavailable community subnet caches, router-originated traffic and nested remote-subnet conditions (active parent and child fixtures).
@@ -44,14 +44,14 @@ Last updated: 2026-12-07
 - [x] Extend the early-exit probe from 200 ms to 800 ms and add a delayed-exit regression test; this improves startup reliability but adds up to 600 ms to successful start/reload checks (`144fc5c`).
 - [x] Add Smart Detect source/section indexes and a bounded 512-entry LRU for positive and negative TRS matches. Preserve first-enabled duplicate-source semantics and invalidate entries when list/Core fingerprints change (`b5248ad`, `4ff6642`, `d5acdde`).
 - [x] Avoid building the section index on the common Smart Detect fallback path when no explicit target list is configured (`e9b60c8`).
+- [x] Use a direct linear source lookup for one-off Smart Detect eligibility checks; retain the shared index for multi-section operations and test equivalence across duplicate-ID cases (`71935a5`).
 - [x] Keep active push qualification runs alive when newer commits arrive; newer product runs queue instead of cancelling the active run (`d290015`).
 
 ## Current CI qualification
 
-- Current product head: `7b8584b2e8224f67176f5d11fe86e66b6dc1802b`; exact-head workflow [47811062096](https://github.com/Joka-kun/tachyon/actions/runs/47811062096) is pending.
-- The prior run [47810609291](https://github.com/Joka-kun/tachyon/actions/runs/47810609291) targeted `144fc5c7`; ShellCheck/Packager and Frontend passed, but Rust stopped at `cargo fmt --check`. Formatting was corrected in `587c98d7` and `7b8584b2`.
-- Run [47810692407](https://github.com/Joka-kun/tachyon/actions/runs/47810692407) targeted `587c98d7`, not the current head; it cannot qualify `7b8584b`.
-- Full/Light tests, Clippy, musl cross-compilation and ARM64 package qualification remain unconfirmed for the current head.
+- Current product head: `71935a5cfdb54a12731d32dc5446103230cdd370`; exact-head workflow [47811257111](https://github.com/Joka-kun/tachyon/actions/runs/47811257111) is in progress.
+- ShellCheck/Packager passed. Frontend/locale sync is running; Rust Full/Light checks, Clippy, musl cross-compilation and ARM64 package qualification are not yet confirmed for this head.
+- Earlier runs targeted preceding commits and do not qualify the current exact source head.
 - Do not claim full package qualification until a successful workflow completes on the exact final tree.
 
 ## P0 — Correctness and upstream audit
@@ -71,7 +71,7 @@ Last updated: 2026-12-07
 - [x] Remove duplicate JSON/UCI mirror writes after Telegram quick fixes and snapshot operations.
 - [x] Keep Telegram Store commits and UCI mirror publication on one serialized path.
 - [ ] Benchmark throughput, latency, CPU, peak RSS and allocation counts on the same OpenWRT hardware and configuration before claiming runtime speedups.
-- [x] Add indexed Smart Detect eligibility lookups, bounded TRS-result caching and a cheaper no-explicit-target fallback with regression coverage. Structural improvements are in place; benchmark the hot path before claiming numeric gains.
+- [x] Add indexed Smart Detect eligibility lookups, bounded TRS-result caching, a cheaper no-explicit-target fallback and allocation-free one-off eligibility checks with regression coverage. Structural improvements are in place; benchmark the hot path before claiming numeric gains.
 - [ ] Profile subscription hot paths before porting larger upstream cache changes.
 - [ ] Measure lock wait/hold times before changing transaction lock scopes or replacing versioned full-Store mutation candidates.
 
