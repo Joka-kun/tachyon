@@ -2880,24 +2880,14 @@ mod tests {
         assert_eq!(spawn_count(), 1);
 
         assert_eq!(
-            explain_exclusion_trs_match_with_rt(
-                &mock_bin,
-                "other.example",
-                &data_snap,
-                &rt_lock,
-            )
-            .await,
+            explain_exclusion_trs_match_with_rt(&mock_bin, "other.example", &data_snap, &rt_lock,)
+                .await,
             TrsExclusionResult::NoMatch
         );
         assert_eq!(spawn_count(), 2);
         assert_eq!(
-            explain_exclusion_trs_match_with_rt(
-                &mock_bin,
-                "other.example",
-                &data_snap,
-                &rt_lock,
-            )
-            .await,
+            explain_exclusion_trs_match_with_rt(&mock_bin, "other.example", &data_snap, &rt_lock,)
+                .await,
             TrsExclusionResult::NoMatch
         );
         assert_eq!(spawn_count(), 2);
@@ -2905,13 +2895,8 @@ mod tests {
         // A length change invalidates both positive/negative results for the changed list.
         std::fs::write(&trs_path, "ru-bank.example\nother.example\n").unwrap();
         assert_eq!(
-            explain_exclusion_trs_match_with_rt(
-                &mock_bin,
-                "other.example",
-                &data_snap,
-                &rt_lock,
-            )
-            .await,
+            explain_exclusion_trs_match_with_rt(&mock_bin, "other.example", &data_snap, &rt_lock,)
+                .await,
             TrsExclusionResult::Matched("excluded_trs:russia_outside".to_string())
         );
         assert_eq!(spawn_count(), 3);

@@ -6208,8 +6208,7 @@ impl CoreManager {
         let mut attempted_ids = Vec::new();
 
         if let Some(mut candidate) = candidate {
-            attempted_ids =
-                apply_subscription_refresh_commit_updates(&mut candidate, updates);
+            attempted_ids = apply_subscription_refresh_commit_updates(&mut candidate, updates);
             if let Err(e) = crate::ubus_bridge::commit_store_boxed_and_sync(
                 &self.state,
                 candidate,
@@ -8934,7 +8933,8 @@ fn plan_subscription_memory_only_updates<'a>(
                     || (current.sub_upload_bytes == original.sub_upload_bytes
                         && current.sub_upload_bytes != update.result.updated_src.sub_upload_bytes)
                     || (current.sub_download_bytes == original.sub_download_bytes
-                        && current.sub_download_bytes != update.result.updated_src.sub_download_bytes)
+                        && current.sub_download_bytes
+                            != update.result.updated_src.sub_download_bytes)
                     || (current.sub_preferred_user_agent == original.sub_preferred_user_agent
                         && current.sub_preferred_user_agent
                             != update.result.updated_src.sub_preferred_user_agent)
@@ -9102,9 +9102,7 @@ fn build_subscription_refresh_commit_plan(
         } else if has_nodes {
             result.last_fetch_err.clone().unwrap_or_else(|| {
                 if issue_total > 0 {
-                    format!(
-                        "Подписка обновлена с пропуском {issue_total} проблемных записей"
-                    )
+                    format!("Подписка обновлена с пропуском {issue_total} проблемных записей")
                 } else {
                     String::new()
                 }
@@ -13900,4 +13898,3 @@ mod subscription_lkg_guard_tests {
         assert!(!empty_plan.core_reload_needed);
     }
 }
-
