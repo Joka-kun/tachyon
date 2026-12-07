@@ -5,7 +5,7 @@ Last updated: 2026-12-07
 ## Current baseline
 
 - Repository: `Joka-kun/tachyon`; active working branch: `product`.
-- Latest source baseline: `c40491fbf0ca2f665c20105e8f061840168aeaf1`. Retains the qualified parser consolidation and borrowed JSON subscription normalization. Port-range parsing now consumes borrowed strings, and the URLTest membership index borrows both member tags and group labels from the original JSON rather than allocating strings for each membership. Regression tests cover explicit-port precedence, malformed ranges, last-group label precedence and hidden-node metadata. Exact-source CI [47875606407](https://github.com/Joka-kun/tachyon/actions/runs/47875606407) status at review: pending. The preceding fully qualified baseline `69d20a4` passed [47866956965](https://github.com/Joka-kun/tachyon/actions/runs/47866956965). No runtime performance percentages are established.
+- Latest source baseline: `a905f0141332ae578c0bf476f5d3b71f609bc3fd`. Retains the qualified parser consolidation, borrowed JSON subscription normalization, borrowed port ranges and URLTest labels. Subscription wrapper and FPTN dispatch compare only the ASCII prefix instead of lowercasing the entire input; the Base64 fallback borrows its original candidate and no longer allocates a candidate vector. The existing owned wrapper return API and percent-decoding order are preserved. Added regression coverage for mixed-case schemes, UTF-8 boundaries and case-sensitive payloads. Exact-source CI [47875834481](https://github.com/Joka-kun/tachyon/actions/runs/47875834481) was pending at review. The previous fully qualified source `69d20a4` passed [47866956965](https://github.com/Joka-kun/tachyon/actions/runs/47866956965). Runtime speedup is unmeasured.
 - Fork package version remains `2.0.0`. The latest reviewed upstream baseline is `v2.0.1-rc.15` at `57f3d38ac021db2b8a62de2cfe7f79d35ce66950`, the current upstream default branch `main` (no upstream `2.0` branch). Selected RC14 stack-safety and OpenVPN UCI-import changes are backported; do not bump the package version or merge upstream blindly.
 - Git ancestry against upstream `main`: `product` is 1042 commits ahead and 104 behind; merge base `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`. These are graph counts, not a recommendation to merge; only selectively backport relevant fixes.
 - Branches: `main`, `product`, and `qualification/product-upstream-config-plan-projection-20261206`. Open PRs: **0**. No new branches or PRs were created.
@@ -63,9 +63,11 @@ Last updated: 2026-12-07
 - [x] Extract the LuCI login/shell, translation cache and static-asset resolver block (1,200 lines) from `src/ubus_bridge.rs` into `src/ubus_bridge/ui.rs`; preserve the existing public re-export surface and keep UBUS dispatch/transaction logic in the parent module (`e139934`).
 - [x] Re-audit the exact `product` tree at `69d20a4`: 652 tracked blobs, 28,921,181 bytes, 0 duplicate blob groups, no suspicious temporary/backup/old/scratch paths and no tracked build-output directories; no safe deletion candidates were found.
 
+- [x] Re-audit the source tree at `a905f01`: 652 tracked blobs, 28,927,135 bytes, zero identical blob groups or suspicious temporary/build-output paths. No files proven unused; no file deletion.
+
 ## Current CI qualification
 
-- Current product source commit: `8bc8b90adb3814439e15b489d04194ff6591c643`; exact-source workflow [47875481266](https://github.com/Joka-kun/tachyon/actions/runs/47875481266) is running. Its results are not yet established.
+- Current product source commit: `a905f0141332ae578c0bf476f5d3b71f609bc3fd`; exact-source workflow [47875834481](https://github.com/Joka-kun/tachyon/actions/runs/47875834481) was pending at review. Do not treat the latest source as qualified until that workflow succeeds.
 - The previous source baseline `69d20a4` passed all four workflow jobs: ShellCheck and Packager Check, Frontend CI and Locale Sync, Rust Check/Test/Pure-Rust Audit, and Product ARM64 package qualification. The preceding `c20cce9` workflow also succeeded.
 - The Amnezia module boundary and feature-gated Base64 imports were corrected and qualified on those previous source baselines.
 - The CI workflow rebases generated frontend commits onto the latest `product` branch, refuses conflicts and retries fast-forward publication without force-push.

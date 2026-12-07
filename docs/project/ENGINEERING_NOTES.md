@@ -348,3 +348,9 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - Chain `outbounds` before `endpoints` and enumerate once across the combined iterator. This preserves the existing fallback tags (`type-N`) and URLTest references to endpoints.
 - Each retained outbound is still cloned once into `clean_val` because sanitization mutates the owned JSON result; only the redundant intermediate deep clone is removed.
 - This is a structural allocation reduction only. Do not claim a runtime percentage; measure same-device allocations, peak RSS, CPU and p50/p95 before making throughput claims.
+
+## Subscription prefix and Base64 input allocations — 2026-12-07
+
+- Use bounded ASCII-insensitive comparisons for wrapper schemes and FPTN dispatch instead of lowercasing the entire subscription. Use `str::get` to reject non-boundary UTF-8 slices safely. Preserve the existing case-sensitive payload and wrapper suffix rules.
+- The original Base64 candidate is borrowed; the optional percent-decoded candidate is still owned and tried second. Keep recursion depth and decode order unchanged. The existing `unwrap_subscription_entry` owned-string API is unchanged.
+- Regression coverage checks mixed-case wrapper schemes, UTF-8 boundary handling and preservation of payload case. Existing percent/Base64/BOM tests remain. This is a source-level allocation reduction, not a measured runtime improvement.
