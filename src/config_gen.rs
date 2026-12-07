@@ -8277,6 +8277,7 @@ fn is_specific_country_group(label: &str) -> bool {
     !lc.contains("auto") && !label.to_lowercase().contains("автовыбор")
 }
 
+#[cfg(test)]
 fn build_filtered_source_nodes(src: &OutboundSource) -> Vec<(String, Value, bool)> {
     build_filtered_source_nodes_from_nodes(src, src.cached_nodes.clone())
 }
