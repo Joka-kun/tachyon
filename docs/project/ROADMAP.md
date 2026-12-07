@@ -5,9 +5,9 @@ Last updated: 2026-12-07
 ## Current baseline
 
 - Repository: `Joka-kun/tachyon`; active working branch: `product`.
-- Latest product code head: `71935a5cfdb54a12731d32dc5446103230cdd370` (exact-head CI: run `47811257111`, in progress).
+- Latest product code head: `d5bf2cc5aa863819a4e5e1d7fbf5a7703980c02d` (exact-head CI: run `47811709795`, pending).
 - Fork package version remains `2.0.0`. Upstream has published `v2.0.1-rc.13` at `8f16e9a1`; upstream `main` is `da964f5cc6f7c955a70b220df602112c3a6bec2c`. The fork has selected rc.13 compatibility backports; do not bump the package version or merge upstream blindly.
-- Git ancestry against upstream `main`: `product` is 975 commits ahead and 102 behind; merge base `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`. This remains a heavily diverged fork, not a fully synchronized rc.13 release.
+- The fork remains heavily diverged from upstream `main`; re-evaluate ancestry against rc.13 before any synchronization or merge. Do not treat the fork as a fully synchronized upstream release.
 - Branches: `main`, `product`, and `qualification/product-upstream-config-plan-projection-20261206`. Open PRs: **0**. No new branches or PRs were created.
 - ARM64 package qualification has been moved from the qualification ref to `product` in CI. The old qualification ref is inert; its two ancestry-unique commits (config-plan startup projection and formatting) are content-equivalent in `product`. The available GitHub integration has no branch-delete operation, so the ref remains untouched rather than being replaced with another branch.
 - `main` remains the default branch and is retained.
@@ -34,7 +34,7 @@ Last updated: 2026-12-07
 - [x] Remove duplicate Telegram mirror sync after quick fixes, snapshot restore and snapshot import.
 - [x] Correct snapshot-merge test fixtures so the canonical Store and shared JSON mirror use the same three-way-merge baseline.
 - [x] Move ARM64 package qualification into the `product` workflow. The qualification ref no longer triggers CI.
-- [x] Re-audit the exact `product` tree at `71935a5`: 644 tracked files, 28,871,523 bytes; no obvious temporary, backup or tracked build-output artifacts. No safe file deletion candidate was identified.
+- [x] Re-audit the exact `product` tree at `d5bf2cc`: 644 tracked files, 28,875,219 bytes; no temporary/backup files or tracked build-output directories. No safe file deletion candidate was identified.
 - [x] Add a complete Selective TProxy target plan shared by nftables and iptables. Missing, unsupported, truncated or over-budget CIDR inputs now select full TProxy instead of silently omitting targets.
 - [x] Reuse one iptables target plan across IPv4, IPv6 and router OUTPUT rules; use effective runtime IPv6 state in config generation.
 - [x] Add regression coverage for unavailable community subnet caches, router-originated traffic and nested remote-subnet conditions (active parent and child fixtures).
@@ -44,14 +44,16 @@ Last updated: 2026-12-07
 - [x] Extend the early-exit probe from 200 ms to 800 ms and add a delayed-exit regression test; this improves startup reliability but adds up to 600 ms to successful start/reload checks (`144fc5c`).
 - [x] Add Smart Detect source/section indexes and a bounded 512-entry LRU for positive and negative TRS matches. Preserve first-enabled duplicate-source semantics and invalidate entries when list/Core fingerprints change (`b5248ad`, `4ff6642`, `d5acdde`).
 - [x] Avoid building the section index on the common Smart Detect fallback path when no explicit target list is configured (`e9b60c8`).
-- [x] Use a direct linear source lookup for one-off Smart Detect eligibility checks; retain the shared index for multi-section operations and test equivalence across duplicate-ID cases (`71935a5`).
+- [x] Use direct linear source lookup for one-off Smart Detect eligibility checks; retain the shared index for multi-section operations and test equivalence across duplicate-ID cases (`71935a5`).
+- [x] Skip building the source index when Smart Detect has one explicit target; use the one-off lookup first and build the shared index only for ordered multi-target/fallback resolution (`bcd86eb`).
 - [x] Keep active push qualification runs alive when newer commits arrive; newer product runs queue instead of cancelling the active run (`d290015`).
 
 ## Current CI qualification
 
-- Current product head: `71935a5cfdb54a12731d32dc5446103230cdd370`; exact-head workflow [47811257111](https://github.com/Joka-kun/tachyon/actions/runs/47811257111) is in progress.
-- ShellCheck/Packager passed. Frontend/locale sync is running; Rust Full/Light checks, Clippy, musl cross-compilation and ARM64 package qualification are not yet confirmed for this head.
-- Earlier runs targeted preceding commits and do not qualify the current exact source head.
+- Current product head: `d5bf2cc5aa863819a4e5e1d7fbf5a7703980c02d`; exact-head workflow [47811709795](https://github.com/Joka-kun/tachyon/actions/runs/47811709795) is pending behind the previous product run.
+- The prior exact-code run [47811257111](https://github.com/Joka-kun/tachyon/actions/runs/47811257111) passed ShellCheck/Packager and Frontend/locale sync, then stopped at `cargo fmt --check` on one formatting-only closure hunk in Smart Detect. The formatter correction is included in `d5bf2cc`.
+- The Node 24 GitHub Actions refresh is in workflow [47811408079](https://github.com/Joka-kun/tachyon/actions/runs/47811408079); its run is on the preceding workflow-only commit `31d0f8b`.
+- Full/Light tests, Clippy, musl cross-compilation and ARM64 package qualification are not yet confirmed on the current source head.
 - Do not claim full package qualification until a successful workflow completes on the exact final tree.
 
 ## P0 — Correctness and upstream audit
@@ -77,7 +79,7 @@ Last updated: 2026-12-07
 
 ## P2 — Hygiene and branch consolidation
 
-- [x] Scan the exact `product` tree at `7b8584b` for temporary/backup files and tracked build artifacts; none were found.
+- [x] Scan the exact `product` tree at `d5bf2cc` for temporary/backup files and tracked build artifacts; none were found.
 - [x] Verify there are no open PRs.
 - [x] Consolidate ARM64 qualification onto `product`; the old qualification ref is inert and has no CI dependency.
 - [x] Run the exact-tree deletion gate across source, generators, scripts, packaging, CI, docs, tests and downstream consumers. No safe orphan was identified; no tracked file was deleted.
