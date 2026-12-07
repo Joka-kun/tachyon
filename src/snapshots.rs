@@ -3267,11 +3267,17 @@ mod tests {
                 assert_eq!(response.get("success").and_then(Value::as_bool), Some(true));
                 let merged_store = state.data.read().await;
                 assert!(
-                    merged_store.sections.iter().any(|section| section.id == "Existing"),
+                    merged_store
+                        .sections
+                        .iter()
+                        .any(|section| section.id == "Existing"),
                     "merge must retain the target Store section"
                 );
                 assert!(
-                    merged_store.sections.iter().any(|section| section.id == "Gaming"),
+                    merged_store
+                        .sections
+                        .iter()
+                        .any(|section| section.id == "Gaming"),
                     "merge must import the source Store section"
                 );
                 drop(merged_store);
