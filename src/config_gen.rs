@@ -4261,7 +4261,7 @@ fn resolve_device_targets_with_tables(
     leases_content: &str,
 ) -> Vec<String> {
     let has_mac = items.iter().any(|s| crate::store::is_mac_address(s));
-    let mut mac_to_ips: HashMap<String, Vec<String>> = HashMap::new();
+    let mut mac_to_ips: HashMap<String, HashSet<String>> = HashMap::new();
     if has_mac {
         for line in arp_content.lines().skip(1) {
             let cols: Vec<&str> = line.split_whitespace().collect();
@@ -4273,10 +4273,7 @@ fn resolve_device_targets_with_tables(
             {
                 let mac = cols[3].to_ascii_lowercase();
                 let cidr = format!("{v4}/32");
-                let entry = mac_to_ips.entry(mac).or_default();
-                if !entry.contains(&cidr) {
-                    entry.push(cidr);
-                }
+                mac_to_ips.entry(mac).or_default().insert(cidr);
             }
         }
         for line in leases_content.lines() {
@@ -4287,33 +4284,24 @@ fn resolve_device_targets_with_tables(
             {
                 let mac = cols[1].to_ascii_lowercase();
                 let cidr = format!("{v4}/32");
-                let entry = mac_to_ips.entry(mac).or_default();
-                if !entry.contains(&cidr) {
-                    entry.push(cidr);
-                }
+                mac_to_ips.entry(mac).or_default().insert(cidr);
             }
         }
     }
 
-    let mut out = Vec::new();
+    let mut out = HashSet::with_capacity(items.len());
     for raw in items {
         let tok = raw.trim();
         if crate::store::is_mac_address(tok) {
             if let Some(ips) = mac_to_ips.get(&tok.to_ascii_lowercase()) {
-                for cidr in ips {
-                    if !out.contains(cidr) {
-                        out.push(cidr.clone());
-                    }
-                }
+                out.extend(ips.iter().cloned());
             }
-        } else if let Some(cidr) = parse_valid_cidr_token(tok)
-            && !out.contains(&cidr)
-        {
-            out.push(cidr);
+        } else if let Some(cidr) = parse_valid_cidr_token(tok) {
+            out.insert(cidr);
         }
     }
+    let mut out: Vec<String> = out.into_iter().collect();
     out.sort();
-    out.dedup();
     out
 }
 
@@ -18722,14 +18710,16 @@ config timeserver 'ntp'
     #[test]
     fn test_resolve_device_targets_with_arp_and_dhcp_tables() {
         let arp = "IP address       HW type     Flags       HW address            Mask     Device\n\
-                   192.168.1.205    0x1         0x2         3e:83:67:22:fe:65     *        br-lan\n";
-        let leases = "1700000000 aa:bb:cc:dd:ee:02 192.168.1.206 phone *\n";
+                   192.168.1.205    0x1         0x2         3e:83:67:22:fe:65     *        br-lan\n                   192.168.1.205    0x1         0x2         3e:83:67:22:fe:65     *        br-lan\n";
+        let leases = "1700000000 aa:bb:cc:dd:ee:02 192.168.1.206 phone *\n1700000001 aa:bb:cc:dd:ee:02 192.168.1.206 phone *\n";
         let resolved = resolve_device_targets_with_tables(
             &[
                 "3E:83:67:22:FE:65".to_string(),
                 "aa:bb:cc:dd:ee:02".to_string(),
                 "192.168.1.50".to_string(),
                 "ff:ff:ff:ff:ff:ff".to_string(),
+                "3e:83:67:22:fe:65".to_string(),
+                "192.168.1.50".to_string(),
             ],
             arp,
             leases,
