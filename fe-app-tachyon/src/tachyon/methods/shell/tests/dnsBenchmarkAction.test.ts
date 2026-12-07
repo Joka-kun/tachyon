@@ -194,7 +194,7 @@ describe('TachyonShellMethods DNS Benchmark Actions', () => {
         stderr: '',
         code: 0,
       });
-  
+
       const res = await TachyonShellMethods.applyDnsBenchmark(recommendation);
       expect(res.success).toBe(true);
       expect(mocks.executeShellCommand).toHaveBeenCalledWith(
