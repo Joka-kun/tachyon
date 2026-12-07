@@ -787,10 +787,7 @@ async fn commit_and_sync(
     state: &Arc<AppState>,
     candidate: RouterStoreData,
 ) -> anyhow::Result<transaction::ConfigPlanReport> {
-    let _uci_guard = ubus_bridge::lock_uci_transaction().await;
-    let plan = transaction::commit_transaction(state, candidate).await?;
-    ubus_bridge::sync_app_state_to_json_and_cache_uci_locked(state).await;
-    Ok(plan)
+    ubus_bridge::commit_store_boxed_and_sync(state, Box::new(candidate), "save").await
 }
 
 async fn commit_and_sync_replacement(

@@ -1283,6 +1283,7 @@ pub async fn snapshot_restore(
         sections,
     )
     .await?;
+    crate::ubus_bridge::sync_app_state_to_json_and_cache_uci_locked(state).await;
     drop(uci_guard);
     restore_certs(state, &prof.certs);
     Ok(prof)
@@ -2007,6 +2008,7 @@ pub async fn snapshot_import(
             }));
         }
 
+        crate::ubus_bridge::sync_app_state_to_json_and_cache_uci_locked(state).await;
         drop(uci_guard);
         restore_certs(state, &prof.certs);
         return ImportOutcome::AppliedState {
@@ -2136,6 +2138,7 @@ pub async fn reset_settings_to_defaults(state: &std::sync::Arc<AppState>) -> any
         default_sections,
     )
     .await?;
+    crate::ubus_bridge::sync_app_state_to_json_and_cache_uci_locked(state).await;
     drop(uci_guard);
 
     let resp = json!({
@@ -2634,7 +2637,9 @@ pub async fn import_client_transfer_ticket(
         }
     };
 
-    let mut next_store = state.data.read().await.clone();
+    let uci_guard = crate::ubus_bridge::lock_uci_transaction().await;
+    let (mut next_store, mirror_seed) =
+        crate::ubus_bridge::capture_store_and_seed_uci_locked(state, false).await;
     let mut added_subs = 0usize;
     let mut added_nodes = 0usize;
 
@@ -2726,8 +2731,13 @@ pub async fn import_client_transfer_ticket(
         }
     }
 
-    if let Err(e) =
-        transaction::commit_transaction_with_source(state, next_store, "ticket_import").await
+    if let Err(e) = transaction::commit_transaction_with_source_and_mirror_seed(
+        state,
+        next_store,
+        "ticket_import",
+        mirror_seed,
+    )
+    .await
     {
         return ImportOutcome::ResponseOnly(json!({
             "success": false,
@@ -2735,6 +2745,8 @@ pub async fn import_client_transfer_ticket(
         }));
     }
 
+    crate::ubus_bridge::sync_app_state_to_json_and_cache_uci_locked(state).await;
+    drop(uci_guard);
     ImportOutcome::AppliedState {
         response: json!({
             "success": true,

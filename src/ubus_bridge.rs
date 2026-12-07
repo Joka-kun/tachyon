@@ -92,6 +92,39 @@ pub(crate) async fn lock_uci_transaction() -> tokio::sync::MutexGuard<'static, (
     uci_mutex().lock().await
 }
 
+/// Commit a versioned Store candidate and publish its JSON/UCI mirror under one UCI gate.
+/// The gate is released before callers perform Core reloads or other runtime work.
+pub(crate) async fn commit_store_boxed_and_sync(
+    state: &Arc<AppState>,
+    candidate: Box<crate::store::RouterStoreData>,
+    source: &str,
+) -> anyhow::Result<crate::transaction::ConfigPlanReport> {
+    let _uci_guard = lock_uci_transaction().await;
+    let plan = transaction::commit_transaction_boxed(state, candidate, source).await?;
+    sync_app_state_to_json_and_cache_uci_locked(state).await;
+    Ok(plan)
+}
+
+/// Commit an external replacement against its previously captured revision, then publish
+/// the JSON/UCI mirror before releasing the UCI gate.
+pub(crate) async fn commit_store_replacement_and_sync(
+    state: &Arc<AppState>,
+    candidate: Box<crate::store::RouterStoreData>,
+    expected_revision: u64,
+    source: &str,
+) -> anyhow::Result<crate::transaction::ConfigPlanReport> {
+    let _uci_guard = lock_uci_transaction().await;
+    let plan = transaction::commit_transaction_boxed_replacement(
+        state,
+        candidate,
+        expected_revision,
+        source,
+    )
+    .await?;
+    sync_app_state_to_json_and_cache_uci_locked(state).await;
+    Ok(plan)
+}
+
 #[cfg(test)]
 pub(crate) fn test_uci_snapshot_lock() -> &'static Arc<tokio::sync::Mutex<()>> {
     static TEST_UCI_SNAPSHOT_LOCK: OnceLock<Arc<tokio::sync::Mutex<()>>> = OnceLock::new();
@@ -11133,7 +11166,6 @@ async fn execute_cli_store_independent_routes_state_methods(
             let file_arg = rest.first().map(String::as_str).unwrap_or("");
             match Box::pin(crate::snapshots::snapshot_restore(state, file_arg)).await {
                 Ok(prof) => {
-                    sync_app_state_to_json_and_cache(state).await;
                     let _ = Box::pin(core.apply_or_reload()).await;
                     state.live.write().await.push_event(
                         "info",
@@ -11181,7 +11213,6 @@ async fn execute_cli_store_independent_routes_state_methods(
             {
                 crate::snapshots::ImportOutcome::ResponseOnly(v) => v,
                 crate::snapshots::ImportOutcome::AppliedState { response } => {
-                    sync_app_state_to_json_and_cache(state).await;
                     let _ = Box::pin(core.apply_or_reload()).await;
                     state.live.write().await.push_event(
                         "info",
@@ -11195,7 +11226,6 @@ async fn execute_cli_store_independent_routes_state_methods(
         "reset_settings" => {
             match Box::pin(crate::snapshots::reset_settings_to_defaults(state)).await {
                 Ok(resp) => {
-                    sync_app_state_to_json_and_cache(state).await;
                     let _ = Box::pin(core.apply_or_reload()).await;
                     state.live.write().await.push_event(
                         "warn",
@@ -11213,9 +11243,9 @@ async fn execute_cli_store_independent_routes_state_methods(
         "known_good_restore" => {
             let base_revision = state.data.revision();
             if let Ok(restored) = transaction::load_known_good(&state.lkg_path) {
-                if let Err(e) = transaction::commit_transaction_replacement(
+                if let Err(e) = commit_store_replacement_and_sync(
                     state,
-                    restored,
+                    Box::new(restored),
                     base_revision,
                     "rollback",
                 )
@@ -11223,7 +11253,6 @@ async fn execute_cli_store_independent_routes_state_methods(
                 {
                     json!({ "success": false, "ok": false, "error": format!("{e:#}") })
                 } else {
-                    sync_app_state_to_json_and_cache(state).await;
                     let _ = Box::pin(core.apply_or_reload()).await;
                     json!({ "success": true, "ok": true })
                 }
@@ -12230,7 +12259,7 @@ async fn commit_client_bypass_edit(
     } else {
         false
     };
-    transaction::commit_transaction_boxed(state, cand, "save").await?;
+    commit_store_boxed_and_sync(state, cand, "client_bypass").await?;
     Ok(bypassed)
 }
 
@@ -12248,7 +12277,6 @@ async fn execute_cli_client_bypass(
             "error": format!("{e:#}")
         }),
         Ok(bypassed) => {
-            sync_app_state_to_json_and_cache(state).await;
             let core_c = Arc::clone(core);
             tokio::spawn(async move {
                 let _ = Box::pin(core_c.apply_or_reload()).await;
@@ -13429,20 +13457,14 @@ async fn handle_config_import(
             });
         }
     };
-    if let Err(e) = transaction::commit_transaction_boxed_replacement(
-        state,
-        candidate,
-        base_revision,
-        "config_import",
-    )
-    .await
+    if let Err(e) =
+        commit_store_replacement_and_sync(state, candidate, base_revision, "config_import").await
     {
         return json!({
             "success": false,
             "error": format!("{e:#}"),
         });
     }
-    sync_app_state_to_json_and_cache(state).await;
     let mut applied = false;
     if !core.is_manually_stopped() {
         if let Err(e) = Box::pin(core.apply_or_reload()).await {
@@ -15408,7 +15430,6 @@ async fn execute_cli_part_dns_fuzzer(
             {
                 crate::snapshots::ImportOutcome::ResponseOnly(v) => v,
                 crate::snapshots::ImportOutcome::AppliedState { response } => {
-                    sync_app_state_to_json_and_cache(state).await;
                     let _ = Box::pin(core.apply_or_reload()).await;
                     state.live.write().await.push_event(
                         "info",
@@ -15722,7 +15743,7 @@ async fn commit_telegram_cli_edit(
     if let Some(value) = enabled {
         candidate.telegram.enabled = value;
     }
-    transaction::commit_transaction_boxed(state, candidate, "save").await?;
+    commit_store_boxed_and_sync(state, candidate, "telegram_settings").await?;
     Ok(true)
 }
 
@@ -15930,7 +15951,6 @@ async fn execute_cli_part_routes_state(
                         match Box::pin(commit_telegram_cli_edit(state, Some(lang), None)).await {
                             Ok(changed) => {
                                 if changed {
-                                    sync_app_state_to_json_and_cache(state).await;
                                     crate::tg_bot::notify_bot_wakeup();
                                 }
                                 json!({"success": true, "ok": true, "language": lang})
@@ -15945,10 +15965,7 @@ async fn execute_cli_part_routes_state(
                     "telegram_start" | "telegram_stop" => {
                         let target = tg_action == "telegram_start";
                         match Box::pin(commit_telegram_cli_edit(state, None, Some(target))).await {
-                            Ok(changed) => {
-                                if changed {
-                                    sync_app_state_to_json_and_cache(state).await;
-                                }
+                            Ok(_changed) => {
                                 crate::tg_bot::set_runtime_override(Some(target));
                                 crate::tg_bot::notify_bot_wakeup();
                                 let current = state.data.read().await;

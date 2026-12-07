@@ -6049,7 +6049,12 @@ impl CoreManager {
                 attempted_ids.push(id);
             }
             if let Err(e) =
-                transaction::commit_transaction_boxed(&self.state, candidate, "subscription").await
+                crate::ubus_bridge::commit_store_boxed_and_sync(
+                    &self.state,
+                    candidate,
+                    "subscription",
+                )
+                .await
             {
                 self.state.live.write().await.push_event(
                     "warn",
@@ -6058,7 +6063,6 @@ impl CoreManager {
                 );
                 return Err(e);
             }
-            crate::ubus_bridge::sync_app_state_to_json_and_cache(&self.state).await;
             if core_reload_needed
                 && !self.is_manually_stopped()
                 && let Err(err) = boxed_fut(|| self.apply_or_reload()).await
@@ -6211,7 +6215,12 @@ impl CoreManager {
             sec.active_selected_tag = node_tag.to_string();
             sec.balancer_refs.clone()
         };
-        transaction::commit_transaction(&self.state, candidate).await?;
+        crate::ubus_bridge::commit_store_boxed_and_sync(
+            &self.state,
+            Box::new(candidate),
+            "selector",
+        )
+        .await?;
 
         let proxies_resp = self.clash_request("GET", "/proxies", None).await.ok();
         let selector_names =
@@ -6806,7 +6815,12 @@ impl CoreManager {
         } else {
             candidate.outbound_sources.push(warp_src);
         }
-        transaction::commit_transaction(&self.state, candidate).await?;
+        crate::ubus_bridge::commit_store_boxed_and_sync(
+            &self.state,
+            Box::new(candidate),
+            "warp",
+        )
+        .await?;
         self.apply_or_reload().await?;
 
         Ok(prov.payload)
@@ -6829,7 +6843,12 @@ impl CoreManager {
             });
         entry.limit_up_bps = limit_up_bps;
         entry.limit_down_bps = limit_down_bps;
-        transaction::commit_transaction(&self.state, candidate).await?;
+        crate::ubus_bridge::commit_store_boxed_and_sync(
+            &self.state,
+            Box::new(candidate),
+            "device_rate_limit",
+        )
+        .await?;
 
         let payload = json!({
             "ip": ip,
@@ -7431,7 +7450,12 @@ impl CoreManager {
                     _ => !candidate.settings.torrserver_direct_enabled,
                 };
                 let new_state = candidate.settings.torrserver_direct_enabled;
-                if let Err(error) = transaction::commit_transaction(&self.state, candidate).await {
+                if let Err(error) = crate::ubus_bridge::commit_store_boxed_and_sync(
+                    &self.state,
+                    Box::new(candidate),
+                    "component_action",
+                )
+                .await {
                     json!({
                         "ok": false,
                         "component": component,
@@ -7476,7 +7500,12 @@ impl CoreManager {
                     .join("tachyon-core")
                     .to_string_lossy()
                     .into_owned();
-                if let Err(error) = transaction::commit_transaction(&self.state, candidate).await {
+                if let Err(error) = crate::ubus_bridge::commit_store_boxed_and_sync(
+                    &self.state,
+                    Box::new(candidate),
+                    "component_action",
+                )
+                .await {
                     json!({
                         "ok": false,
                         "component": component,
@@ -7623,9 +7652,9 @@ impl CoreManager {
                     let base_revision = self.state.data.revision();
                     match transaction::load_known_good(&self.state.lkg_path) {
                         Ok(restored) => {
-                            let commit_result = transaction::commit_transaction_replacement(
+                            let commit_result = crate::ubus_bridge::commit_store_replacement_and_sync(
                                 &self.state,
-                                restored,
+                                Box::new(restored),
                                 base_revision,
                                 "rollback",
                             )

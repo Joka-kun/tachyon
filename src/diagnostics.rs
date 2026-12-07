@@ -3500,7 +3500,7 @@ async fn rollback_snapshot_boxed(
     core: &Arc<CoreManager>,
     prev: Box<RouterStoreData>,
 ) -> bool {
-    if Box::pin(transaction::commit_transaction(state, *prev))
+    if crate::ubus_bridge::commit_store_boxed_and_sync(state, prev, "quick_fix_rollback")
         .await
         .is_ok()
     {
@@ -3519,9 +3519,9 @@ async fn commit_and_reload_boxed(
 ) -> anyhow::Result<()> {
     let mut candidate = Box::new(state.data.read().await.clone());
     mutate(&mut candidate);
-    Box::pin(transaction::commit_transaction(state, *candidate)).await?;
+    crate::ubus_bridge::commit_store_boxed_and_sync(state, candidate, "quick_fix").await?;
     if reload {
-        let _ = Box::pin(core.apply_or_reload()).await;
+        Box::pin(core.apply_or_reload()).await?;
     }
     Ok(())
 }
@@ -3999,14 +3999,14 @@ async fn apply_quick_fix_single(
         "rollback_known_good" | "fix_uci_config" | "restore_lkg" => {
             let base_revision = state.data.revision();
             let lkg = Box::new(transaction::load_known_good(&state.lkg_path)?);
-            transaction::commit_transaction_boxed_replacement(
+            crate::ubus_bridge::commit_store_replacement_and_sync(
                 state,
                 lkg,
                 base_revision,
                 "rollback",
             )
             .await?;
-            let _ = qf_core_reload(core).await;
+            qf_core_reload(core).await?;
             Ok("Выполнен откат к снимку Last Known Good".to_string())
         }
         "upgrade_core" => {
