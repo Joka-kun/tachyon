@@ -4,7 +4,6 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::{Map, Value, json};
 
-use crate::store::ParsedProxyNode;
 use super::{
     append_mieru_port_specs, assign_unique_node_tag, build_mieru_parsed_node,
     build_xhttp_transport, detect_country_code, extract_amnezia_vpn_nodes_inner,
@@ -12,6 +11,7 @@ use super::{
     normalize_xray_json_configs, parse_awg_h_value, parse_fptn_token_nodes, parse_json_u16,
     parse_proxy_uri,
 };
+use crate::store::ParsedProxyNode;
 
 fn parse_sip008_server_object(obj: &Map<String, Value>, idx: usize) -> Option<ParsedProxyNode> {
     let server = obj

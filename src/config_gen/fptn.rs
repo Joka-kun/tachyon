@@ -460,14 +460,8 @@ mod tests {
 
     #[test]
     fn fptn_prefix_detection_is_ascii_case_insensitive() {
-        assert_eq!(
-            parse_fptn_prefix("FPTNB://YWJj"),
-            Some((true, "YWJj"))
-        );
-        assert_eq!(
-            parse_fptn_prefix("FpTn://YWJj"),
-            Some((false, "YWJj"))
-        );
+        assert_eq!(parse_fptn_prefix("FPTNB://YWJj"), Some((true, "YWJj")));
+        assert_eq!(parse_fptn_prefix("FpTn://YWJj"), Some((false, "YWJj")));
         assert_eq!(parse_fptn_prefix("not-fptn://YWJj"), None);
     }
 

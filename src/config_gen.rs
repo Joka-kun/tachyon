@@ -53,13 +53,13 @@ pub(crate) use self::desync::{
 
 #[cfg(test)]
 use self::amnezia::AMNEZIA_VPN_MAX_PAYLOAD_BYTES;
+pub(crate) use self::amnezia::parse_amnezia_conf_outbounds_with_prefix;
+pub use self::amnezia::{compact_vpn_uri, diagnose_amnezia_vpn_uri};
 use self::amnezia::{
     extract_amnezia_vpn_nodes_inner, is_valid_non_zero_awg_hpk, normalize_awg_jmin_jmax,
     normalize_awg_tag_chain, parse_amnezia_conf_outbounds, parse_awg_h_value,
     parse_awg_int_or_range,
 };
-pub(crate) use self::amnezia::parse_amnezia_conf_outbounds_with_prefix;
-pub use self::amnezia::{compact_vpn_uri, diagnose_amnezia_vpn_uri};
 pub(crate) use self::fptn::parse_fptn_token_nodes;
 #[cfg(all(test, feature = "light"))]
 use self::fptn::{count_fptn_token_servers, decode_fptn_token_json};
@@ -77,14 +77,14 @@ use self::masque::{
 #[cfg(test)]
 use self::masque::{is_valid_masque_private_key_b64, is_valid_masque_public_key_b64};
 pub use self::proxy_uri::parse_proxy_uri;
-pub(crate) use self::subscription::parse_clash_yaml_subscription_payload;
-pub use self::subscription::parse_json_subscription_payload;
 #[cfg(feature = "server-inbounds")]
 use self::server_inbounds::build_endpoint_server;
 #[cfg(feature = "server-inbounds")]
 pub(super) use self::server_inbounds::{
     build_inbound_servers, server_requires_tls, server_tls_cert_key_paths,
 };
+pub(crate) use self::subscription::parse_clash_yaml_subscription_payload;
+pub use self::subscription::parse_json_subscription_payload;
 pub(super) use self::tailscale::{
     TailscaleEndpointDnsMeta, TailscaleEndpointParams, build_tailscale_endpoint_json,
     normalize_imported_tailscale_endpoint, safe_tailscale_id,

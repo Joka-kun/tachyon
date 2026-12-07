@@ -1644,7 +1644,11 @@ pub(crate) fn parse_amnezia_conf_outbounds_with_prefix(
     out
 }
 
-pub(super) fn parse_amnezia_conf_outbounds(src_id: &str, idx: usize, conf: &str) -> Vec<(String, Value)> {
+pub(super) fn parse_amnezia_conf_outbounds(
+    src_id: &str,
+    idx: usize,
+    conf: &str,
+) -> Vec<(String, Value)> {
     let base_tag = if idx == 0 {
         format!("awgconf-{src_id}")
     } else {
