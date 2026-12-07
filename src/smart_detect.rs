@@ -220,9 +220,7 @@ fn is_section_eligible_with_index(
     sec: &RoutingSection,
     source_index: &SourceEligibilityIndex<'_>,
 ) -> bool {
-    is_section_eligible_with_source_lookup(sec, |source_ref| {
-        source_index.get(source_ref).copied()
-    })
+    is_section_eligible_with_source_lookup(sec, |source_ref| source_index.get(source_ref).copied())
 }
 
 /// Returns `true` strictly for active tunnel/proxy sections eligible as Smart Detect targets.
