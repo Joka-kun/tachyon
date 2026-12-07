@@ -1049,6 +1049,10 @@ type ApiResponseFuture<'a> =
     std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<()>> + Send + 'a>>;
 
 #[allow(clippy::too_many_arguments)]
+fn should_advance_source_timestamp(source_type: &str, cached_nodes_empty: bool) -> bool {
+    source_type != "subscription" || !cached_nodes_empty
+}
+
 fn dispatch_api<'a>(
     stream: &'a mut TcpStream,
     state: &'a Arc<AppState>,
@@ -1565,9 +1569,13 @@ async fn dispatch_other_api(
                     }
                 }
             }
-            src.last_updated_unix = unix_now_secs();
+            let should_advance_timestamp =
+                should_advance_source_timestamp(&src.source_type, src.cached_nodes.is_empty());
+            let is_sub = !should_advance_timestamp;
+            if should_advance_timestamp {
+                src.last_updated_unix = unix_now_secs();
+            }
             let src_id = src.id.clone();
-            let is_sub = src.source_type == "subscription" && src.cached_nodes.is_empty();
             let candidate = {
                 let current = state.data.read().await;
                 clone_store_at_revision(&current, expected_revision)
@@ -7125,5 +7133,12 @@ mod panel_auth_edit_tests {
         assert_eq!(persisted.settings.admin_user, "accepted-admin");
         assert_eq!(persisted.sections[0].label, "independent edit");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn empty_subscription_does_not_advance_last_updated_timestamp() {
+        assert!(!should_advance_source_timestamp("subscription", true));
+        assert!(should_advance_source_timestamp("subscription", false));
+        assert!(should_advance_source_timestamp("manual", true));
     }
 }

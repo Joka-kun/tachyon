@@ -270,3 +270,8 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - Map `parallel` to Core mode `parallel`, `fastest` to `fastest`, and sequential/empty/unknown values to the compatible `stable` mode.
 - Normalize with `trim()` and `eq_ignore_ascii_case()`; avoid allocating a lowercased copy on the config-compilation path.
 - Regression coverage checks the same mapping in both builders. `RouterStoreData::default()` is `parallel`; existing full-config fixtures must expect `parallel` rather than `stable` when they do not override the setting. This is a fork-side config-generation fix; Tachyon Core is unchanged.
+## Empty subscription timestamp guard — 2026-12-07
+
+- Saving an empty subscription must not advance last_updated_unix before its asynchronous refresh succeeds; keep the last successful-update timestamp.
+- Non-empty subscriptions and non-subscription sources still advance the timestamp.
+- Preserve the existing last-known-good cache and refresh scheduling behavior; regression coverage exercises the timestamp predicate.
