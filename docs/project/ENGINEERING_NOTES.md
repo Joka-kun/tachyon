@@ -1,6 +1,6 @@
 # Tachyon Fork — Engineering Notes
 
-Last updated: 2026-12-07
+Last updated: 2026-12-08
 
 ## Store revision and transaction contract
 
@@ -407,3 +407,28 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - Do not weaken TLS verification to make an IP-only H3 endpoint pass. Keep known-address SNI mapping and let unsupported/missing SNI fail validation rather than silently downgrading to UDP.
 - H3 remains explicit opt-in. The exact deployed Core binary version is not recorded in the project; before production use, validate the generated H3 config with `tachyon-core check` from that exact binary. Do not upgrade or patch Core as part of this task.
 - These are compatibility/correctness fixes. No Core changes, router deployment or runtime performance percentage is claimed. Exact-source CI remains the qualification gate.
+
+
+## Server-filter module boundary and allocation reduction — 2026-12-08
+
+- Telemetry normalization, dynamic quota/expiry stripping, server-tag matching, subscription keyword filtering and source include/exclude filtering now live in `src/config_gen/server_filter.rs`; the parent compiler retains its existing call sites and public matching signatures through re-exports.
+- Keep this module focused on tag/filter semantics. Shared URI decoding remains in `uri_common.rs`; do not introduce a second decoder or a second source-filter implementation.
+- `collapse_ascii_spaces_trim` now trims a borrowed slice, then appends non-empty space/tab-separated segments into one pre-sized `String`. This removes the temporary `Vec<&str>`, the `join` allocation and the final copied `String`.
+- Existing telemetry/filter tests remain in the parent test module. Two additional regression assertions cover repeated spaces/tabs and Unicode whitespace boundaries.
+- This is a source-level allocation reduction. No runtime throughput or percentage improvement is claimed without same-router benchmarks.
+
+## Global, safe-minimal and routed H3 DNS — 2026-12-08
+
+- Explicit global `dns_type=h3` now selects Core type `h3` for `h3://`, `https://` and scheme-less configured endpoints; H3 retains TLS/SNI, path, POST, DNS message Accept header and optional ECH.
+- Global and routed resolver classification treats H3 as encrypted for detour selection and encrypted fallback grouping. Plain UDP fallback addresses are not mixed into an encrypted H3 fallback group.
+- Safe-minimal DNS preserves H3 and creates the bootstrap resolver/rule needed to resolve the H3 hostname.
+- Routed DNS preserves H3 ECH and encrypted-only fallback behavior. Regression tests cover global, safe-minimal and routed paths.
+- Tachyon Core source remains unchanged. H3 is still opt-in; validate the generated config with `tachyon-core check` from the exact deployed Core binary before production use. No router deployment or runtime performance claim is part of this change.
+
+## URLTest member deduplication — 2026-12-08
+
+- Filtered URLTest groups now use a borrowed `HashSet<&str>` for seen members and reserve the output vector from the input length.
+- Preserve first-seen order by appending only when `seen_members.insert(mapped)` succeeds; continue filtering out members that are not surviving leaf tags.
+- This replaces repeated linear scans of the output vector with expected O(n) membership checks while keeping output order and tag-renaming behavior stable.
+- Regression coverage includes duplicates, missing members and original-order preservation. No measured router throughput percentage is claimed.
+
