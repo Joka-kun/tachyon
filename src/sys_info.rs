@@ -1512,6 +1512,4 @@ config interface 'lan'
             parse_lan_ip_from_network_cfg(plain_option).as_deref(),
             Some("192.168.1.1")
         );
-    }
-
-}
+    }}
