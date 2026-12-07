@@ -275,3 +275,9 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - Saving an empty subscription must not advance last_updated_unix before its asynchronous refresh succeeds; keep the last successful-update timestamp.
 - Non-empty subscriptions and non-subscription sources still advance the timestamp.
 - Preserve the existing last-known-good cache and refresh scheduling behavior; regression coverage exercises the timestamp predicate.
+## AWG protocol-version gating — 2026-12-07
+
+- Emit HeaderProtectionKey and ContentPaddingAddition only for AWG 3.0+ (or legacy unspecified version); emit RandomTrailers, DisableCookies and the v3.1 timer fields only for AWG 3.1+ (or legacy unspecified version).
+- Apply the same capability rules to outbound JSON, inbound endpoint JSON, server WireGuard .conf and share URI serialization.
+- A server with v3.1 fields but no Jc still emits the AWG block; a v2.0 server must omit all v3-only fields.
+- Regression coverage includes v2.0, v3.0, v3.1, legacy unspecified version and inbound server serialization.
