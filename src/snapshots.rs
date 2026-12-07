@@ -3195,6 +3195,14 @@ mod tests {
     async fn test_transfer_code_inspect_apply_merge() {
         let _transfer_guard = transfer_test_lock().lock().await;
         let _test_uci_guard = crate::ubus_bridge::test_uci_snapshot_lock().lock().await;
+        struct RestoreJsonSections(Map<String, Value>);
+        impl Drop for RestoreJsonSections {
+            fn drop(&mut self) {
+                crate::ubus_bridge::set_json_sections_snapshot(std::mem::take(&mut self.0));
+            }
+        }
+        let _restore_sections =
+            RestoreJsonSections(crate::ubus_bridge::get_json_sections_snapshot());
         let tmp =
             std::env::temp_dir().join(format!("tachyon_xfer_apply_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
@@ -3242,11 +3250,13 @@ mod tests {
         {
             ImportOutcome::AppliedState { response } => {
                 assert_eq!(response.get("success").and_then(Value::as_bool), Some(true));
-                let new_sections = state
-                    .pending_mirror_sections_seed()
-                    .expect("committed import seed");
-                assert!(new_sections.contains_key("Existing"));
-                assert!(new_sections.contains_key("Gaming"));
+                let published_sections = crate::ubus_bridge::get_json_sections_snapshot();
+                assert!(published_sections.contains_key("Existing"));
+                assert!(published_sections.contains_key("Gaming"));
+                assert!(
+                    state.pending_mirror_sections_seed().is_none(),
+                    "successfully published import seed must be acknowledged"
+                );
             }
             ImportOutcome::ResponseOnly(v) => panic!("expected AppliedState, got {v}"),
         }
