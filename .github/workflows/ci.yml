@@ -117,8 +117,6 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -134,7 +132,6 @@ jobs:
       - name: Actualize locales and run frontend CI
         working-directory: fe-app-tachyon
         run: |
-          npm exec -- prettier --write src/views/section.ts src/views/section_cache.ts src/helpers/tests/sectionCache.test.js
           npm exec -- prettier --check src
           npm run locales:actualize
           npm run ci
@@ -162,7 +159,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      - name: Commit formatted section cache sources and generated frontend assets
+      - name: Commit generated frontend assets on product branch
         if: github.event_name == 'push' && github.ref == 'refs/heads/product'
         run: |
           set -euo pipefail
@@ -170,9 +167,6 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add \
-            fe-app-tachyon/src/views/section.ts \
-            fe-app-tachyon/src/views/section_cache.ts \
-            fe-app-tachyon/src/helpers/tests/sectionCache.test.js \
             fe-app-tachyon/locales/tachyon.pot \
             fe-app-tachyon/locales/tachyon.ru.po \
             fe-app-tachyon/src/contracts/generated \
@@ -191,7 +185,7 @@ jobs:
             echo "Generated frontend assets already match source."
             exit 0
           fi
-          git commit -m "[skip ci] chore: normalize section cache sources and generated frontend assets"
+          git commit -m "[skip ci] chore: sync generated frontend assets"
           for attempt in 1 2 3; do
             git fetch --no-tags origin "+refs/heads/${GITHUB_REF_NAME}:refs/remotes/origin/${GITHUB_REF_NAME}"
             if ! git rebase "origin/${GITHUB_REF_NAME}"; then
