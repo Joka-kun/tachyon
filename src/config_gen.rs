@@ -3579,7 +3579,7 @@ fn build_filtered_source_nodes_from_nodes(
         }
         if !group_label.is_empty() {
             let group_len = non_aux_members.len();
-            let specific = is_specific_country_group(&group_label);
+            let specific = is_specific_country_group(group_label);
             for m_tag in &non_aux_members {
                 let replace = match member_best_group.get(m_tag) {
                     None => true,

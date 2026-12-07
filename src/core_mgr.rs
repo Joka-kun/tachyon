@@ -5428,6 +5428,8 @@ impl CoreManager {
         cur
     }
 
+    // Retain the owned wrapper for compatibility with existing crate callers.
+    #[allow(dead_code)]
     pub(crate) fn unwrap_subscription_entry(raw: &str) -> String {
         Self::unwrap_subscription_entry_cow(raw).into_owned()
     }
