@@ -1079,7 +1079,7 @@ fn build_source_outbounds_inner(
         }
         "wdtt" | "csqtt" => {
             if !src.proxy_links.is_empty() {
-                let source_filter = CompiledSourceFilter::new(src);
+                let mut source_filter = CompiledSourceFilter::new(src);
                 for (idx, link) in src.proxy_links.iter().enumerate() {
                     if let Some(node) = parse_proxy_uri(link, idx)
                         && source_filter.passes(&node.tag, &node.country)
@@ -3524,7 +3524,7 @@ fn build_filtered_source_nodes_from_nodes(
     if nodes.is_empty() {
         return Vec::new();
     }
-    let source_filter = CompiledSourceFilter::new(src);
+    let mut source_filter = CompiledSourceFilter::new(src);
 
     let mut nodes_by_tag: HashMap<&str, &ParsedProxyNode> = HashMap::with_capacity(nodes.len());
     for n in &nodes {
@@ -19417,7 +19417,7 @@ config timeserver 'ntp'
             subscription_filter_exclude_keywords: vec!["ads".to_string()],
             ..Default::default()
         };
-        let filter = CompiledSourceFilter::new(&source);
+        let mut filter = CompiledSourceFilter::new(&source);
 
         assert!(filter.passes("NL Amsterdam", "NL"));
         assert!(!filter.passes("NL Amsterdam ADS", "NL"));

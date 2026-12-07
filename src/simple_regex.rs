@@ -697,6 +697,28 @@ pub(crate) struct CompiledRegex {
     case_insensitive: bool,
 }
 
+pub(crate) struct RegexMatchScratch {
+    text_chars: Vec<char>,
+    current: Vec<usize>,
+    active_steps: Vec<usize>,
+    next_states: Vec<usize>,
+    stack: Vec<usize>,
+    visited: Vec<bool>,
+}
+
+impl RegexMatchScratch {
+    fn new(state_count: usize) -> Self {
+        Self {
+            text_chars: Vec::new(),
+            current: Vec::with_capacity(16),
+            active_steps: Vec::with_capacity(16),
+            next_states: Vec::with_capacity(16),
+            stack: Vec::with_capacity(state_count),
+            visited: vec![false; state_count],
+        }
+    }
+}
+
 impl CompiledRegex {
     pub(crate) fn new(pattern: &str) -> Option<Self> {
         let (pat, case_insensitive) = parse_pattern_and_flags(pattern)?;
@@ -729,38 +751,54 @@ impl CompiledRegex {
         })
     }
 
+    pub(crate) fn new_scratch(&self) -> RegexMatchScratch {
+        RegexMatchScratch::new(self.states.len())
+    }
+
     pub(crate) fn is_match(&self, text: &str) -> bool {
+        let mut scratch = self.new_scratch();
+        self.is_match_with_scratch(text, &mut scratch)
+    }
+
+    pub(crate) fn is_match_with_scratch(
+        &self,
+        text: &str,
+        scratch: &mut RegexMatchScratch,
+    ) -> bool {
         let states = &self.states;
-        let text_chars: Vec<char> = text.chars().collect();
+        scratch.text_chars.clear();
+        scratch.text_chars.extend(text.chars());
+        scratch.current.clear();
+        scratch.active_steps.clear();
+        scratch.next_states.clear();
+        scratch.stack.clear();
+        scratch.visited.resize(states.len(), false);
 
-        let mut current = Vec::with_capacity(16);
-        let mut active_steps = Vec::with_capacity(16);
-        let mut next_states = Vec::with_capacity(16);
-        let mut stack = Vec::with_capacity(states.len());
-        let mut visited = vec![false; states.len()];
-
-        for pos in 0..=text_chars.len() {
-            if !current.contains(&self.start) {
-                current.push(self.start);
+        let text_len = scratch.text_chars.len();
+        for pos in 0..=text_len {
+            if !scratch.current.contains(&self.start) {
+                scratch.current.push(self.start);
             }
             if expand_epsilon(
                 states,
-                &current,
+                &scratch.current,
                 pos,
-                &text_chars,
-                &mut visited,
-                &mut stack,
-                &mut active_steps,
+                &scratch.text_chars,
+                &mut scratch.visited,
+                &mut scratch.stack,
+                &mut scratch.active_steps,
             ) {
                 return true;
             }
-            if pos == text_chars.len() {
+            if pos == text_len {
                 break;
             }
 
-            let ch = text_chars[pos];
-            next_states.clear();
-            for &step_idx in &active_steps {
+            let ch = scratch.text_chars[pos];
+            scratch.next_states.clear();
+            let active_steps = &scratch.active_steps;
+            let next_states = &mut scratch.next_states;
+            for &step_idx in active_steps {
                 if let State::Step(matcher, out) = &states[step_idx]
                     && matcher.matches(ch, self.case_insensitive)
                     && *out != UNSET
@@ -769,7 +807,7 @@ impl CompiledRegex {
                     next_states.push(*out);
                 }
             }
-            std::mem::swap(&mut current, &mut next_states);
+            std::mem::swap(&mut scratch.current, &mut scratch.next_states);
         }
 
         false
@@ -778,7 +816,7 @@ impl CompiledRegex {
 
 #[cfg(test)]
 mod tests {
-    use super::regex_is_match;
+    use super::{CompiledRegex, regex_is_match};
 
     #[test]
     fn test_basic_literals_alternation_and_unicode() {
@@ -849,4 +887,22 @@ mod tests {
         assert!(!regex_is_match("", "anything"));
         assert!(!regex_is_match("a{999}", "aaa"));
     }
+
+    #[test]
+    fn compiled_regex_reuses_scratch_without_stale_state() {
+        let regex = CompiledRegex::new("(foo|bar)\\d+").expect("valid regex");
+        let mut scratch = regex.new_scratch();
+        for (text, expected) in [
+            ("foo123", true),
+            ("no-match", false),
+            ("bar7", true),
+            ("bar", false),
+            ("xxfoo99yy", true),
+            ("", false),
+        ] {
+            assert_eq!(regex.is_match_with_scratch(text, &mut scratch), expected, "{text}");
+            assert_eq!(regex.is_match(text), expected, "{text}");
+        }
+    }
+
 }

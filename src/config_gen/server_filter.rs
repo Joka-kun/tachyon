@@ -5,7 +5,7 @@
 
 use super::*;
 
-use crate::simple_regex::CompiledRegex;
+use crate::simple_regex::{CompiledRegex, RegexMatchScratch};
 
 fn normalize_telemetry_text(value: &str) -> String {
     let bytes = value.as_bytes();
@@ -593,10 +593,26 @@ pub fn server_filter_name_matches(tag: &str, filter: &str, known_prefixes: &[Str
     !tag_notype.is_empty() && !flt_notype.is_empty() && tag_notype == flt_notype
 }
 
+struct ReusableRegex {
+    regex: CompiledRegex,
+    scratch: RegexMatchScratch,
+}
+
+impl ReusableRegex {
+    fn new(regex: CompiledRegex) -> Self {
+        let scratch = regex.new_scratch();
+        Self { regex, scratch }
+    }
+
+    fn is_match(&mut self, text: &str) -> bool {
+        self.regex.is_match_with_scratch(text, &mut self.scratch)
+    }
+}
+
 struct CompiledTagFilter<'a> {
     pattern: &'a str,
     pattern_lower: String,
-    regex: Option<CompiledRegex>,
+    regex: Option<ReusableRegex>,
     needs_telemetry_match: bool,
 }
 
@@ -607,36 +623,48 @@ impl<'a> CompiledTagFilter<'a> {
         }
         let pattern = raw_pattern.trim();
         let canonical = strip_dynamic_server_telemetry(pattern);
+        let regex = CompiledRegex::new(pattern).map(ReusableRegex::new);
         Some(Self {
             pattern,
             pattern_lower: pattern.to_lowercase(),
-            regex: CompiledRegex::new(pattern),
+            regex,
             needs_telemetry_match: !pattern.is_empty()
                 && !canonical.is_empty()
                 && canonical != pattern,
         })
     }
 
-    fn matches(&self, tag: &str, known_prefixes: &[String]) -> bool {
+    fn matches(
+        &mut self,
+        tag: &str,
+        known_prefixes: &[String],
+        tag_lower: &mut Option<String>,
+    ) -> bool {
         if self.pattern.is_empty() {
             return false;
         }
-        if self.regex.as_ref().is_some_and(|regex| regex.is_match(tag)) {
+        if self.regex.as_mut().is_some_and(|regex| regex.is_match(tag)) {
             return true;
         }
-        if tag.to_lowercase().contains(&self.pattern_lower) {
+        let tag_lower = tag_lower.get_or_insert_with(|| tag.to_lowercase());
+        if tag_lower.contains(&self.pattern_lower) {
             return true;
         }
         self.needs_telemetry_match
             && server_filter_name_matches(tag, self.pattern, known_prefixes)
     }
 
-    fn matches_with_prefix(&self, tag: &str, prefix: Option<&String>) -> bool {
+    fn matches_with_prefix(
+        &mut self,
+        tag: &str,
+        prefix: Option<&String>,
+        tag_lower: &mut Option<String>,
+    ) -> bool {
         let prefixes: &[String] = match prefix {
             Some(prefix) => std::slice::from_ref(prefix),
             None => &[],
         };
-        self.matches(tag, prefixes)
+        self.matches(tag, prefixes, tag_lower)
     }
 }
 
@@ -645,7 +673,11 @@ pub(super) fn tag_matches_keyword_or_telemetry(
     pattern: &str,
     known_prefixes: &[String],
 ) -> bool {
-    CompiledTagFilter::new(pattern).is_some_and(|filter| filter.matches(tag, known_prefixes))
+    let Some(mut filter) = CompiledTagFilter::new(pattern) else {
+        return false;
+    };
+    let mut tag_lower = None;
+    filter.matches(tag, known_prefixes, &mut tag_lower)
 }
 
 /// Lowercase and trim static keywords once when a source-filter plan is built.
@@ -667,16 +699,24 @@ fn lowercase_subscription_name(name: &str) -> String {
     }
 }
 
+fn subscription_keyword_passes_normalized(
+    name_lower: &str,
+    include: &[String],
+    exclude: &[String],
+) -> bool {
+    if exclude.iter().any(|keyword| name_lower.contains(keyword)) {
+        return false;
+    }
+    include.is_empty() || include.iter().any(|keyword| name_lower.contains(keyword))
+}
+
 fn subscription_keyword_passes_lowercase(
     name: &str,
     include: &[String],
     exclude: &[String],
 ) -> bool {
     let name_lower = lowercase_subscription_name(name);
-    if exclude.iter().any(|keyword| name_lower.contains(keyword)) {
-        return false;
-    }
-    include.is_empty() || include.iter().any(|keyword| name_lower.contains(keyword))
+    subscription_keyword_passes_normalized(&name_lower, include, exclude)
 }
 
 /// Case-insensitive Unicode substring check matching `subscription_keyword_name_passes` from 1.8.x:
@@ -720,7 +760,7 @@ impl<'a> CompiledSourceFilter<'a> {
         }
     }
 
-    pub(super) fn passes(&self, tag: &str, country: &str) -> bool {
+    pub(super) fn passes(&mut self, tag: &str, country: &str) -> bool {
         let source = self.source;
         if !source.include_countries.is_empty()
             && !country.is_empty()
@@ -740,36 +780,39 @@ impl<'a> CompiledSourceFilter<'a> {
         {
             return false;
         }
-        if (!self.include_keywords_lower.is_empty() || !self.exclude_keywords_lower.is_empty())
-            && !subscription_keyword_passes_lowercase(
-                tag,
+        let mut tag_lower = None;
+        if !self.include_keywords_lower.is_empty() || !self.exclude_keywords_lower.is_empty() {
+            let name_lower = if tag.contains('%') {
+                lowercase_subscription_name(tag)
+            } else {
+                tag_lower.get_or_insert_with(|| tag.to_lowercase()).clone()
+            };
+            if !subscription_keyword_passes_normalized(
+                &name_lower,
                 &self.include_keywords_lower,
                 &self.exclude_keywords_lower,
-            )
+            ) {
+                return false;
+            }
+        }
+        if let Some(filter) = self.allow_filter.as_mut()
+            && !filter.matches_with_prefix(tag, self.prefix, &mut tag_lower)
         {
             return false;
         }
-        if self
-            .allow_filter
-            .as_ref()
-            .is_some_and(|filter| !filter.matches_with_prefix(tag, self.prefix))
-        {
-            return false;
-        }
-        if self
-            .deny_filter
-            .as_ref()
-            .is_some_and(|filter| filter.matches_with_prefix(tag, self.prefix))
+        if let Some(filter) = self.deny_filter.as_mut()
+            && filter.matches_with_prefix(tag, self.prefix, &mut tag_lower)
         {
             return false;
         }
         true
     }
 
-    pub(super) fn deny_matches_without_prefix(&self, tag: &str) -> bool {
+    pub(super) fn deny_matches_without_prefix(&mut self, tag: &str) -> bool {
+        let mut tag_lower = None;
         self.deny_filter
-            .as_ref()
-            .is_some_and(|filter| filter.matches_with_prefix(tag, None))
+            .as_mut()
+            .is_some_and(|filter| filter.matches_with_prefix(tag, None, &mut tag_lower))
     }
 
     pub(super) fn subscription_excludes_pass(&self, name: &str) -> bool {
@@ -778,7 +821,8 @@ impl<'a> CompiledSourceFilter<'a> {
 }
 
 pub(super) fn passes_source_filters(src: &OutboundSource, tag: &str, country: &str) -> bool {
-    CompiledSourceFilter::new(src).passes(tag, country)
+    let mut filter = CompiledSourceFilter::new(src);
+    filter.passes(tag, country)
 }
 
 pub(super) fn strip_node_tag_prefix<'a>(tag: &'a str, known_prefixes: &[String]) -> &'a str {
