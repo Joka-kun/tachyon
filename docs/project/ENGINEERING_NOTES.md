@@ -156,3 +156,13 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - Keep full Store snapshots for code paths that inspect excluded collections.
 - Regression checks compare compiled nftables, TUN guard, dnsmasq and iptables outputs, and verify feature-dependent fields are preserved while UI-only state is omitted.
 - This reduces copied state at the source level; do not claim a runtime speedup until CPU, RSS, allocations and lock wait/hold time are measured on the target router.
+
+## Selective TProxy completeness contract — 2026-12-07
+
+`selective_tproxy_targets_if_complete(store, include_v6)` is the gate for selective interception. A partial kernel CIDR set must never be treated as a successful selective plan.
+
+- Unsupported or unmaterialized active selectors (domain-IP lists, remote subnet lists, GeoIP/ASN, or custom `rule_set_with_subnets` that the local community-list resolver cannot materialize) mark the plan incomplete.
+- Missing, invalid, truncated or over-budget cached `.trs/.lst` inputs mark the plan incomplete. The bounded CIDR budget is 4096; reaching the limit is treated conservatively as incomplete.
+- Incomplete plans fall back to full TProxy, leaving Tachyon Core's routing rules authoritative instead of silently dropping traffic from the kernel target sets.
+- nftables and iptables consume the complete-plan API. iptables builds one plan and reuses it across IPv4, IPv6 and router-originated OUTPUT rules; config generation passes the effective runtime IPv6 state.
+- Full TProxy can use more router CPU than selective interception. Do not claim a performance improvement until same-device CPU/RSS/throughput measurements are available.
