@@ -416,7 +416,6 @@ PR #264 diverged: 20 ahead / 6 behind, mergeable=false. Не делай rebase, 
 Подготовь актуализацию:
 - docs/project/ROADMAP.md
 - docs/project/PROJECT_STATUS.md
-- docs/project/ARCHITECTURE.md
 - docs/project/ENGINEERING_NOTES.md
 
 Отрази exact SHA, реальные CI outcomes, #273/#229/#253 PASS, #257/#279/#289/#286/#290/#291 failures, branch divergence, canonical integration decision (пока pending Role 04), отсутствие deployment.
