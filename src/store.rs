@@ -12748,32 +12748,34 @@ fn write_store_json_if_changed(path: &Path, data: &RouterStoreData) -> anyhow::R
 }
 
 impl AppState {
-    pub fn load_or_create(path: impl AsRef<Path>) -> anyhow::Result<Arc<Self>> {
-        let path = path.as_ref().to_path_buf();
-        if let Some(parent) = path.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            std::fs::create_dir_all(parent)?;
+    #[inline(never)]
+    fn load_or_create_existing(
+        path: &Path,
+        lkg_path: &Path,
+    ) -> anyhow::Result<(Box<RouterStoreData>, Option<String>)> {
+        let (raw, mut parsed, needs_rewrite, recovery_warning) =
+            recover_or_load_existing_store(path, lkg_path)?;
+        let migrated = normalize_loaded_store_data(&mut parsed, &raw, path) || needs_rewrite;
+        if migrated {
+            let _ = write_store_json_if_changed(path, &parsed);
         }
-        let lkg_path = path.with_file_name("tachyon.known_good.json");
+        Ok((Box::new(parsed), recovery_warning))
+    }
 
-        let mut recovery_warning: Option<String> = None;
-        // Bootstrap defaults only on a fresh installation, where neither store exists.
-        let data = if path.try_exists()? || lkg_path.try_exists()? {
-            let (raw, mut parsed, needs_rewrite, warn_opt) =
-                recover_or_load_existing_store(&path, &lkg_path)?;
-            recovery_warning = warn_opt;
-            let migrated = normalize_loaded_store_data(&mut parsed, &raw, &path) || needs_rewrite;
-            if migrated {
-                let _ = write_store_json_if_changed(&path, &parsed);
-            }
-            parsed
-        } else {
-            let default_data = RouterStoreData::default();
-            let _ = write_store_json_if_changed(&path, &default_data);
-            default_data
-        };
+    #[inline(never)]
+    fn load_or_create_default(path: &Path) -> Box<RouterStoreData> {
+        let default_data = Box::new(RouterStoreData::default());
+        let _ = write_store_json_if_changed(path, &default_data);
+        default_data
+    }
 
+    #[inline(never)]
+    fn build_initial_app_state(
+        path: PathBuf,
+        lkg_path: PathBuf,
+        data: Box<RouterStoreData>,
+        recovery_warning: Option<String>,
+    ) -> Arc<Self> {
         let disk_mtime = file_mtime_ns(&path);
         let disk_sha = file_sha256_hex(&path).unwrap_or_default();
 
@@ -12806,9 +12808,9 @@ impl AppState {
         #[cfg(test)]
         let (loaded_sessions, loaded_users) = (HashMap::new(), HashMap::new());
 
-        let data = StoreDataLock::new(data);
+        let data = StoreDataLock::new(*data);
         let mirror_sync_lock = data.mirror_sync_gate();
-        Ok(Arc::new(Self {
+        Arc::new(Self {
             path,
             lkg_path,
             data,
@@ -12825,9 +12827,37 @@ impl AppState {
             last_disk_mtime_ns: PortableAtomicU64::new(disk_mtime),
             last_disk_sha256: std::sync::RwLock::new(disk_sha),
             store_generation: PortableAtomicU64::new(1),
-        }))
+        })
     }
 
+    pub fn load_or_create(path: impl AsRef<Path>) -> anyhow::Result<Arc<Self>> {
+        Self::load_or_create_impl(path.as_ref())
+    }
+
+    #[inline(never)]
+    fn load_or_create_impl(path_ref: &Path) -> anyhow::Result<Arc<Self>> {
+        let path = path_ref.to_path_buf();
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)?;
+        }
+        let lkg_path = path.with_file_name("tachyon.known_good.json");
+
+        // Bootstrap defaults only on a fresh installation, where neither store exists.
+        let (data, recovery_warning) = if path.try_exists()? || lkg_path.try_exists()? {
+            Self::load_or_create_existing(&path, &lkg_path)?
+        } else {
+            (Self::load_or_create_default(&path), None)
+        };
+
+        Ok(Self::build_initial_app_state(
+            path,
+            lkg_path,
+            data,
+            recovery_warning,
+        ))
+    }
     /// Re-read and validate store JSON from disk (e.g. after an external edit via SSH/script).
     /// Preserves rejected file on error without silently rolling back to `known_good`.
     pub async fn reload_from_disk(&self) -> anyhow::Result<bool> {

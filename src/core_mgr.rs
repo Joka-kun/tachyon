@@ -3225,11 +3225,11 @@ impl CoreManager {
     }
 
     pub async fn stop(&self) -> anyhow::Result<()> {
-        self.stop_inner(true).await
+        Box::pin(self.stop_inner(true)).await
     }
 
     pub async fn stop_for_shutdown(&self) -> anyhow::Result<()> {
-        self.stop_inner(false).await
+        Box::pin(self.stop_inner(false)).await
     }
 
     async fn stop_inner(&self, mark_manual_stop: bool) -> anyhow::Result<()> {
@@ -7891,12 +7891,16 @@ impl CoreManager {
     /// Parse or fetch a subscription URL, `happ://` link, proxy URI list, or WireGuard/AmneziaWG `.conf`
     /// and return a rich preview (parsed nodes, country distribution, protocol distribution) for the Connection Wizard.
     pub async fn preview_wizard_input(&self, raw_input: &str) -> Value {
+        Box::pin(self.preview_wizard_input_inner(raw_input)).await
+    }
+
+    async fn preview_wizard_input_inner(&self, raw_input: &str) -> Value {
         let trimmed = raw_input.trim_start_matches('\u{feff}').trim();
         if trimmed.is_empty() {
             return json!({ "ok": false, "error": "Пустой ввод", "nodes": [], "countries": [], "protocols": [] });
         }
         let mut nodes = Vec::new();
-        let mut sub_meta = crate::store::OutboundSource::default();
+        let mut sub_meta = Box::new(crate::store::OutboundSource::default());
         let fallback_proxy_opt = {
             let d = self.state.data.read().await;
             read_service_mixed_port_from_config(&d.settings.core_config_path)
@@ -7912,24 +7916,30 @@ impl CoreManager {
 
         let entry_whole = Self::strip_sub_entry_label(trimmed);
         if !entry_whole.contains('\n') && Self::is_remote_or_wrapper_sub_entry(entry_whole) {
-            let mut res = self
-                .try_core_subscription_fetch(entry_whole, None, true, None, false, None, &[])
-                .await;
+            let mut res = Box::pin(self.try_core_subscription_fetch(
+                entry_whole,
+                None,
+                true,
+                None,
+                false,
+                None,
+                &[],
+            ))
+            .await;
             if let Err(ref first_err) = res
                 && let Some(fb_px) = fallback_proxy_opt.as_deref()
                 && !is_terminal_subscription_fetch_error(first_err)
             {
-                let retry_res = self
-                    .try_core_subscription_fetch(
-                        entry_whole,
-                        None,
-                        true,
-                        None,
-                        false,
-                        Some(fb_px),
-                        &[],
-                    )
-                    .await;
+                let retry_res = Box::pin(self.try_core_subscription_fetch(
+                    entry_whole,
+                    None,
+                    true,
+                    None,
+                    false,
+                    Some(fb_px),
+                    &[],
+                ))
+                .await;
                 if retry_res.is_ok() {
                     res = retry_res;
                 }
@@ -7939,16 +7949,14 @@ impl CoreManager {
                 merge_sub_source_metadata(&mut sub_meta, &core_meta);
             }
         } else if !trimmed.contains('\n') {
-            if let Ok((core_nodes, _, core_meta)) = self
-                .try_core_subscription_parse(trimmed.as_bytes(), "", None, None)
-                .await
+            if let Ok((core_nodes, _, core_meta)) =
+                Box::pin(self.try_core_subscription_parse(trimmed.as_bytes(), "", None, None)).await
             {
                 nodes = core_nodes;
                 merge_sub_source_metadata(&mut sub_meta, &core_meta);
             }
-        } else if let Ok((core_nodes, _, core_meta)) = self
-            .try_core_subscription_parse(trimmed.as_bytes(), "", None, None)
-            .await
+        } else if let Ok((core_nodes, _, core_meta)) =
+            Box::pin(self.try_core_subscription_parse(trimmed.as_bytes(), "", None, None)).await
         {
             nodes = core_nodes;
             merge_sub_source_metadata(&mut sub_meta, &core_meta);
@@ -7961,24 +7969,30 @@ impl CoreManager {
                     continue;
                 }
                 let fetched_nodes = if Self::is_remote_or_wrapper_sub_entry(entry) {
-                    let mut res = self
-                        .try_core_subscription_fetch(entry, None, true, None, false, None, &[])
-                        .await;
+                    let mut res = Box::pin(self.try_core_subscription_fetch(
+                        entry,
+                        None,
+                        true,
+                        None,
+                        false,
+                        None,
+                        &[],
+                    ))
+                    .await;
                     if let Err(ref first_err) = res
                         && let Some(fb_px) = fallback_proxy_opt.as_deref()
                         && !is_terminal_subscription_fetch_error(first_err)
                     {
-                        let retry_res = self
-                            .try_core_subscription_fetch(
-                                entry,
-                                None,
-                                true,
-                                None,
-                                false,
-                                Some(fb_px),
-                                &[],
-                            )
-                            .await;
+                        let retry_res = Box::pin(self.try_core_subscription_fetch(
+                            entry,
+                            None,
+                            true,
+                            None,
+                            false,
+                            Some(fb_px),
+                            &[],
+                        ))
+                        .await;
                         if retry_res.is_ok() {
                             res = retry_res;
                         }
@@ -7990,9 +8004,9 @@ impl CoreManager {
                         }
                         Err(_) => Vec::new(),
                     }
-                } else if let Ok((core_nodes, _, core_meta)) = self
-                    .try_core_subscription_parse(entry.as_bytes(), "", None, None)
-                    .await
+                } else if let Ok((core_nodes, _, core_meta)) =
+                    Box::pin(self.try_core_subscription_parse(entry.as_bytes(), "", None, None))
+                        .await
                 {
                     merge_sub_source_metadata(&mut sub_meta, &core_meta);
                     core_nodes
@@ -8227,6 +8241,10 @@ impl CoreManager {
     }
 
     pub async fn poll_telemetry_and_reconcile(&self, tick_count: u64) {
+        Box::pin(self.poll_telemetry_and_reconcile_inner(tick_count)).await;
+    }
+
+    async fn poll_telemetry_and_reconcile_inner(&self, tick_count: u64) {
         let now = unix_now_secs();
         let mut core_alive = false;
         let mut pid_opt = None;
