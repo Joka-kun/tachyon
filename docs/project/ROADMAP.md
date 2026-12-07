@@ -5,7 +5,7 @@ Last updated: 2026-12-07
 ## Current baseline
 
 - Repository: `Joka-kun/tachyon`; active working branch: `product`.
-- Latest product code head: `d5bf2cc5aa863819a4e5e1d7fbf5a7703980c02d` (exact-head CI: run `47811709795`, pending).
+- Latest product code head: `1e497951d68f6b4666e4f35182c37b67e26ac861` (exact-head CI: run `47813288831`, pending).
 - Fork package version remains `2.0.0`. Upstream has published `v2.0.1-rc.13` at `8f16e9a1`; upstream `main` is `da964f5cc6f7c955a70b220df602112c3a6bec2c`. The fork has selected rc.13 compatibility backports; do not bump the package version or merge upstream blindly.
 - Git ancestry against upstream `main`: `product` is 983 commits ahead and 102 behind; merge base `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`. These are graph counts, not a recommendation to merge; only selectively backport relevant fixes.
 - Branches: `main`, `product`, and `qualification/product-upstream-config-plan-projection-20261206`. Open PRs: **0**. No new branches or PRs were created.
@@ -34,7 +34,7 @@ Last updated: 2026-12-07
 - [x] Remove duplicate Telegram mirror sync after quick fixes, snapshot restore and snapshot import.
 - [x] Correct snapshot-merge test fixtures so the canonical Store and shared JSON mirror use the same three-way-merge baseline.
 - [x] Move ARM64 package qualification into the `product` workflow. The qualification ref no longer triggers CI.
-- [x] Re-audit the exact `product` tree at `d5bf2cc`: 644 tracked files before cleanup. Removed one stale, unreferenced Worker Cycle 2 snapshot; 643 tracked files remain. No runtime source, test, migration fixture or provenance file was deleted.
+- [x] Re-audit the exact `product` tree at `1e49795`: 643 tracked files, 28,851,031 bytes; no temporary/backup files or tracked build-output directories. One stale, unreferenced Worker Cycle 2 snapshot was removed; no runtime source, test, migration fixture or provenance file was deleted.
 - [x] Add a complete Selective TProxy target plan shared by nftables and iptables. Missing, unsupported, truncated or over-budget CIDR inputs now select full TProxy instead of silently omitting targets.
 - [x] Reuse one iptables target plan across IPv4, IPv6 and router OUTPUT rules; use effective runtime IPv6 state in config generation.
 - [x] Add regression coverage for unavailable community subnet caches, router-originated traffic and nested remote-subnet conditions (active parent and child fixtures).
@@ -46,14 +46,17 @@ Last updated: 2026-12-07
 - [x] Avoid building the section index on the common Smart Detect fallback path when no explicit target list is configured (`e9b60c8`).
 - [x] Use direct linear source lookup for one-off Smart Detect eligibility checks; retain the shared index for multi-section operations and test equivalence across duplicate-ID cases (`71935a5`).
 - [x] Skip building the source index when Smart Detect has one explicit target; use the one-off lookup first and build the shared index only for ordered multi-target/fallback resolution (`bcd86eb`).
+- [x] Make Smart Detect fail closed when configured TRS exclusions are missing or the Core matcher is unavailable, times out, exits unsuccessfully or returns unknown output. Propagate `Unavailable` through tick and domain-probe paths; cover matched, no-match, empty, missing-list, missing-matcher and unknown-output cases (`b01d75d`, `b26e0fa`, `1e49795`).
+- [x] Update the TRS cache regression test for the explicit `Matched` / `NoMatch` / `Unavailable` result contract and fix the missing `CoreManager` import in the delayed-startup test (`671b5b2`, `ddddee1`).
 - [x] Keep active push qualification runs alive when newer commits arrive; newer product runs queue instead of cancelling the active run (`d290015`).
 - [x] Update CI, build and docs workflows to Node 24-compatible GitHub Actions releases pinned by immutable commit SHA (`31d0f8b`).
 
 ## Current CI qualification
 
-- Current product head: `d5bf2cc5aa863819a4e5e1d7fbf5a7703980c02d`; exact-head workflow [47811709795](https://github.com/Joka-kun/tachyon/actions/runs/47811709795) is pending behind the previous product run.
-- The prior exact-code run [47811257111](https://github.com/Joka-kun/tachyon/actions/runs/47811257111) passed ShellCheck/Packager and Frontend/locale sync, then stopped at `cargo fmt --check` on one formatting-only closure hunk in Smart Detect. The formatter correction is included in `d5bf2cc`.
-- The Node 24 GitHub Actions refresh is in workflow [47811408079](https://github.com/Joka-kun/tachyon/actions/runs/47811408079); its run is on the preceding workflow-only commit `31d0f8b`.
+- Current product head: `1e497951d68f6b4666e4f35182c37b67e26ac861`; exact-head workflow [47813288831](https://github.com/Joka-kun/tachyon/actions/runs/47813288831) is pending.
+- The previous exact-code run [47812935948](https://github.com/Joka-kun/tachyon/actions/runs/47812935948) passed Frontend/locale sync and ShellCheck/Packager, then stopped at `cargo fmt --check` on the new TRS fail-closed path. Formatting corrections and propagation of unavailable results are included in `1e49795`.
+- The immediately preceding run [47812997400](https://github.com/Joka-kun/tachyon/actions/runs/47812997400) targets `671b5b2`, before those formatting corrections; it does not qualify the current head.
+- The Node 24 GitHub Actions refresh is included in the current workflow chain; Frontend/locale sync and ShellCheck/Packager have passed on preceding code heads.
 - Full/Light tests, Clippy, musl cross-compilation and ARM64 package qualification are not yet confirmed on the current source head.
 - Do not claim full package qualification until a successful workflow completes on the exact final tree.
 
@@ -81,7 +84,7 @@ Last updated: 2026-12-07
 
 ## P2 — Hygiene and branch consolidation
 
-- [x] Scan the exact `product` tree at `d5bf2cc` for temporary/backup files and tracked build artifacts; none were found.
+- [x] Scan the exact `product` tree at `1e49795` for temporary/backup files and tracked build artifacts; none were found.
 - [x] Verify there are no open PRs.
 - [x] Consolidate ARM64 qualification onto `product`; the old qualification ref is inert and has no CI dependency.
 - [x] Run the exact-tree deletion gate across source, generators, scripts, packaging, CI, docs, tests and downstream consumers. Remove the stale `docs/project/tasks/WORKER_CYCLE_2_20261205.md` snapshot: it was not referenced by current Roadmap/Engineering Notes, build scripts or CI and duplicated the live project-status source. No runtime source or test files were deleted.
