@@ -1455,10 +1455,11 @@ mod tests {
 
     #[test]
     fn test_ai_doctor_v4_tool_calling_loop_and_redaction_against_mock_server() {
-        // Match the production current-thread runtime and its 512 KiB stack.
+        // The current-thread runtime runs on its calling OS thread. Tokio's
+        // thread_stack_size setting does not size this thread; use a process-sized stack.
         std::thread::Builder::new()
-            .name("ai-doctor-512k-test".to_string())
-            .stack_size(512 * 1024)
+            .name("ai-doctor-runtime-test".to_string())
+            .stack_size(8 * 1024 * 1024)
             .spawn(|| {
                 let runtime = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
