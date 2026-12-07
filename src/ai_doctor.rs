@@ -1465,135 +1465,135 @@ mod tests {
                     .build()
                     .expect("AI Doctor test runtime");
                 runtime.block_on(async {
-            let dir = std::env::temp_dir().join(format!("tachyon-ai-mock-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&dir);
-            let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
-            {
-                let mut d = state.data.write().await;
-                d.settings.ai_doctor_provider = "openai".to_string();
-                d.settings.ai_doctor_model = "gpt-4o-mini".to_string();
-                d.settings.ai_doctor_api_key = "sk-test-super-secret-token-123456".to_string();
-                d.settings.clash_api_secret = "super_hash_secret_value".to_string();
-            }
-            let core = CoreManager::new(Arc::clone(&state));
+                    let dir = std::env::temp_dir().join(format!("tachyon-ai-mock-{}", std::process::id()));
+                    let _ = std::fs::remove_dir_all(&dir);
+                    let state = AppState::load_or_create(dir.join("tachyon.json")).unwrap();
+                    {
+                        let mut d = state.data.write().await;
+                        d.settings.ai_doctor_provider = "openai".to_string();
+                        d.settings.ai_doctor_model = "gpt-4o-mini".to_string();
+                        d.settings.ai_doctor_api_key = "sk-test-super-secret-token-123456".to_string();
+                        d.settings.clash_api_secret = "super_hash_secret_value".to_string();
+                    }
+                    let core = CoreManager::new(Arc::clone(&state));
 
-            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let addr = listener.local_addr().unwrap();
-            let captured_bodies = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
-            let captured_clone = Arc::clone(&captured_bodies);
+                    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+                    let addr = listener.local_addr().unwrap();
+                    let captured_bodies = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+                    let captured_clone = Arc::clone(&captured_bodies);
 
-            let server_task = tokio::spawn(async move {
-                for step in 0..2usize {
-                    let Ok((mut stream, _)) = listener.accept().await else {
-                        break;
-                    };
-                    let mut buf = Vec::new();
-                    let mut tmp = [0u8; 4096];
-                    let mut content_len = 0usize;
-                    let mut header_end = None;
-                    while let Ok(n) = stream.read(&mut tmp).await {
-                        if n == 0 {
-                            break;
-                        }
-                        buf.extend_from_slice(&tmp[..n]);
-                        if header_end.is_none()
-                            && let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n")
-                        {
-                            header_end = Some(pos + 4);
-                            let hdr = String::from_utf8_lossy(&buf[..pos]);
-                            for line in hdr.lines() {
-                                if let Some((k, v)) = line.split_once(':')
-                                    && k.trim().eq_ignore_ascii_case("content-length")
+                    let server_task = tokio::spawn(async move {
+                        for step in 0..2usize {
+                            let Ok((mut stream, _)) = listener.accept().await else {
+                                break;
+                            };
+                            let mut buf = Vec::new();
+                            let mut tmp = [0u8; 4096];
+                            let mut content_len = 0usize;
+                            let mut header_end = None;
+                            while let Ok(n) = stream.read(&mut tmp).await {
+                                if n == 0 {
+                                    break;
+                                }
+                                buf.extend_from_slice(&tmp[..n]);
+                                if header_end.is_none()
+                                    && let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n")
                                 {
-                                    content_len = v.trim().parse().unwrap_or(0);
+                                    header_end = Some(pos + 4);
+                                    let hdr = String::from_utf8_lossy(&buf[..pos]);
+                                    for line in hdr.lines() {
+                                        if let Some((k, v)) = line.split_once(':')
+                                            && k.trim().eq_ignore_ascii_case("content-length")
+                                        {
+                                            content_len = v.trim().parse().unwrap_or(0);
+                                        }
+                                    }
+                                }
+                                if let Some(he) = header_end
+                                    && buf.len() >= he + content_len
+                                {
+                                    break;
                                 }
                             }
-                        }
-                        if let Some(he) = header_end
-                            && buf.len() >= he + content_len
-                        {
-                            break;
-                        }
-                    }
-                    let raw_req = String::from_utf8_lossy(&buf).to_string();
-                    let body_only = raw_req
-                        .split_once("\r\n\r\n")
-                        .map(|(_, b)| b.to_string())
-                        .unwrap_or_default();
-                    captured_clone.lock().unwrap().push(body_only);
+                            let raw_req = String::from_utf8_lossy(&buf).to_string();
+                            let body_only = raw_req
+                                .split_once("\r\n\r\n")
+                                .map(|(_, b)| b.to_string())
+                                .unwrap_or_default();
+                            captured_clone.lock().unwrap().push(body_only);
 
-                    let resp_json = if step == 0 {
-                        json!({
-                            "choices": [{
-                                "message": {
-                                    "role": "assistant",
-                                    "tool_calls": [{
-                                        "id": "call_1",
-                                        "type": "function",
-                                        "function": {
-                                            "name": "get_config_diff",
-                                            "arguments": "{}"
+                            let resp_json = if step == 0 {
+                                json!({
+                                    "choices": [{
+                                        "message": {
+                                            "role": "assistant",
+                                            "tool_calls": [{
+                                                "id": "call_1",
+                                                "type": "function",
+                                                "function": {
+                                                    "name": "get_config_diff",
+                                                    "arguments": "{}"
+                                                }
+                                            }]
                                         }
                                     }]
-                                }
-                            }]
-                        })
-                    } else {
-                        json!({
-                            "choices": [{
-                                "message": {
-                                    "role": "assistant",
-                                    "content": serde_json::to_string(&json!({
-                                        "root_cause": "DNS upstream timeouts detected",
-                                        "confidence": 0.91,
-                                        "analysis": "Switching DNS to DoH resolves upstream instability.",
-                                        "remediation_plan": [{
-                                            "fix_id": "switch_to_doh",
-                                            "label": "Switch to DoH",
-                                            "reason": "Avoid plain UDP 53 drops",
-                                            "risk_tier": "safe"
-                                        }]
-                                    })).unwrap()
-                                }
-                            }]
-                        })
-                    };
-                    let body_str = resp_json.to_string();
-                    let http_resp = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                        body_str.len(),
-                        body_str
-                    );
-                    let _ = stream.write_all(http_resp.as_bytes()).await;
-                }
-            });
+                                })
+                            } else {
+                                json!({
+                                    "choices": [{
+                                        "message": {
+                                            "role": "assistant",
+                                            "content": serde_json::to_string(&json!({
+                                                "root_cause": "DNS upstream timeouts detected",
+                                                "confidence": 0.91,
+                                                "analysis": "Switching DNS to DoH resolves upstream instability.",
+                                                "remediation_plan": [{
+                                                    "fix_id": "switch_to_doh",
+                                                    "label": "Switch to DoH",
+                                                    "reason": "Avoid plain UDP 53 drops",
+                                                    "risk_tier": "safe"
+                                                }]
+                                            })).unwrap()
+                                        }
+                                    }]
+                                })
+                            };
+                            let body_str = resp_json.to_string();
+                            let http_resp = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                                body_str.len(),
+                                body_str
+                            );
+                            let _ = stream.write_all(http_resp.as_bytes()).await;
+                        }
+                    });
 
-            let endpoint = format!("http://{addr}/v1/chat/completions");
-            let state_for_doctor = Arc::clone(&state);
-            let core_for_doctor = Arc::clone(&core);
-            let endpoint_for_doctor = endpoint.clone();
-            let res = tokio::spawn(async move {
-                run_ai_doctor_v4_with_endpoint(
-                    &state_for_doctor,
-                    &core_for_doctor,
-                    Some("Check DNS timeout with key=my_inline_secret_xyz"),
-                    Some(&endpoint_for_doctor),
-                )
-                .await
-            })
-            .await
-            .expect("AI Doctor worker task");
+                    let endpoint = format!("http://{addr}/v1/chat/completions");
+                    let state_for_doctor = Arc::clone(&state);
+                    let core_for_doctor = Arc::clone(&core);
+                    let endpoint_for_doctor = endpoint.clone();
+                    let res = tokio::spawn(async move {
+                        run_ai_doctor_v4_with_endpoint(
+                            &state_for_doctor,
+                            &core_for_doctor,
+                            Some("Check DNS timeout with key=my_inline_secret_xyz"),
+                            Some(&endpoint_for_doctor),
+                        )
+                        .await
+                    })
+                    .await
+                    .expect("AI Doctor worker task");
 
-            assert_eq!(res["mode"], "llm_agent");
-            assert_eq!(res["tool_trace"].as_array().unwrap().len(), 1);
-            assert_eq!(res["tool_trace"][0]["tool"], "get_config_diff");
-            assert_eq!(res["remediation_plan"][0]["fix_id"], "switch_to_doh");
-            // Backend MUST enforce config_change even though mock LLM claimed "safe"
-            assert_eq!(res["remediation_plan"][0]["risk_tier"], "config_change");
+                    assert_eq!(res["mode"], "llm_agent");
+                    assert_eq!(res["tool_trace"].as_array().unwrap().len(), 1);
+                    assert_eq!(res["tool_trace"][0]["tool"], "get_config_diff");
+                    assert_eq!(res["remediation_plan"][0]["fix_id"], "switch_to_doh");
+                    // Backend MUST enforce config_change even though mock LLM claimed "safe"
+                    assert_eq!(res["remediation_plan"][0]["risk_tier"], "config_change");
 
-            let sent = captured_bodies.lock().unwrap().join("\n");
-            assert!(!sent.contains("my_inline_secret_xyz"));
-            assert!(!sent.contains("sk-test-super-secret-token-123456"));
+                    let sent = captured_bodies.lock().unwrap().join("\n");
+                    assert!(!sent.contains("my_inline_secret_xyz"));
+                    assert!(!sent.contains("sk-test-super-secret-token-123456"));
 
                     server_task.abort();
                     let _ = std::fs::remove_dir_all(&dir);
