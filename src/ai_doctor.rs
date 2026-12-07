@@ -1453,7 +1453,7 @@ mod tests {
         assert_eq!(validated[1]["advisory_only"], true);
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn test_ai_doctor_v4_tool_calling_loop_and_redaction_against_mock_server() {
         let dir = std::env::temp_dir().join(format!("tachyon-ai-mock-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1559,13 +1559,20 @@ mod tests {
         });
 
         let endpoint = format!("http://{addr}/v1/chat/completions");
-        let res = Box::pin(run_ai_doctor_v4_with_endpoint(
-            &state,
-            &core,
-            Some("Check DNS timeout with key=my_inline_secret_xyz"),
-            Some(&endpoint),
-        ))
-        .await;
+        let state_for_doctor = Arc::clone(&state);
+        let core_for_doctor = Arc::clone(&core);
+        let endpoint_for_doctor = endpoint.clone();
+        let res = tokio::spawn(async move {
+            run_ai_doctor_v4_with_endpoint(
+                &state_for_doctor,
+                &core_for_doctor,
+                Some("Check DNS timeout with key=my_inline_secret_xyz"),
+                Some(&endpoint_for_doctor),
+            )
+            .await
+        })
+        .await
+        .expect("AI Doctor worker task");
 
         assert_eq!(res["mode"], "llm_agent");
         assert_eq!(res["tool_trace"].as_array().unwrap().len(), 1);
