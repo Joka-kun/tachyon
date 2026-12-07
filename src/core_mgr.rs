@@ -2749,7 +2749,7 @@ impl CoreManager {
             )
         })
         .await;
-        let (cfg_path, prepared_cfg, mut quarantined) = match boxed_fut(|| {
+        let (cfg_path, mut prepared_cfg, mut quarantined) = match boxed_fut(|| {
             self.prepare_and_write_validated_core_config(
                 &store_snapshot,
                 cfg_val,
@@ -2827,7 +2827,30 @@ impl CoreManager {
         {
             Ok(c) => c,
             Err(first_err) if !quarantined.contains_key("_core_runtime") => {
-                safe_minimal_active = true;
+                // Some Core builds accept optional config fields during "check" but fail only
+                // when starting the runtime. Strip only fields we know are optional/unsupported
+                // and retry once before downgrading the entire user config to safe-minimal.
+                let mut retried_child = None;
+                let mut patched_cfg = prepared_cfg.clone();
+                if Self::strip_optional_unknown_fields(&mut patched_cfg, &first_err)
+                    && crypto_gen::write_json_if_changed(&cfg_path, &patched_cfg).is_ok()
+                {
+                    if cfg_path == self.state.path {
+                        self.state.refresh_disk_fingerprint();
+                    }
+                    if let Ok(child) = boxed_fut(|| {
+                        Self::spawn_and_verify_core(&bin_path, &cfg_path, mem_limit)
+                    })
+                    .await
+                    {
+                        prepared_cfg = patched_cfg;
+                        retried_child = Some(child);
+                    }
+                }
+                if let Some(child) = retried_child {
+                    child
+                } else {
+                    safe_minimal_active = true;
                 let (key, label) = Self::attribute_error_to_store_entity(
                     &first_err,
                     &prepared_cfg,
@@ -2903,6 +2926,7 @@ impl CoreManager {
                         cleanup_failed_start(veto.is_some(), second_err.clone()).await;
                         anyhow::bail!("{second_err}");
                     }
+                }
                 }
             }
             Err(msg) => {
