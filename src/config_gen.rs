@@ -19435,6 +19435,18 @@ config timeserver 'ntp'
         assert!(!filter.passes("NL blocked", "NL"));
         assert!(!filter.subscription_excludes_pass("NL%20ADS"));
         assert!(filter.subscription_excludes_pass("NL%20Amsterdam"));
+
+        let blank_allow = OutboundSource {
+            filter_allow_regex: " ".to_string(),
+            ..Default::default()
+        };
+        assert!(!CompiledSourceFilter::new(&blank_allow).passes("NL Amsterdam", "NL"));
+
+        let blank_deny = OutboundSource {
+            filter_deny_regex: " ".to_string(),
+            ..Default::default()
+        };
+        assert!(CompiledSourceFilter::new(&blank_deny).passes("NL Amsterdam", "NL"));
     }
 
     #[test]

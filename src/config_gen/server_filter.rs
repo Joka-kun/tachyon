@@ -601,21 +601,26 @@ struct CompiledTagFilter<'a> {
 }
 
 impl<'a> CompiledTagFilter<'a> {
-    fn new(pattern: &'a str) -> Option<Self> {
-        let pattern = pattern.trim();
-        if pattern.is_empty() {
+    fn new(raw_pattern: &'a str) -> Option<Self> {
+        if raw_pattern.is_empty() {
             return None;
         }
+        let pattern = raw_pattern.trim();
         let canonical = strip_dynamic_server_telemetry(pattern);
         Some(Self {
             pattern,
             pattern_lower: pattern.to_lowercase(),
             regex: CompiledRegex::new(pattern),
-            needs_telemetry_match: !canonical.is_empty() && canonical != pattern,
+            needs_telemetry_match: !pattern.is_empty()
+                && !canonical.is_empty()
+                && canonical != pattern,
         })
     }
 
     fn matches(&self, tag: &str, known_prefixes: &[String]) -> bool {
+        if self.pattern.is_empty() {
+            return false;
+        }
         if self.regex.as_ref().is_some_and(|regex| regex.is_match(tag)) {
             return true;
         }
