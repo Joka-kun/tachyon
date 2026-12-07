@@ -26,9 +26,9 @@ describe('section cache metadata', () => {
       normalizeDynamicListItems: (value) => (Array.isArray(value) ? value : []),
     });
 
-    await expect(api.readOutboundMetadataFromSectionCache('Main')).resolves.toEqual(
-      api.emptySectionCacheMetadata(),
-    );
+    await expect(
+      api.readOutboundMetadataFromSectionCache('Main'),
+    ).resolves.toEqual(api.emptySectionCacheMetadata());
     expect(fs.read).toHaveBeenCalledWith(
       '/var/run/tachyon/section-cache/Main.json',
     );

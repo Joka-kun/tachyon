@@ -226,7 +226,9 @@ function createSectionCacheApi(deps) {
 
     const cachePath = `${SECTION_CACHE_DIR}/${targetId}.json`;
     const isNotFoundErr = (err) => {
-      const msg = `${String((err && err.name) || '')} ${String((err && err.message) || err || '')}`;
+      const msg = `${String((err && err.name) || '')} ${String(
+        (err && err.message) || err || '',
+      )}`;
       return /NotFoundError|ENOENT|No such file or directory|Object not found|-32000/i.test(
         msg,
       );

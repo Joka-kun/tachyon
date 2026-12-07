@@ -590,8 +590,7 @@ function plainObject(value) {
     : {};
 }
 
-function safeCacheSectionName(section_id) {
-  return /^[A-Zconst sectionCacheApi = sectionCache.createSectionCacheApi({
+const sectionCacheApi = sectionCache.createSectionCacheApi({
   fs,
   uci,
   UCI_PACKAGE,
@@ -608,7 +607,8 @@ const {
   readOutboundMetadataFromSectionCache,
 } = sectionCacheApi;
 
-r = `${name || ''}`;
+function extractCountryFromFlagEmojiName(name) {
+  const str = `${name || ''}`;
   const chars = Array.from(str);
   for (let i = 0; i + 1 < chars.length; i += 1) {
     const cp1 = chars[i].codePointAt(0);
