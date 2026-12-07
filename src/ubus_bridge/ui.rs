@@ -1138,7 +1138,7 @@ fn unquote_po_into(s: &str, out: &mut String) {
 }
 
 /// Resolve a static asset under `/luci-static/<rel_path>` inside explicit root directories.
-pub fn resolve_static_asset_in_roots(
+pub(super) fn resolve_static_asset_in_roots(
     rel_path: &str,
     roots: &[PathBuf],
 ) -> Option<(PathBuf, &'static str, u64, String)> {

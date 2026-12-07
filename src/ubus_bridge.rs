@@ -21280,8 +21280,8 @@ ipv4 2 tcp 6 431999 ESTABLISHED src=192.168.1.50 dst=93.184.216.36 sport=51005 d
             find_cached_ruleset_by_name_in_roots("foo", &[tmp_dir.as_path()]),
             Some(sample_community)
         );
-        assert_eq!(sanitize_luci_subview(Some("sections")), Some("sections"));
-        assert_eq!(sanitize_luci_subview(Some("foo\"];alert(1);//")), None);
+        assert_eq!(ui::sanitize_luci_subview(Some("sections")), Some("sections"));
+        assert_eq!(ui::sanitize_luci_subview(Some("foo\"];alert(1);//")), None);
         assert!(is_safe_uci_config_name("network"));
         assert!(is_safe_uci_config_name("wireless-extra_1"));
         assert!(!is_safe_uci_config_name(""));
@@ -22037,13 +22037,13 @@ tls=TLSv1.3
 
         let roots = [dir.clone()];
         let resolved =
-            resolve_static_asset_in_roots("resources/view/tachyon/main.js?v=123", &roots)
+            ui::resolve_static_asset_in_roots("resources/view/tachyon/main.js?v=123", &roots)
                 .expect("asset must resolve in entware www_dir");
         assert_eq!(resolved.0, asset_dir.join("main.js"));
         assert_eq!(resolved.1, "application/javascript; charset=utf-8");
         assert!(resolved.2 > 0);
         // Traversal must always be rejected.
-        assert!(resolve_static_asset_in_roots("../etc/passwd", &roots).is_none());
+        assert!(ui::resolve_static_asset_in_roots("../etc/passwd", &roots).is_none());
 
         // Subview shell preserves exact sub-path without shifting.
         let html_settings = serve_luci_shell(Some("/settings/"), "ru");
