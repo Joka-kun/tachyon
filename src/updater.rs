@@ -5729,10 +5729,7 @@ fn auto_check_backoff_active_at(now: i64, until: u64) -> bool {
 }
 
 fn is_auto_check_backoff_active(canon: &str, now: i64) -> bool {
-    auto_check_backoff_active_at(
-        now,
-        auto_check_backoff_slot(canon).load(Ordering::Relaxed),
-    )
+    auto_check_backoff_active_at(now, auto_check_backoff_slot(canon).load(Ordering::Relaxed))
 }
 
 fn record_auto_check_result(canon: &str, now: i64, result: &Value) {
