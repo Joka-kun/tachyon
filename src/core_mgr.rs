@@ -4158,8 +4158,8 @@ impl CoreManager {
 
     pub(crate) fn strip_sub_entry_label(raw: &str) -> &str {
         let trimmed = raw.trim();
-        let lower = trimmed.to_ascii_lowercase();
-        if (lower.starts_with("http://") || lower.starts_with("https://"))
+        if (subscription_prefix_matches(trimmed, "http://")
+            || subscription_prefix_matches(trimmed, "https://"))
             && let Some((head, _label)) = trimmed.split_once(" | ")
             && !head.trim().is_empty()
         {
@@ -4183,7 +4183,7 @@ impl CoreManager {
     }
 
     pub(crate) fn is_remote_or_wrapper_sub_entry(raw: &str) -> bool {
-        let lower = Self::strip_sub_entry_label(raw).to_ascii_lowercase();
+        let entry = Self::strip_sub_entry_label(raw);
         [
             "http://",
             "https://",
@@ -4201,7 +4201,7 @@ impl CoreManager {
             "sub://",
         ]
         .iter()
-        .any(|prefix| lower.starts_with(prefix))
+        .any(|prefix| subscription_prefix_matches(entry, prefix))
     }
 
     pub(crate) fn normalize_subscription_user_agent(raw: &str) -> String {
@@ -5346,82 +5346,90 @@ impl CoreManager {
     /// Unwrap deep-link subscription wrappers (`happ://add/`, `v2raytun://import/`, `incy://add/`,
     /// `hiddify://import/`, `clash://install-config?url=`, `sing-box://import-remote-profile?url=`,
     /// `ssconf://`, `sub://`, and trailing `" | label"` suffixes).
-    pub(crate) fn unwrap_subscription_entry(raw: &str) -> String {
-        let mut cur = raw.trim_start_matches('\u{feff}').trim().to_string();
-        if let Some((left, _)) = cur.split_once(" | ") {
+    fn unwrap_subscription_entry_cow(raw: &str) -> std::borrow::Cow<'_, str> {
+        let trimmed_raw = raw.trim_start_matches('\u{feff}').trim();
+        let mut cur = std::borrow::Cow::Borrowed(trimmed_raw);
+        if let Some((left, _)) = trimmed_raw.split_once(" | ") {
             let l = left.trim();
             if l.contains("://") || l.starts_with("fptn:") || l.starts_with("fptnb:") {
-                cur = l.to_string();
+                cur = std::borrow::Cow::Borrowed(l);
             }
         }
         for _ in 0..4 {
-            let trimmed = cur.trim();
-            let mut next: Option<String> = None;
-            for prefix in [
-                "happ://add/",
-                "happ://import/",
-                "v2raytun://import/",
-                "v2raytun://add/",
-                "incy://add/",
-                "incy://import/",
-                "hiddify://import/",
-                "hiddify://add/",
-            ] {
-                if subscription_prefix_matches(trimmed, prefix) {
-                    let rest = trimmed[prefix.len()..].trim();
-                    let decoded = if rest.contains('%') && !rest.contains("://") {
-                        config_gen::url_decode_percent(rest)
-                    } else {
-                        rest.to_string()
-                    };
-                    if !decoded.is_empty() {
-                        next = Some(decoded);
-                    }
-                    break;
-                }
-            }
-            if next.is_none()
-                && (subscription_prefix_matches(trimmed, "clash://install-config")
-                    || subscription_prefix_matches(trimmed, "clashmeta://install-config")
-                    || subscription_prefix_matches(trimmed, "sing-box://import-remote-profile"))
-                && let Some((_, q)) = trimmed.split_once('?')
-            {
-                for pair in q.split('&') {
-                    if let Some((k, v)) = pair.split_once('=')
-                        && k.trim().eq_ignore_ascii_case("url")
-                    {
-                        let decoded = config_gen::url_decode_percent(v.trim());
+            let next = {
+                let trimmed = cur.trim();
+                let mut next: Option<String> = None;
+                for prefix in [
+                    "happ://add/",
+                    "happ://import/",
+                    "v2raytun://import/",
+                    "v2raytun://add/",
+                    "incy://add/",
+                    "incy://import/",
+                    "hiddify://import/",
+                    "hiddify://add/",
+                ] {
+                    if subscription_prefix_matches(trimmed, prefix) {
+                        let rest = trimmed[prefix.len()..].trim();
+                        let decoded = if rest.contains('%') && !rest.contains("://") {
+                            config_gen::url_decode_percent(rest)
+                        } else {
+                            rest.to_string()
+                        };
                         if !decoded.is_empty() {
                             next = Some(decoded);
                         }
                         break;
                     }
                 }
-            }
-            if next.is_none() && subscription_prefix_matches(trimmed, "ssconf://") {
-                let rest = trimmed["ssconf://".len()..].trim();
-                if rest.starts_with("http://") || rest.starts_with("https://") {
-                    next = Some(rest.to_string());
-                } else if !rest.is_empty() {
-                    next = Some(format!("https://{rest}"));
-                }
-            }
-            if next.is_none() && subscription_prefix_matches(trimmed, "sub://") {
-                let rest = trimmed["sub://".len()..].trim();
-                let (b64_part, _) = rest.split_once('#').unwrap_or((rest, ""));
-                if let Some(decoded) = decode_base64_flex_bytes(b64_part)
-                    && let Ok(url_str) = String::from_utf8(decoded)
-                    && !url_str.trim().is_empty()
+                if next.is_none()
+                    && (subscription_prefix_matches(trimmed, "clash://install-config")
+                        || subscription_prefix_matches(trimmed, "clashmeta://install-config")
+                        || subscription_prefix_matches(trimmed, "sing-box://import-remote-profile"))
+                    && let Some((_, q)) = trimmed.split_once('?')
                 {
-                    next = Some(url_str.trim().to_string());
+                    for pair in q.split('&') {
+                        if let Some((k, v)) = pair.split_once('=')
+                            && k.trim().eq_ignore_ascii_case("url")
+                        {
+                            let decoded = config_gen::url_decode_percent(v.trim());
+                            if !decoded.is_empty() {
+                                next = Some(decoded);
+                            }
+                            break;
+                        }
+                    }
                 }
-            }
+                if next.is_none() && subscription_prefix_matches(trimmed, "ssconf://") {
+                    let rest = trimmed["ssconf://".len()..].trim();
+                    if rest.starts_with("http://") || rest.starts_with("https://") {
+                        next = Some(rest.to_string());
+                    } else if !rest.is_empty() {
+                        next = Some(format!("https://{rest}"));
+                    }
+                }
+                if next.is_none() && subscription_prefix_matches(trimmed, "sub://") {
+                    let rest = trimmed["sub://".len()..].trim();
+                    let (b64_part, _) = rest.split_once('#').unwrap_or((rest, ""));
+                    if let Some(decoded) = decode_base64_flex_bytes(b64_part)
+                        && let Ok(url_str) = String::from_utf8(decoded)
+                        && !url_str.trim().is_empty()
+                    {
+                        next = Some(url_str.trim().to_string());
+                    }
+                }
+                next
+            };
             match next {
-                Some(n) if n != cur => cur = n,
+                Some(n) if n.as_str() != cur.as_ref() => cur = std::borrow::Cow::Owned(n),
                 _ => break,
             }
         }
         cur
+    }
+
+    pub(crate) fn unwrap_subscription_entry(raw: &str) -> String {
+        Self::unwrap_subscription_entry_cow(raw).into_owned()
     }
 
     /// Parse raw subscription content into usable nodes and return the count of dropped `.invalid` / unsupported-client stubs.
@@ -5440,9 +5448,9 @@ impl CoreManager {
             return (Vec::new(), 0);
         }
 
-        let unwrapped = Self::unwrap_subscription_entry(cleaned_bom);
-        if unwrapped != cleaned_bom {
-            return Self::parse_subscription_payload_depth(&unwrapped, depth + 1);
+        let unwrapped = Self::unwrap_subscription_entry_cow(cleaned_bom);
+        if unwrapped.as_ref() != cleaned_bom {
+            return Self::parse_subscription_payload_depth(unwrapped.as_ref(), depth + 1);
         }
 
         let stripped_body = strip_subscription_comment_wrapper(cleaned_bom);
@@ -12221,6 +12229,28 @@ mod core_mgr_tests {
         );
         let ordinary = "vless://11111111-1111-4111-8111-111111111111@example.org:443#Имя";
         assert_eq!(CoreManager::unwrap_subscription_entry(ordinary), ordinary);
+        assert!(matches!(
+            CoreManager::unwrap_subscription_entry_cow(ordinary),
+            std::borrow::Cow::Borrowed(_)
+        ));
+        let labeled = "https://sub.example.com/m | My Sub";
+        match CoreManager::unwrap_subscription_entry_cow(labeled) {
+            std::borrow::Cow::Borrowed(value) => assert_eq!(value, "https://sub.example.com/m"),
+            std::borrow::Cow::Owned(_) => panic!("label stripping should keep the URL borrowed"),
+        }
+        assert!(matches!(
+            CoreManager::unwrap_subscription_entry_cow("HaPp://AdD/https://example.org"),
+            std::borrow::Cow::Owned(_)
+        ));
+        assert_eq!(
+            CoreManager::strip_sub_entry_label("HTTPS://sub.example.com/m | My Sub"),
+            "HTTPS://sub.example.com/m"
+        );
+        assert!(CoreManager::is_remote_or_wrapper_sub_entry(
+            "HaPp://Add/https://example.org"
+        ));
+        assert!(CoreManager::is_remote_or_wrapper_sub_entry("HTTPS://example.org"));
+        assert!(!CoreManager::is_remote_or_wrapper_sub_entry(ordinary));
     }
 
     #[test]

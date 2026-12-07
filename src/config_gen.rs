@@ -2125,18 +2125,27 @@ fn has_ascii_digits_with_optional_sep(s: &str) -> bool {
     !trimmed.is_empty() && trimmed.chars().all(|c| c.is_ascii_digit())
 }
 
-fn is_bal_internal_tag(tag_lc: &str) -> bool {
-    let Some(rest) = tag_lc.strip_prefix("bal-") else {
+fn strip_ascii_prefix_ignore_case<'a>(value: &'a str, prefix: &str) -> Option<&'a str> {
+    let head = value.get(..prefix.len())?;
+    if head.eq_ignore_ascii_case(prefix) {
+        value.get(prefix.len()..)
+    } else {
+        None
+    }
+}
+
+fn is_bal_internal_tag(tag: &str) -> bool {
+    let Some(rest) = strip_ascii_prefix_ignore_case(tag, "bal-") else {
         return false;
     };
     let digits = rest.chars().take_while(|c| c.is_ascii_digit()).count();
     digits > 0 && rest[digits..].starts_with('-')
 }
 
-fn is_reserve_like_tag(tag_lc: &str) -> bool {
+fn is_reserve_like_tag(tag: &str) -> bool {
     let prefixes = ["reserve", "backup", "fallback"];
     for p in prefixes {
-        if let Some(rest) = tag_lc.strip_prefix(p) {
+        if let Some(rest) = strip_ascii_prefix_ignore_case(tag, p) {
             if rest.is_empty() || has_ascii_digits_with_optional_sep(rest) {
                 return true;
             }
@@ -2152,7 +2161,7 @@ fn is_reserve_like_tag(tag_lc: &str) -> bool {
     false
 }
 
-fn is_generic_proxy_tag(tag_lc: &str) -> bool {
+fn is_generic_proxy_tag(tag: &str) -> bool {
     for p in [
         "proxy",
         "main",
@@ -2167,7 +2176,7 @@ fn is_generic_proxy_tag(tag_lc: &str) -> bool {
         "tuic",
         "server",
     ] {
-        if let Some(rest) = tag_lc.strip_prefix(p)
+        if let Some(rest) = strip_ascii_prefix_ignore_case(tag, p)
             && has_ascii_digits_with_optional_sep(rest)
         {
             return true;
@@ -3543,7 +3552,6 @@ fn build_filtered_source_nodes_from_nodes(
             .strip_prefix("json:urltest|")
             .unwrap_or(&cand.tag)
             .trim();
-        let mut candidate_aux_tags: Vec<&str> = Vec::new();
         let mut non_aux_members: Vec<&str> = Vec::new();
 
         if let Some(arr) = cand
@@ -3558,19 +3566,17 @@ fn build_filtered_source_nodes_from_nodes(
                 let m_hidden = m_obj.raw_uri.starts_with("json:hidden");
                 let dkey = outbound_dedup_key(m_obj);
                 let is_dup_standalone = !dkey.is_empty() && survivor_keys.contains(&dkey);
-                let m_tag_lc = m_tag.to_ascii_lowercase();
                 let is_aux = m_hidden
-                    && (is_bal_internal_tag(&m_tag_lc)
-                        || is_reserve_like_tag(&m_tag_lc)
+                    && (is_bal_internal_tag(m_tag)
+                        || is_reserve_like_tag(m_tag)
                         || is_dup_standalone);
                 if is_aux {
-                    candidate_aux_tags.push(m_tag);
+                    aux_balancer_members.insert(m_tag);
                 } else {
                     non_aux_members.push(m_tag);
                 }
             }
         }
-        aux_balancer_members.extend(candidate_aux_tags);
         if !group_label.is_empty() {
             let group_len = non_aux_members.len();
             let specific = is_specific_country_group(&group_label);
@@ -3702,7 +3708,7 @@ fn build_filtered_source_nodes_from_nodes(
         let mut base_name = n.tag.clone();
         if !src.include_urltest_groups {
             if let Some(group_lbl) = fallback_group_remarks.get(n.tag.as_str())
-                && (is_generic_proxy_tag(&n.tag.to_ascii_lowercase())
+                && (is_generic_proxy_tag(&n.tag)
                     || (n.raw_uri.starts_with("json:hidden")
                         && extract_flag_emoji_country_code(&n.tag).is_empty()
                         && is_specific_country_group(group_lbl)))
@@ -3711,7 +3717,7 @@ fn build_filtered_source_nodes_from_nodes(
             } else if let Some((_, _, group_lbl)) = member_best_group.get(n.tag.as_str())
                 && !group_lbl.is_empty()
             {
-                if is_generic_proxy_tag(&n.tag.to_ascii_lowercase()) {
+                if is_generic_proxy_tag(&n.tag) {
                     base_name = (*group_lbl).to_string();
                 } else if extract_flag_emoji_country_code(&n.tag).is_empty()
                     && !detect_country_code(group_lbl).is_empty()
@@ -29295,6 +29301,14 @@ proxies:
             r.get("server").and_then(Value::as_str) == Some("dns-fakeip")
                 && r.to_string().contains("ads.example.net")
         }));
+    }
+
+    #[test]
+    fn source_filter_tag_helpers_are_ascii_case_insensitive() {
+        assert!(super::is_bal_internal_tag("BAL-123-internal"));
+        assert!(super::is_reserve_like_tag("Reserve-1"));
+        assert!(super::is_generic_proxy_tag("VLESS-1"));
+        assert!(!super::is_generic_proxy_tag("VLESS-server"));
     }
 
     #[test]

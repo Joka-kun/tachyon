@@ -375,3 +375,10 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - Protocol-specific URI decoding lives in `src/config_gen/proxy_uri.rs`; the parent `config_gen.rs` retains the public `parse_proxy_uri` entry point and shared configuration/Core helpers.
 - Keep URI component decoding, host/port parsing and Core normalization helpers in the existing shared modules. Avoid introducing a second URI implementation or widening the public API solely for the extraction.
 - Preserve Full/Light feature parity and the exact protocol parsing behavior under the exact-source CI gate.
+## Subscription parser and source-filter allocation reductions — 2026-12-07
+
+- The parser uses a borrowed Cow<str> wrapper-unwrapping path for ordinary proxy URIs and label-stripped URLs. The existing owned unwrap_subscription_entry API remains unchanged; only the internal parse path avoids allocating when no wrapper decoding is needed.
+- Subscription URL classification uses bounded ASCII-insensitive prefix checks instead of lowercasing complete URLs. UTF-8 boundary checks remain explicit through str::get.
+- Source-filter tag classifiers compare ASCII prefixes case-insensitively without temporary lowercase strings. Auxiliary URLTest membership is inserted directly into its set instead of passing through a temporary vector.
+- Regression tests cover borrowed versus owned wrapper paths, mixed-case HTTP/deep-link prefixes, and mixed-case internal/reserve/generic proxy tags.
+- These are source-level allocation reductions. No runtime throughput or percentage improvement is claimed without same-device benchmarks.
