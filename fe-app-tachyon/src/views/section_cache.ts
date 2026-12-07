@@ -1,5 +1,5 @@
 'use strict';
-/* eslint-disable */
+
 // @ts-nocheck
 
 function createSectionCacheApi(deps) {
