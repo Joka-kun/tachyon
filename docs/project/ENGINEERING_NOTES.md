@@ -460,5 +460,6 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 
 ## Test-only one-shot matcher wrappers — 2026-12-08
 
-- Production subscription filtering now uses a compiled per-source plan and reusable NFA scratch. The old one-shot `passes_source_filters`, `regex_is_match` and `CompiledRegex::is_match` wrappers are only compatibility helpers for the existing unit tests.
-- Gate those wrappers with `#[cfg(test)]` rather than keeping dead production entry points or suppressing `dead_code`. The tests still exercise the same regex and filter semantics.
+- Production subscription filtering uses a compiled per-source plan and reusable NFA scratch. The legacy \`passes_source_filters\` and \`regex_is_match\` wrappers are \`#[cfg(test)]\` only.
+- \`CompiledRegex::is_match\` remains a production convenience for the separate FilterCriteria path in \`config_gen.rs\`; it creates an ephemeral scratch per call. The high-volume source-filter path uses the reusable scratch owned by its compiled tag filter.
+- Do not gate \`CompiledRegex::is_match\` to tests while FilterCriteria still calls it. A future, separately qualified optimization candidate is to reuse scratch in that criteria path too.
