@@ -3179,6 +3179,30 @@ fn test_update_available_notice_uses_tachyon_core_display_name() {
 }
 
 #[test]
+fn update_available_notice_snapshot_copies_only_delivery_settings() {
+    let mut telegram = crate::store::TgBotConfig::default();
+    telegram.enabled = true;
+    telegram.notify_update_available = true;
+    telegram.bot_token = "test-token".to_string();
+    telegram.admin_ids = vec![1001, 1002];
+    telegram.language = "en".to_string();
+    telegram.quiet_hours_enabled = true;
+    telegram.quiet_hours_start = "22:00".to_string();
+    telegram.quiet_hours_end = "07:00".to_string();
+
+    let snapshot = UpdateAvailableNoticeConfig::from(&telegram);
+
+    assert!(snapshot.enabled);
+    assert!(snapshot.notify_update_available);
+    assert_eq!(snapshot.bot_token, "test-token");
+    assert_eq!(snapshot.admin_ids, vec![1001, 1002]);
+    assert_eq!(snapshot.language, "en");
+    assert!(snapshot.quiet_hours_enabled);
+    assert_eq!(snapshot.quiet_hours_start, "22:00");
+    assert_eq!(snapshot.quiet_hours_end, "07:00");
+}
+
+#[test]
 fn classify_event_notification_suppresses_russian_memory_trim_maintenance() {
     let mut obs = BotEventObserver::default();
     let trim_msg = "Сжатие памяти ядра (pressure=elevated, core_rss=101 МБ, limit=135 МБ авто)";
