@@ -602,21 +602,29 @@ fn extract_amnezia_container_nodes(
         };
         let mut xc_owned = xc.clone();
         replace_placeholders_in_json(&mut xc_owned, &local_host);
-        let (xray_cfg, raw_outbounds): (Value, Vec<Value>) =
-            if let Some(arr) = xc_owned.get("outbounds").and_then(Value::as_array) {
-                let items = arr.clone();
-                (xc_owned, items)
-            } else if xc_owned.get("protocol").and_then(Value::as_str).is_some()
-                || xc_owned.get("type").and_then(Value::as_str).is_some()
-            {
-                let items = vec![xc_owned];
-                (json!({ "outbounds": &items }), items)
-            } else {
-                return Err("incomplete_container");
-            };
-        let mut nodes = normalize_xray_json_configs(&[xray_cfg]);
+        let xray_cfg = if xc_owned
+            .get("outbounds")
+            .and_then(Value::as_array)
+            .is_some()
+        {
+            None
+        } else if xc_owned.get("protocol").and_then(Value::as_str).is_some()
+            || xc_owned.get("type").and_then(Value::as_str).is_some()
+        {
+            Some(json!({ "outbounds": [&xc_owned] }))
+        } else {
+            return Err("incomplete_container");
+        };
+        let xray_input = xray_cfg.as_ref().unwrap_or(&xc_owned);
+        let mut nodes = normalize_xray_json_configs(std::slice::from_ref(xray_input));
         if nodes.is_empty() {
-            nodes = normalize_singbox_json_outbounds(&raw_outbounds);
+            // Borrow the existing outbound array instead of cloning the full JSON subtree.
+            let raw_outbounds = xc_owned
+                .get("outbounds")
+                .and_then(Value::as_array)
+                .map(Vec::as_slice)
+                .unwrap_or_else(|| std::slice::from_ref(&xc_owned));
+            nodes = normalize_singbox_json_outbounds(raw_outbounds);
         }
         if nodes.is_empty() {
             return Err("incomplete_container");
