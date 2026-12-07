@@ -1071,7 +1071,7 @@ pub(super) fn normalize_awg_jmin_jmax(jmin: u16, jmax: u16) -> (u16, u16) {
     }
 }
 
-fn parse_awg_bool(raw: &str) -> Option<bool> {
+pub(super) fn parse_awg_bool(raw: &str) -> Option<bool> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "1" | "true" | "yes" | "on" => Some(true),
         "0" | "false" | "no" | "off" => Some(false),
