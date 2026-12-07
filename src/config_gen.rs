@@ -26548,7 +26548,7 @@ config timeserver 'ntp'
             .find(|s| s["tag"] == "dns-remote")
             .expect("dns-remote");
         assert_eq!(rem["type"], "group");
-        assert_eq!(rem["mode"], "stable");
+        assert_eq!(rem["mode"], "parallel");
         assert_eq!(rem["timeout"], "8s");
         assert_eq!(rem["servers"][0], "dns-remote-1");
         assert_eq!(
@@ -30886,7 +30886,7 @@ vless://11111111-1111-4111-8111-111111111111@valid.example.org:443?security=tls#
             .find(|s| s["tag"] == "dns-remote")
             .expect("dns-remote group");
         assert_eq!(rem_group["type"], "group");
-        assert_eq!(rem_group["mode"], "stable");
+        assert_eq!(rem_group["mode"], "parallel");
         assert_eq!(rem_group["servers"], json!(["dns-remote-1"]));
     }
 
