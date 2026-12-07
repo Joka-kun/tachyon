@@ -9674,6 +9674,8 @@ fn compile_core_config_with_rt_dir(
 ) -> anyhow::Result<Value> {
     let ipv6_state = crate::store::resolve_effective_ipv6_state(&store.settings, wan6_available);
     let ipv6_active = ipv6_state.is_active();
+    // Reuse one lazy DHCP snapshot across server isolation and local DNS generation.
+    let mut dhcp_split_dns_ctx = None;
     let (source_dns_v4, source_dns_v6) = collect_source_aware_dns_cidrs(store, ipv6_active);
     let has_source_dns = !source_dns_v4.is_empty() || !source_dns_v6.is_empty();
     let mut inbounds: Vec<Value> = Vec::new();
@@ -11361,7 +11363,8 @@ fn compile_core_config_with_rt_dir(
     let mut server_isolate_rules: Vec<Value> = Vec::new();
     #[cfg(feature = "server-inbounds")]
     let iso_domain_suffixes: Vec<String> = {
-        let dhcp_ctx = crate::net_stack::read_runtime_dhcp_split_dns_context();
+        let dhcp_ctx = dhcp_split_dns_ctx
+            .get_or_insert_with(crate::net_stack::read_runtime_dhcp_split_dns_context);
         let mut suffixes = vec![
             ".local".to_string(),
             ".lan".to_string(),
@@ -12680,7 +12683,9 @@ fn compile_core_config_with_rt_dir(
     ];
     let servers_isolated = !all_server_inbounds.is_empty() && lan_accessible_inbounds.is_empty();
     if !servers_isolated && managed_dnsmasq {
-        let dhcp_ctx = crate::net_stack::read_runtime_dhcp_split_dns_context();
+        let dhcp_ctx = dhcp_split_dns_ctx
+            .take()
+            .unwrap_or_else(crate::net_stack::read_runtime_dhcp_split_dns_context);
         for dom in dhcp_ctx.local_domain_suffixes {
             if !local_domain_suffixes
                 .iter()
