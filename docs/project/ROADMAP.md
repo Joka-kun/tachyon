@@ -5,11 +5,11 @@ Last updated: 2026-12-07
 ## Current baseline
 
 - Repository: `Joka-kun/tachyon`; active working branch: `product`.
-- Latest source change: `30f648ecfebc0978ad58dc37366d751b8ccb67a3` (complete OpenVPN UCI field import plus regression test). The branch tip immediately before this roadmap update is `5922076d2effa9d2eed18246469aee452e1868f3` (engineering-notes-only commit; no source changes after `30f648`). Exact-tree CI [47830210798](https://github.com/Joka-kun/tachyon/actions/runs/47830210798) is pending on the source-equivalent tree.
+- Latest source change and current branch tip: `e139934a4142379f8017aa95ef77604395daae92` (behavior-preserving extraction of 1,200 LuCI shell, translation and static-asset lines into `src/ubus_bridge/ui.rs`; existing API re-exports remain unchanged). Exact-tree CI [47831320549](https://github.com/Joka-kun/tachyon/actions/runs/47831320549) is pending.
 - Fork package version remains `2.0.0`. The latest reviewed upstream baseline is `v2.0.1-rc.14` at `d5cdc92bd342d7fec82f3e6616cc5f89d50eb259`, the current upstream default branch `main` (no upstream `2.0` branch). Selected RC14 stack-safety and OpenVPN UCI-import changes are backported; do not bump the package version or merge upstream blindly.
-- Git ancestry against upstream `main`: `product` is 1010 commits ahead and 103 behind; merge base `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`. These are graph counts, not a recommendation to merge; only selectively backport relevant fixes.
+- Git ancestry against upstream `main`: `product` is 1012 commits ahead and 103 behind; merge base `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`. These are graph counts, not a recommendation to merge; only selectively backport relevant fixes.
 - Branches: `main`, `product`, and `qualification/product-upstream-config-plan-projection-20261206`. Open PRs: **0**. No new branches or PRs were created.
-- ARM64 package qualification runs on `product`. The old qualification ref is obsolete/inert: head `0145d71` is 2 commits ahead and 164 behind `product`; PR #294 was closed as a duplicate and its config-plan startup projection/parity tests are present in `product`. Diff review found its remaining unique AI migration auto-adds `google_services` from `google_ai` combinations, conflicting with the current product invariant that `google_ai` stays proxy-oriented and `google_services` is not injected automatically. Its API rollback/Store paths also predate the product's shared UCI transaction gate and checked commit helpers. Do not port these stale paths. The available GitHub integration has no branch-delete operation, so leave this ref untouched rather than replacing it or using it for new work.
+- ARM64 package qualification runs on `product`. The old qualification ref is obsolete/inert: head `0145d71` is 2 commits ahead and 166 behind `product`; PR #294 was closed as a duplicate and its config-plan startup projection/parity tests are present in `product`. Diff review found its remaining unique AI migration auto-adds `google_services` from `google_ai` combinations, conflicting with the current product invariant that `google_ai` stays proxy-oriented and `google_services` is not injected automatically. Its API rollback/Store paths also predate the product's shared UCI transaction gate and checked commit helpers. Do not port these stale paths. The available GitHub integration has no branch-delete operation, so leave this ref untouched rather than replacing it or using it for new work.
 - `main` remains the default branch and is retained.
 
 ## Scope and invariants
@@ -34,7 +34,7 @@ Last updated: 2026-12-07
 - [x] Remove duplicate Telegram mirror sync after quick fixes, snapshot restore and snapshot import.
 - [x] Correct snapshot-merge test fixtures so the canonical Store and shared JSON mirror use the same three-way-merge baseline.
 - [x] Move ARM64 package qualification into the `product` workflow. The qualification ref no longer triggers CI.
-- [x] Re-audit the exact `product` tree at `5922076`: 643 tracked blobs, 28,889,201 bytes; 0 duplicate blob groups, no temporary/backup/old/scratch path matches and no tracked build-output directories. The previously identified unreferenced Worker Cycle 2 snapshot remains removed; no runtime source, test, migration fixture or provenance file was deleted.
+- [x] Re-audit the exact `product` tree at `e139934`: 644 tracked blobs, 28,891,105 bytes; 0 duplicate blob groups, no temporary/backup/old/scratch path matches and no tracked build-output directories. The previously identified unreferenced Worker Cycle 2 snapshot remains removed; no runtime source, test, migration fixture or provenance file was deleted.
 - [x] Add a complete Selective TProxy target plan shared by nftables and iptables. Missing, unsupported, truncated or over-budget CIDR inputs now select full TProxy instead of silently omitting targets.
 - [x] Reuse one iptables target plan across IPv4, IPv6 and router OUTPUT rules; use effective runtime IPv6 state in config generation.
 - [x] Add regression coverage for unavailable community subnet caches, router-originated traffic and nested remote-subnet conditions (active parent and child fixtures).
@@ -54,12 +54,13 @@ Last updated: 2026-12-07
 - [x] Make Smart Detect reject unsafe TRS exclusion-list path tokens and fail closed instead of resolving paths outside the configured list directory (`3eecffd`, formatted in `6320650`).
 - [x] Apply the measured DNS benchmark recommendation end-to-end through backend, CLI, UI and regression tests (`ef5a82b`, `d5320a9`, `41c4b92`, `aa35d39`).
 - [x] Preserve the complete OpenVPN UCI source material, including CA, certificate, private key, TLS-auth/TLS-crypt and key direction (`30f648e`).
+- [x] Extract the LuCI login/shell, translation cache and static-asset resolver block (1,200 lines) from `src/ubus_bridge.rs` into `src/ubus_bridge/ui.rs`; preserve the existing public re-export surface and keep UBUS dispatch/transaction logic in the parent module (`e139934`).
 
 ## Current CI qualification
 
-- Current product source commit: `30f648ecfebc0978ad58dc37366d751b8ccb67a3`; the branch tip before this roadmap-only update is `5922076d2effa9d2eed18246469aee452e1868f3` (engineering notes only). Exact-tree workflow [47830210798](https://github.com/Joka-kun/tachyon/actions/runs/47830210798) is pending on that source-equivalent tree.
+- Current product source commit: `e139934a4142379f8017aa95ef77604395daae92`. Exact-tree workflow [47831320549](https://github.com/Joka-kun/tachyon/actions/runs/47831320549) is pending.
 - The immediately preceding source baseline `cc662f9` completed exact-head CI successfully: 4/4 jobs passed (Rust Check/Test/Pure-Rust Audit; Frontend/Locale; ShellCheck/Packager; ARM64 package qualification).
-- The current source tree includes the stack-safety backport, fail-closed TRS path validation, DNS recommendation application and OpenVPN UCI import parity. Do not claim these newer changes qualified until workflow 47830210798 completes successfully.
+- The current source tree includes stack-safety hardening, fail-closed TRS path validation, DNS recommendation application, OpenVPN UCI import parity and the UBUS UI module extraction. Do not claim these changes qualified until workflow 47831320549 completes successfully.
 - CI does not replace same-device runtime benchmarking for throughput, latency, CPU, peak RSS or allocation claims.
 - No release, package promotion, installation or deployment was performed.
 
@@ -87,10 +88,11 @@ Last updated: 2026-12-07
 - [x] Add indexed Smart Detect eligibility lookups, bounded TRS-result caching, a cheaper no-explicit-target fallback and allocation-free one-off eligibility checks with regression coverage. Structural improvements are in place; benchmark the hot path before claiming numeric gains.
 - [ ] Profile subscription hot paths before porting larger upstream cache changes.
 - [ ] Measure lock wait/hold times before changing transaction lock scopes or replacing versioned full-Store mutation candidates.
+- [ ] Continue behavior-preserving extraction of cohesive modules from `src/config_gen.rs` and `fe-app-tachyon/src/views/section.ts`; define tests and dependency boundaries before moving code.
 
 ## P2 — Hygiene and branch consolidation
 
-- [x] Scan the exact `product` tree at `5922076`: 643 tracked blobs, 28,889,201 bytes, no duplicate blob groups, no suspicious temporary/backup paths and no tracked build-output directories. No additional safe file deletion candidate was established.
+- [x] Scan the exact `product` tree at `e139934`: 644 tracked blobs, 28,891,105 bytes, no duplicate blob groups, no suspicious temporary/backup paths and no tracked build-output directories. No additional safe file deletion candidate was established.
 - [x] Verify there are no open PRs.
 - [x] Consolidate ARM64 qualification onto `product`; the old qualification ref is inert and has no CI dependency.
 - [x] Run the exact-tree deletion gate across source, generators, scripts, packaging, CI, docs, tests and downstream consumers. Remove the stale `docs/project/tasks/WORKER_CYCLE_2_20261205.md` snapshot: it was not referenced by current Roadmap/Engineering Notes, build scripts or CI and duplicated the live project-status source. No runtime source or test files were deleted.

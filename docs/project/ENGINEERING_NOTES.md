@@ -47,6 +47,12 @@ The raw JSON snapshot setter is private. The detached Store-to-JSON helper is te
 
 AI Doctor v4 assembles a comparatively large async analysis future. Heap-pin that future at entry points and test call sites so it does not inflate caller stack frames on targets and CI runs using a 512 KiB thread stack. Do not mask stack regressions by increasing `RUST_MIN_STACK` or ignoring the tool-loop test.
 
+## UBUS UI module boundary — 2026-12-07
+
+- `ubus_bridge.rs` owns RPC dispatch and UCI transaction flow; login/shell HTML, translation caching and static-asset resolution live in `ubus_bridge/ui.rs`.
+- The parent module re-exports the existing public functions, so API call sites remain unchanged. Keep this compatibility surface stable while extracting further modules.
+- The UI module must remain independent of Store mutation and UBUS transaction state; move only presentation, translation and static-file concerns into it.
+
 ## Read models and performance
 
 - Read-only diagnostics should copy only the fields required by the view, not full `RouterStoreData` or `LiveTelemetry`.
