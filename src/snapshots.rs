@@ -3241,6 +3241,12 @@ mod tests {
             "Existing".to_string(),
             json!({ ".type": "section", ".name": "Existing", "name": "Текущий" }),
         );
+        // Keep the synthetic seed consistent with the live Store and JSON mirror.
+        {
+            let mut current_store = state.data.write().await;
+            assert_eq!(current_store.import_from_json_sections(&target_sections), 1);
+        }
+        crate::ubus_bridge::set_json_sections_snapshot(target_sections.clone());
         match Box::pin(snapshot_import(
             &state,
             Some(state.new_mirror_sections_seed(target_sections)),
