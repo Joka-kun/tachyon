@@ -436,12 +436,9 @@ async fn run_quick_fix_reply(
         return render_fix_menu(ru);
     }
 
-    let revision_before = state.data.revision();
+    // Store-mutating quick fixes publish inside their UCI-gated transaction helpers.
     let res = Box::pin(diagnostics::apply_quick_fix(state, core, fix_id)).await;
     if res.is_ok() {
-        if state.data.revision() != revision_before {
-            ubus_bridge::sync_app_state_to_json_and_cache(state).await;
-        }
         notify_bot_wakeup();
     }
     let text = match res {
@@ -2269,7 +2266,6 @@ async fn restore_snapshot_reply(
     };
     match Box::pin(snapshots::snapshot_restore(state, file_arg.trim())).await {
         Ok(prof) => {
-            ubus_bridge::sync_app_state_to_json_and_cache(state).await;
             notify_bot_wakeup();
             reload_core_boxed(core).await;
             BotReply::with_kb(
@@ -2460,7 +2456,6 @@ async fn import_snapshot_payload_reply(
 
     match Box::pin(snapshots::snapshot_import(state, None, Some(&arg_str))).await {
         snapshots::ImportOutcome::AppliedState { response } => {
-            ubus_bridge::sync_app_state_to_json_and_cache(state).await;
             notify_bot_wakeup();
             reload_core_boxed(core).await;
             let scope = response
