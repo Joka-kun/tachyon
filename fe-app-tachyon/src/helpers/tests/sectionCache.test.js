@@ -17,7 +17,9 @@ describe('section cache metadata', () => {
       uci,
       UCI_PACKAGE: 'tachyon',
       plainObject: (value) =>
-        value && typeof value === 'object' && !Array.isArray(value) ? value : {},
+        value && typeof value === 'object' && !Array.isArray(value)
+          ? value
+          : {},
       normalizeOptionValues: (value) =>
         Array.isArray(value) ? value : value == null ? [] : [value],
       currentSourceOptionValues: () => [],

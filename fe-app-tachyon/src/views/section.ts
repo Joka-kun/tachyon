@@ -294,7 +294,6 @@ const dashboardFilterChoiceRefreshers = new Map();
 const perRuleDnsTypeState = new Map();
 const perRuleDnsWidgets = new Map();
 
-
 function normalizeProtocolName(protocol) {
   if (!protocol) {
     return '';

@@ -1,7 +1,6 @@
 /* eslint-disable-next-line @typescript-eslint/ban-ts-comment -- LuCI injects required globals at runtime. */
 // @ts-nocheck
 
-
 function createSectionCacheApi(deps) {
   const {
     fs,
@@ -444,7 +443,9 @@ function createSectionCacheApi(deps) {
         allowedSourcesLower.add(name.toLowerCase());
         allowedPrefixesLower.add(name.toLowerCase());
       }
-      const prefix = String(uci.get(UCI_PACKAGE, id, 'node_prefix') || '').trim();
+      const prefix = String(
+        uci.get(UCI_PACKAGE, id, 'node_prefix') || '',
+      ).trim();
       if (prefix) allowedPrefixesLower.add(prefix.toLowerCase());
     });
 
@@ -561,7 +562,9 @@ function createSectionCacheApi(deps) {
               )
                 .trim()
                 .toLowerCase();
-              const proto = String((meta.protocols && meta.protocols[tag]) || '')
+              const proto = String(
+                (meta.protocols && meta.protocols[tag]) || '',
+              )
                 .trim()
                 .toLowerCase();
               const port = String((meta.ports && meta.ports[tag]) || '').trim();
