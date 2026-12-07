@@ -483,7 +483,7 @@ fn extract_amnezia_container_nodes(
     .filter(|k| !k.is_empty())
     .find_map(|k| container.get(k).and_then(Value::as_object));
 
-    let lc_val: Option<Value> = sub_obj
+    let mut lc_val: Option<Value> = sub_obj
         .and_then(|s| s.get("last_config"))
         .or_else(|| container.get("last_config"))
         .and_then(|v| match v {
@@ -503,8 +503,6 @@ fn extract_amnezia_container_nodes(
             }
             _ => None,
         });
-    let lc_map = lc_val.as_ref().and_then(Value::as_object);
-
     let is_wg_kind = matches!(
         kind.as_str(),
         "amnezia-awg" | "amnezia-awg2" | "amnezia-wireguard" | "wireguard" | "awg" | "awg2" | "wg"
@@ -536,7 +534,7 @@ fn extract_amnezia_container_nodes(
 
     if is_wg_kind {
         let mut meta_maps: Vec<&Map<String, Value>> = Vec::new();
-        if let Some(m) = lc_map {
+        if let Some(m) = lc_val.as_ref().and_then(Value::as_object) {
             meta_maps.push(m);
         }
         if let Some(m) = sub_obj {
@@ -594,14 +592,15 @@ fn extract_amnezia_container_nodes(
     }
 
     if is_xray_kind {
-        let Some(xc) = lc_val.as_ref().or_else(|| {
+        // Reuse the owned parsed last_config value; only clone the fallback config.
+        let Some(mut xc_owned) = lc_val.take().or_else(|| {
             sub_obj
                 .and_then(|s| s.get("config"))
                 .or_else(|| container.get("config"))
+                .cloned()
         }) else {
             return Err("incomplete_container");
         };
-        let mut xc_owned = xc.clone();
         replace_placeholders_in_json(&mut xc_owned, &local_host);
         let xray_cfg = if xc_owned
             .get("outbounds")
@@ -647,7 +646,7 @@ fn extract_amnezia_container_nodes(
 
     if is_ss_kind {
         let mut meta_maps: Vec<&Map<String, Value>> = Vec::new();
-        if let Some(m) = lc_map {
+        if let Some(m) = lc_val.as_ref().and_then(Value::as_object) {
             meta_maps.push(m);
         }
         if let Some(m) = sub_obj {
