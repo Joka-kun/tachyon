@@ -3506,12 +3506,12 @@ fn build_filtered_source_nodes_from_nodes(
         return Vec::new();
     }
 
-    let mut nodes_by_tag: HashMap<String, &ParsedProxyNode> = HashMap::new();
+    let mut nodes_by_tag: HashMap<&str, &ParsedProxyNode> = HashMap::with_capacity(nodes.len());
     for n in &nodes {
-        nodes_by_tag.insert(n.tag.clone(), n);
+        nodes_by_tag.insert(n.tag.as_str(), n);
     }
 
-    let mut urltest_member_tags: HashSet<String> = HashSet::new();
+    let mut urltest_member_tags: HashSet<&str> = HashSet::new();
     let mut survivor_keys: HashSet<String> = HashSet::new();
     for n in &nodes {
         let is_ut = n.protocol == "urltest"
@@ -3519,7 +3519,7 @@ fn build_filtered_source_nodes_from_nodes(
         if is_ut {
             if let Some(arr) = n.outbound_json.get("outbounds").and_then(Value::as_array) {
                 for m in arr.iter().filter_map(Value::as_str) {
-                    urltest_member_tags.insert(m.to_string());
+                    urltest_member_tags.insert(m);
                 }
             }
         } else if !n.raw_uri.starts_with("json:hidden") {
@@ -3530,9 +3530,9 @@ fn build_filtered_source_nodes_from_nodes(
         }
     }
 
-    let mut aux_balancer_members: HashSet<String> = HashSet::new();
-    let mut fallback_group_remarks: HashMap<String, String> = HashMap::new();
-    let mut member_best_group: HashMap<String, (bool, usize, String)> = HashMap::new();
+    let mut aux_balancer_members: HashSet<&str> = HashSet::new();
+    let mut fallback_group_remarks: HashMap<&str, &str> = HashMap::new();
+    let mut member_best_group: HashMap<&str, (bool, usize, &str)> = HashMap::new();
 
     for cand in &nodes {
         let is_ut = cand.protocol == "urltest"
@@ -3544,10 +3544,9 @@ fn build_filtered_source_nodes_from_nodes(
             .raw_uri
             .strip_prefix("json:urltest|")
             .unwrap_or(&cand.tag)
-            .trim()
-            .to_string();
-        let mut candidate_aux_tags: Vec<String> = Vec::new();
-        let mut non_aux_members: Vec<String> = Vec::new();
+            .trim();
+        let mut candidate_aux_tags: Vec<&str> = Vec::new();
+        let mut non_aux_members: Vec<&str> = Vec::new();
 
         if let Some(arr) = cand
             .outbound_json
@@ -3567,9 +3566,9 @@ fn build_filtered_source_nodes_from_nodes(
                         || is_reserve_like_tag(&m_tag_lc)
                         || is_dup_standalone);
                 if is_aux {
-                    candidate_aux_tags.push(m_tag.to_string());
+                    candidate_aux_tags.push(m_tag);
                 } else {
-                    non_aux_members.push(m_tag.to_string());
+                    non_aux_members.push(m_tag);
                 }
             }
         }
@@ -3586,29 +3585,28 @@ fn build_filtered_source_nodes_from_nodes(
                     }
                 };
                 if replace {
-                    member_best_group
-                        .insert(m_tag.clone(), (specific, group_len, group_label.clone()));
+                    member_best_group.insert(m_tag, (specific, group_len, group_label));
                 }
             }
             if group_len == 1 {
                 fallback_group_remarks
-                    .entry(non_aux_members[0].clone())
+                    .entry(non_aux_members[0])
                     .or_insert(group_label);
             }
         }
     }
 
-    let mut dedup_dropped_hidden: HashSet<String> = HashSet::new();
+    let mut dedup_dropped_hidden: HashSet<&str> = HashSet::new();
     if !src.include_urltest_groups {
-        let mut buckets: HashMap<String, Vec<(usize, String)>> = HashMap::new();
+        let mut buckets: HashMap<String, Vec<(usize, &str)>> = HashMap::new();
         for (idx, n) in nodes.iter().enumerate() {
             if n.raw_uri.starts_with("json:hidden")
-                && urltest_member_tags.contains(&n.tag)
-                && !aux_balancer_members.contains(&n.tag)
+                && urltest_member_tags.contains(n.tag.as_str())
+                && !aux_balancer_members.contains(n.tag.as_str())
             {
                 let dkey = outbound_dedup_key(n);
                 if !dkey.is_empty() {
-                    buckets.entry(dkey).or_default().push((idx, n.tag.clone()));
+                    buckets.entry(dkey).or_default().push((idx, n.tag.as_str()));
                 }
             }
         }
@@ -3618,7 +3616,7 @@ fn build_filtered_source_nodes_from_nodes(
             }
             group.sort_by_key(|(idx, tag)| {
                 let (spec, glen) = member_best_group
-                    .get(tag)
+                    .get(*tag)
                     .map(|(s, l, _)| (*s, *l))
                     .unwrap_or((false, usize::MAX));
                 std::cmp::Reverse((spec, std::cmp::Reverse(glen), std::cmp::Reverse(*idx)))
@@ -3629,13 +3627,13 @@ fn build_filtered_source_nodes_from_nodes(
         }
     }
 
-    let mut detour_targets: HashSet<String> = HashSet::new();
+    let mut detour_targets: HashSet<&str> = HashSet::new();
     if src.hide_detour_outbounds {
         for n in &nodes {
             if let Some(d) = n.outbound_json.get("detour").and_then(Value::as_str)
                 && !d.is_empty()
             {
-                detour_targets.insert(d.to_string());
+                detour_targets.insert(d);
             }
         }
     }
@@ -3696,26 +3694,26 @@ fn build_filtered_source_nodes_from_nodes(
         }
 
         if !src.include_urltest_groups
-            && urltest_member_tags.contains(&n.tag)
-            && (aux_balancer_members.contains(&n.tag) || dedup_dropped_hidden.contains(&n.tag))
+            && urltest_member_tags.contains(n.tag.as_str())
+            && (aux_balancer_members.contains(n.tag.as_str()) || dedup_dropped_hidden.contains(n.tag.as_str()))
         {
             continue;
         }
 
         let mut base_name = n.tag.clone();
         if !src.include_urltest_groups {
-            if let Some(group_lbl) = fallback_group_remarks.get(&n.tag)
+            if let Some(group_lbl) = fallback_group_remarks.get(n.tag.as_str())
                 && (is_generic_proxy_tag(&n.tag.to_ascii_lowercase())
                     || (n.raw_uri.starts_with("json:hidden")
                         && extract_flag_emoji_country_code(&n.tag).is_empty()
                         && is_specific_country_group(group_lbl)))
             {
-                base_name = group_lbl.clone();
-            } else if let Some((_, _, group_lbl)) = member_best_group.get(&n.tag)
+                base_name = (*group_lbl).to_string();
+            } else if let Some((_, _, group_lbl)) = member_best_group.get(n.tag.as_str())
                 && !group_lbl.is_empty()
             {
                 if is_generic_proxy_tag(&n.tag.to_ascii_lowercase()) {
-                    base_name = group_lbl.clone();
+                    base_name = (*group_lbl).to_string();
                 } else if extract_flag_emoji_country_code(&n.tag).is_empty()
                     && !detect_country_code(group_lbl).is_empty()
                     && (detect_country_code(&n.tag).is_empty()
@@ -3737,7 +3735,7 @@ fn build_filtered_source_nodes_from_nodes(
             base_name = format!("{} {}", src.node_prefix.trim(), base_name);
         }
         let final_tag = make_unique_tag(&base_name, &mut used_tags);
-        renamed_tags.insert(n.tag.clone(), final_tag.clone());
+        renamed_tags.insert(n.tag.as_str(), final_tag.clone());
 
         let mut val = n.outbound_json.clone();
         if let Some(m) = val.as_object_mut() {
@@ -3754,13 +3752,13 @@ fn build_filtered_source_nodes_from_nodes(
         if is_hidden_sub {
             hidden_sub_tags.insert(final_tag.clone());
         }
-        let visible_in_selector = !(aux_balancer_members.contains(&n.tag)
+        let visible_in_selector = !(aux_balancer_members.contains(n.tag.as_str())
             || (src.include_urltest_groups
                 && src.hide_urltest_group_outbounds
-                && ((urltest_member_tags.contains(&n.tag) && n.raw_uri != "json:exposed")
+                && ((urltest_member_tags.contains(n.tag.as_str()) && n.raw_uri != "json:exposed")
                     || is_hidden_sub))
             || (src.hide_detour_outbounds
-                && (is_hidden_detour || detour_targets.contains(&n.tag))));
+                && (is_hidden_detour || detour_targets.contains(n.tag.as_str()))));
         staged.push((final_tag, val, visible_in_selector, false));
     }
 
