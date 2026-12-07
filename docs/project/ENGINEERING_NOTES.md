@@ -61,6 +61,8 @@ AI Doctor v4 assembles a comparatively large async analysis future. Heap-pin tha
 - Device callbacks carry stable IP identity, not a sorted-vector index; missing devices must fail closed.
 - Keep filesystem discovery, Core requests, sorting and expensive rendering outside store/live lock scopes.
 - Do not infer a runtime speedup from source-level clone counts. Record same-device CPU, RSS, allocations and lock wait/hold measurements.
+- Amnezia Xray normalization preserves Xray-first, sing-box fallback order; the fallback borrows the already-owned outbound slice rather than cloning the full JSON array.
+- Amnezia source import iterates source strings by reference and keeps direct JSON/INI blocks as `Cow::Borrowed`; only compacted multiline `vpn://` payloads require owned strings. Detect ASCII section markers without materializing a lowercased copy.
 
 ## Cleanup policy
 
