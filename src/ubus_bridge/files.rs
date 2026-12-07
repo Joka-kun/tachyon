@@ -42,10 +42,7 @@ pub(super) fn virtual_sub_cache_dir() -> std::path::PathBuf {
     }
 }
 
-fn push_dir_entries_into(
-    dir: &Path,
-    map: &mut std::collections::BTreeMap<String, Value>,
-) -> bool {
+fn push_dir_entries_into(dir: &Path, map: &mut std::collections::BTreeMap<String, Value>) -> bool {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return false;
     };
@@ -362,7 +359,11 @@ pub(super) fn handle_file_remove(args: &Value) -> Value {
     json!([0])
 }
 
-pub(super) async fn handle_file_exec(args: &Value, state: &Arc<AppState>, core: &Arc<CoreManager>) -> Value {
+pub(super) async fn handle_file_exec(
+    args: &Value,
+    state: &Arc<AppState>,
+    core: &Arc<CoreManager>,
+) -> Value {
     let Some(command) = args.get("command").and_then(Value::as_str) else {
         return json!([2]);
     };
@@ -455,10 +456,7 @@ mod tests {
 
     #[test]
     fn file_list_reports_entries_and_missing_directory() {
-        let dir = std::env::temp_dir().join(format!(
-            "tachyon-file-list-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("tachyon-file-list-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("create test directory");
         std::fs::write(dir.join("entry.txt"), "test").expect("create test entry");

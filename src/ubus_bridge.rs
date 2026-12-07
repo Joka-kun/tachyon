@@ -37,8 +37,7 @@ use files::{
 };
 #[cfg(test)]
 use files::{
-    is_allowed_bridge_remove_path, is_allowed_bridge_write_path,
-    resolve_virtual_sub_cache_file_in,
+    is_allowed_bridge_remove_path, is_allowed_bridge_write_path, resolve_virtual_sub_cache_file_in,
 };
 pub use ui::{
     TACHYON_FAVICON_SVG, resolve_static_asset, serve_login_page, serve_luci_shell,
