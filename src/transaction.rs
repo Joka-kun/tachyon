@@ -1047,18 +1047,6 @@ pub fn commit_transaction_boxed_replacement<'a>(
     )
 }
 
-/// Unboxed replacement commit. The expected revision must be captured before the
-/// external replacement is loaded or parsed, not immediately before this call.
-pub async fn commit_transaction_replacement(
-    state: &Arc<AppState>,
-    candidate: RouterStoreData,
-    expected_revision: u64,
-    source: &str,
-) -> anyhow::Result<ConfigPlanReport> {
-    commit_transaction_boxed_replacement(state, Box::new(candidate), expected_revision, source)
-        .await
-}
-
 /// Commit an external replacement and publish its section seed atomically with respect
 /// to mirror captures. The seed becomes visible before another transaction can commit.
 pub async fn commit_transaction_replacement_with_mirror_seed(
@@ -1410,8 +1398,13 @@ mod tests {
 
         let mut replacement = json_candidate;
         replacement.sections[0].label = "explicitly guarded replacement".into();
-        commit_transaction_replacement(&state, replacement, expected_revision, "snapshot")
-            .await
+        commit_transaction_boxed_replacement(
+            &state,
+            Box::new(replacement),
+            expected_revision,
+            "snapshot",
+        )
+        .await
             .expect("replacement based on the captured current revision commits");
         assert_eq!(
             state.data.read().await.sections[0].label,
@@ -1425,8 +1418,13 @@ mod tests {
             direct.settings.listen_port = direct.settings.listen_port.saturating_add(1);
         }
         let stale_error =
-            commit_transaction_replacement(&state, stale_candidate, stale_revision, "snapshot")
-                .await
+            commit_transaction_boxed_replacement(
+                &state,
+                Box::new(stale_candidate),
+                stale_revision,
+                "snapshot",
+            )
+            .await
                 .expect_err(
                     "replacement must conflict when the store changes after revision capture",
                 );
