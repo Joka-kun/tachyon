@@ -16,7 +16,7 @@ Last updated: 2026-12-08
 
 ## Upstream delta audit
 
-- Current path inventory: original upstream `main` has 695 tracked blobs; `product` has 656, with 629 shared paths, 66 upstream-only paths and 27 product-only paths. The product tree is 28,981,807 bytes, with 0 duplicate blob groups, no suspicious temporary/backup/old/scratch paths and no tracked build-output directories. The generated section_cache.js is a required runtime asset, not a redundant copy. These are path/content inventory counts, not a merge diff or feature-parity score.
+- Current path inventory: original upstream `main` has 695 tracked blobs; `product` has 656, with 629 shared paths, 66 upstream-only paths and 27 product-only paths. The product tree is 28,983,948 bytes, with 0 duplicate blob groups, no suspicious temporary/backup/old/scratch paths and no tracked build-output directories. The generated section_cache.js is a required runtime asset, not a redundant copy. These are path/content inventory counts, not a merge diff or feature-parity score.
 - Several upstream performance improvements already have close equivalents in the fork: API bootstrap/config snapshots, MCP route-explain projection, AdGuard inline-rule snapshots, diagnostics/leak-check/AI-Doctor snapshots, DNS leak-check projection, service-health projection, transaction preflight/verify phases, Smart Detect bounded TRS cache/cooldowns, and desync address health/quarantine.
 - Do not bulk-import optional subsystems: WARP Auto, `tachyon-stream`, YAML persistence migration, Full-only Route Guard (about 1.4k lines), Full-only DNS Path Doctor (about 1.2k lines), or safe-update commit-confirm (about 700+ backend lines plus UI). Review their specific value and integration cost first.
 - Immediate optimization candidates: the updater's full Store clone, failed-check retry path, DNS TCP/H3 generation, server-filter extraction, URLTest deduplication, per-node prefix allocation, per-source regex compilation, per-match NFA scratch allocation and quadratic CIDR deduplication are addressed. Next, benchmark allocation/lock reductions on the same hardware and profile remaining hot paths before further refactors. Do not modify Tachyon Core or deploy to a router as part of repository changes.
@@ -175,7 +175,7 @@ Last updated: 2026-12-08
 
 ## P2 — Hygiene and branch consolidation
 
-- [x] Re-audit the product tree at `4f78ca62`: 656 tracked blobs, 28,981,807 bytes; 0 duplicate blob groups, no suspicious temporary/backup/old/scratch paths and no tracked build-output directories. No additional safe file deletion candidate was established.
+- [x] Re-audit the product tree at `583774cd`: 656 tracked blobs, 28,983,948 bytes; 0 duplicate blob groups, no suspicious temporary/backup/old/scratch paths and no tracked build-output directories. No additional safe file deletion candidate was established.
 - [x] Verify there are no open PRs.
 - [x] Consolidate ARM64 qualification onto `product`; the old qualification ref is inert and has no CI dependency.
 - [x] Run the exact-tree deletion gate across source, generators, scripts, packaging, CI, docs, tests and downstream consumers. Remove the stale `docs/project/tasks/WORKER_CYCLE_2_20261205.md` snapshot: it was not referenced by current Roadmap/Engineering Notes, build scripts or CI and duplicated the live project-status source. No runtime source or test files were deleted.
