@@ -263,3 +263,10 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - Non-merged sources retain the existing behavior: clone their cached node vector once because the builder mutates tags and outbound JSON while constructing the result.
 - Regression coverage compares a merged source's output with an equivalent premerged source, preserving tag and outbound semantics.
 - This removes one full `OutboundSource` clone and one deep clone of the merged cached-node vector per merged-source build. The improvement is structural; do not claim a throughput/RSS percentage until same-device allocation and peak-memory measurements are recorded.
+
+## DNS upstream mode mapping — 2026-12-07
+
+- The persisted `dns_upstream_mode` setting and DNS benchmark apply path must drive the `dns-remote` group in both Full and Safe Minimal config builders.
+- Map `parallel` to Core mode `parallel`, `fastest` to `fastest`, and sequential/empty/unknown values to the compatible `stable` mode.
+- Normalize with `trim()` and `eq_ignore_ascii_case()`; avoid allocating a lowercased copy on the config-compilation path.
+- Regression coverage checks the same mapping in both builders. This is a fork-side config-generation fix; Tachyon Core is unchanged.
