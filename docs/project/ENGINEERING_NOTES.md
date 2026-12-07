@@ -396,3 +396,13 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - Section cache path validation, cache reads/fallbacks, source filtering and effective source resolution live in `section_cache.ts` behind a small factory. The parent view injects its existing UCI/fs objects and normalization helpers; no second UCI client or duplicate cache implementation is introduced.
 - `section.ts` retains the same call-site names and behavior. The cache directory, missing-file fallback, metadata shape, source constraints and member/group resolution are preserved.
 - A focused Vitest regression checks that a missing section cache resolves to the stable empty metadata shape.
+
+
+## DNS TCP/H3 resolver generation — 2026-12-07
+
+- Keep the fork's DNS transport generator aligned with the unchanged Tachyon Core schema. A `tcp://` endpoint must emit Core type `tcp` with the default port 53; it must not fall through to UDP.
+- A `h3://` endpoint or an explicit configured `h3` type over an `https://` URL emits Core type `h3`, default port 443, TLS/SNI, the parsed path (default `/dns-query`), POST and `accept: application/dns-message`.
+- Preserve scheme-first inference for explicit transport URLs; the configured `h3` choice overrides the generic `https://` inference only when the user explicitly selected H3.
+- Custom DNS section rules must remain ahead of the FakeIP fallback rule. Regression coverage checks the generated H3 server and this precedence.
+- Do not weaken TLS verification to make an IP-only H3 endpoint pass. Keep known-address SNI mapping and let unsupported/missing SNI fail validation rather than silently downgrading to UDP.
+- These are compatibility/correctness fixes. No Core changes, router deployment or runtime performance percentage is claimed. Exact-source CI remains the qualification gate.

@@ -19,7 +19,7 @@ Last updated: 2026-12-07
 - The last recorded upstream path comparison (not revalidated in this pass) had 695 tracked paths versus 654 in `product`, with 66 upstream paths absent. Because the current `main`/`product` graph comparison reports no common ancestor, treat those counts as historical path inventory, not a merge diff or feature-parity score.
 - Several upstream performance improvements already have close equivalents in the fork: API bootstrap/config snapshots, MCP route-explain projection, AdGuard inline-rule snapshots, diagnostics/leak-check/AI-Doctor snapshots, DNS leak-check projection, service-health projection, transaction preflight/verify phases, Smart Detect bounded TRS cache/cooldowns, and desync address health/quarantine.
 - Do not bulk-import optional subsystems: WARP Auto, `tachyon-stream`, YAML persistence migration, Full-only Route Guard (about 1.4k lines), Full-only DNS Path Doctor (about 1.2k lines), or safe-update commit-confirm (about 700+ backend lines plus UI). Review their specific value and integration cost first.
-- Immediate optimization candidates: the updater's full Store clone and repeated failed-check retry path are addressed. Next, correct DNS `tcp`/`h3` resolver entry generation and test custom-DNS rule precedence. Do not modify Tachyon Core or deploy to a router as part of repository changes.
+- Immediate optimization candidates: the updater's full Store clone, repeated failed-check retry path and DNS `tcp`/`h3` resolver generation are addressed. Next, benchmark allocation/lock reductions on the same hardware and profile remaining hot paths before further refactors. Do not modify Tachyon Core or deploy to a router as part of repository changes.
 
 ## Scope and invariants
 
@@ -35,6 +35,7 @@ Last updated: 2026-12-07
 
 - [x] Remove the updater's read-only full Store clone and add compact Telegram notice snapshots plus per-component failed-check backoff (`7431f63`, `5f137d5`, `a267803`, `b48590c`, `80dd8f6`).
 - [x] Restore strict, non-mutating frontend CI after the one-off section-cache formatting pass; generated frontend assets and formatted source were committed once (`aa53682`, `7d959c1`).
+- [x] Correct DNS TCP/H3 resolver generation and add a custom-DNS-before-FakeIP regression test; use the original Core schema without modifying Core (`bff8a2a`).
 
 
 - [x] Flatten JSON inbound arrays and apply every actual inbound tag to LAN isolation, remote DNS and routing-mode rules. Add regression coverage for isolation ordering before bypass rules (`87b6cb96`).
@@ -94,10 +95,11 @@ Last updated: 2026-12-07
 - [x] Re-audit the exact `product` tree at `fbe203d`: 654 tracked blobs, 28943833 bytes, 0 duplicate blob groups, 0 suspicious temporary/backup paths, 0 tracked build-output directories.
 ## Current CI qualification
 
-- Current product source commit: `fbe203d12d6d34fecdc7e0d926599be5583691c0`. Workflow [47883696157](https://github.com/Joka-kun/tachyon/actions/runs/47883696157) validates the preceding backend baseline `8e3ae4f`: Frontend CI/Locale Sync, ShellCheck, Packager, rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust musl dependency audit, MIPS32 atomic compatibility and musl cross-compilation checks passed; ARMv6/ARMv7 release packaging is still running. Exact-source workflow for `fbe203d` is queued as run [47884997165](https://github.com/Joka-kun/tachyon/actions/runs/47884997165); the new section-cache module and regression test are not yet CI-qualified.
-- The previous source baseline `69d20a4` passed all four workflow jobs: ShellCheck and Packager Check, Frontend CI and Locale Sync, Rust Check/Test/Pure-Rust Audit, and Product ARM64 package qualification. The preceding `c20cce9` workflow also succeeded.
-- The Amnezia module boundary and feature-gated Base64 imports were corrected and qualified on those previous source baselines.
-- The CI workflow rebases generated frontend commits onto the latest `product` branch, refuses conflicts and retries fast-forward publication without force-push.
+- Latest application-source baseline: `80dd8f666e106d6a2fbd7ab4d8a9e585c0413561`; current `product` head `d95e7c6d` is documentation-only. No application source changes follow the baseline.
+- Workflow [47918840006](https://github.com/Joka-kun/tachyon/actions/runs/47918840006) on source `7d959c15` includes the section-cache test-harness fix, compact updater notice snapshot and DNS TCP/H3 fix. ShellCheck, Packager, Frontend CI/Locale Sync, rustfmt and Clippy passed; Rust unit tests were still running at this update. It does not include the later failed-check backoff.
+- Workflow [47919411293](https://github.com/Joka-kun/tachyon/actions/runs/47919411293) on source `f396a766` includes the per-component failed-check backoff and is pending. Run `47919105001` was cancelled when newer documentation commits arrived; it is not a qualification result.
+- The strict frontend workflow checks formatting before and after CI; only generated frontend artifacts may be published. Source formatting is not silently rewritten by CI.
+- Do not claim Rust tests, MIPS32, musl cross-compilation or ARMv6/ARMv7 qualification passed until the current-source run completes.
 - CI does not replace same-device runtime benchmarking. No throughput, CPU, RSS or latency percentage is claimed without comparable router measurements.
 - No release, installation, promotion or deployment has been performed.
 
@@ -117,6 +119,7 @@ Last updated: 2026-12-07
 
 - [x] Replace the periodic updater's full `RouterStoreData` clone with two component eligibility decisions and a compact `UpdateAvailableNoticeConfig`; release the Store guard before cache/outbox I/O. Add a snapshot regression test (`7431f63`, `5f137d5`, `a267803`, `b48590c`).
 - [x] Add a five-minute per-component backoff after failed automatic update checks using the existing `PortableAtomicU64`; skip version/cache work while the backoff is active, leave manual checks unthrottled, and test expiry/reset (`80dd8f6`).
+- [x] Preserve DNS `tcp` and `h3` resolver transports: TCP keeps type/port 53; H3 supports `h3://` and explicit `h3` over `https://`, emits TLS/SNI, `/dns-query`, POST and the DNS message Accept header; custom DNS rules precede the FakeIP fallback (`bff8a2a`). Tachyon Core remains unchanged.
 
 - [x] Extract the remaining protocol-specific URI decoders into `src/config_gen/proxy_uri.rs`, keeping the parent parser API and shared Core helpers stable.
 - [x] Borrow source-filter graph indexes and group metadata (`nodes_by_tag`, URLTest members, auxiliary members, best-group labels, detours and original-to-final tag keys) instead of allocating duplicate strings; preserve group priority, selector visibility and output naming.
@@ -160,7 +163,7 @@ Last updated: 2026-12-07
 
 ## P2 — Hygiene and branch consolidation
 
-- [x] Scan the exact product tree at `09a4ae3`: 651 tracked blobs, 28,912,419 bytes; 0 duplicate blob groups, no suspicious temporary/backup/old/scratch paths and no tracked build-output directories. No additional safe file deletion candidate was established.
+- [x] Re-audit the current `product` tree at `d95e7c6d`: 655 tracked blobs, 28,957,115 bytes; 0 duplicate blob groups, no suspicious temporary/backup/old/scratch paths and no tracked build-output directories. No additional safe file deletion candidate was established.
 - [x] Verify there are no open PRs.
 - [x] Consolidate ARM64 qualification onto `product`; the old qualification ref is inert and has no CI dependency.
 - [x] Run the exact-tree deletion gate across source, generators, scripts, packaging, CI, docs, tests and downstream consumers. Remove the stale `docs/project/tasks/WORKER_CYCLE_2_20261205.md` snapshot: it was not referenced by current Roadmap/Engineering Notes, build scripts or CI and duplicated the live project-status source. No runtime source or test files were deleted.
