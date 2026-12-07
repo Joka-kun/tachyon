@@ -18592,6 +18592,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::ui::{resolve_static_asset_in_roots, sanitize_luci_subview};
     use crate::store::{OutboundSource, RoutingSection};
 
     #[test]
