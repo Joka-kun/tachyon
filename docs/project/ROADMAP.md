@@ -5,7 +5,7 @@ Last updated: 2026-12-07
 ## Current baseline
 
 - Repository: `Joka-kun/tachyon`; active working branch: `product`.
-- Latest source baseline: `c7542a8a0883da7cc9f2161e24333020ab8a743b`. Desync argument parsing, UDP helpers and outbound generation are isolated in `src/config_gen/desync.rs`; Amnezia, FPTN, server-inbound, XHTTP and Tailscale logic remain in focused modules. Amnezia/Xray and FPTN paths borrow existing JSON/source data instead of cloning whole subtrees; section preview reuses the shared telemetry normalizer. UBUS UI/files, Store transaction, DNS, AWG and REST dispatch improvements remain. The rustfmt-only follow-up `c7542a8` corrected imports and module formatting after the Desync extraction. Exact-source CI [47854279320](https://github.com/Joka-kun/tachyon/actions/runs/47854279320) is in progress; generated frontend assets were synced in `09a4ae3`.
+- Latest source baseline: `596f568e7f641b13536f07a9e33997480b16869f`. Desync argument parsing/outbound generation, Amnezia VPN/Xray, FPTN, server-inbound and XHTTP logic are isolated in focused modules. Amnezia/Xray and FPTN paths borrow existing JSON/source data instead of cloning whole subtrees; section preview reuses the shared telemetry normalizer. Server-inbound module visibility is now corrected: the endpoint builder is parent-only, crate-level helpers are narrowly re-exported, and `InboundClient` is imported in the feature-gated module. The rustfmt-only follow-up `c7542a8` formatted the extracted modules. CI publication race is fixed by rebasing generated frontend assets onto current `product` before a non-forced push. Exact-source CI for this fix is triggered by this documentation update; prior run [47854279320](https://github.com/Joka-kun/tachyon/actions/runs/47854279320) passed frontend, asset sync and rustfmt, then failed Clippy on the server-inbound visibility errors fixed here.
 - Fork package version remains `2.0.0`. The latest reviewed upstream baseline is `v2.0.1-rc.15` at `57f3d38ac021db2b8a62de2cfe7f79d35ce66950`, the current upstream default branch `main` (no upstream `2.0` branch). Selected RC14 stack-safety and OpenVPN UCI-import changes are backported; do not bump the package version or merge upstream blindly.
 - Git ancestry against upstream `main`: `product` is 1042 commits ahead and 104 behind; merge base `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`. These are graph counts, not a recommendation to merge; only selectively backport relevant fixes.
 - Branches: `main`, `product`, and `qualification/product-upstream-config-plan-projection-20261206`. Open PRs: **0**. No new branches or PRs were created.
@@ -63,11 +63,12 @@ Last updated: 2026-12-07
 
 ## Current CI qualification
 
-- Current product source baseline: `c7542a8a0883da7cc9f2161e24333020ab8a743b`. Exact-source workflow [47854279320](https://github.com/Joka-kun/tachyon/actions/runs/47854279320) is in progress on this baseline; generated frontend assets are synced in `09a4ae3`.
-- The previous run [47853463395](https://github.com/Joka-kun/tachyon/actions/runs/47853463395) passed frontend tests and ShellCheck but failed `cargo fmt --check`; the formatting-only follow-up `c7542a8` addresses that failure. Do not claim qualification until workflow `47854279320` completes successfully.
-- The earlier source baseline `3341d3e` passed all 4 jobs, including ARM64 package qualification. This result does not qualify the later Tailscale, UBUS filesystem or REST dispatch changes.
-- CI does not replace same-device runtime benchmarking for throughput, latency, CPU, peak RSS or allocation claims.
-- No release, package promotion, installation or deployment was performed.
+- Current product source commit: `596f568e7f641b13536f07a9e33997480b16869f`. A new exact-source workflow is triggered by this documentation-only successor.
+- Previous run [47854279320](https://github.com/Joka-kun/tachyon/actions/runs/47854279320) passed ShellCheck, frontend tests, generated-asset publication and rustfmt. Clippy then found three compile errors in the extracted server-inbound boundary; unit tests and ARM package qualification were skipped. These are fixed in `596f568`.
+- The CI workflow now rebases generated frontend commits onto the latest `product` branch, refuses conflicts and retries fast-forward publication without force-push (`8dea725`).
+- Do not claim the current tree qualified until a new exact-source run passes Clippy, unit tests, Pure-Rust audits and ARMv6/ARMv7 package qualification.
+- CI does not replace same-device runtime benchmarking. No throughput, CPU, RSS or latency percentage is claimed without comparable router measurements.
+- No release, installation, promotion or deployment has been performed.
 
 - [x] Fix DNS benchmark application: pass the measured inline recommendation, fall back to the saved benchmark cache, persist DNS type/upstream/primary/bootstrap/fallback lists through the existing JSON/UCI-to-Store transaction path, clear the legacy fallback field, and invalidate the LuCI UCI cache after apply. Add backend and shell regression tests (`ef5a82b`, `d5320a9`, `41c4b92`, `aa35d39`).
 
