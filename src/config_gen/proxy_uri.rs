@@ -1,26 +1,38 @@
-//! Protocol URI dispatcher for imported proxy nodes.
+//! Protocol URI dispatcher and decoders for imported proxy nodes.
 //!
-//! Protocol-specific decoders remain shared in the parent module until their
-//! dependency boundaries are independently qualified.
+//! Shared URI primitives and Core normalization helpers remain in the parent module.
+
+use std::collections::{HashMap, HashSet};
 
 use super::{
     Map, ParsedProxyNode, Value, build_tls_object, build_tls_object_with_default,
-    build_transport_object, decode_b64_flex, decode_ss_userinfo, detect_country_code, json,
-    normalize_awg_tag_chain, normalize_masque_key_b64, normalize_masque_vhttp,
-    normalize_utls_fingerprint, parse_awg_bool, parse_awg_h_value, parse_awg_int_or_range,
-    parse_fptn_token_nodes, parse_mieru_uri, parse_phobos_uri, parse_query_params, parse_vmess_uri,
-    parse_vpn_uri, parse_wdtt_uri, split_host_port, url_decode_percent,
+    build_transport_object, decode_b64_flex, decode_ss_userinfo, detect_country_code,
+    extract_amnezia_vpn_nodes_inner, json, normalize_awg_tag_chain, normalize_masque_key_b64,
+    normalize_masque_vhttp, normalize_utls_fingerprint, parse_amnezia_conf_outbounds_with_prefix,
+    parse_awg_bool, parse_awg_h_value, parse_awg_int_or_range, parse_fptn_token_nodes,
+    parse_query_params, parse_wdtt_uri, serialize_mieru_outbound, split_host_port, url_decode,
+    url_decode_percent,
 };
+use super::xhttp::build_xhttp_transport;
 
 pub fn parse_proxy_uri(uri: &str, idx: usize) -> Option<ParsedProxyNode> {
     let uri = uri.trim();
     if uri.is_empty() || uri.starts_with('#') {
         return None;
     }
-    let lower_uri = uri.to_ascii_lowercase();
-    if (lower_uri.starts_with("fptn:") || lower_uri.starts_with("fptnb:"))
-        && !lower_uri.starts_with("fptn://")
-        && !lower_uri.starts_with("fptnb://")
+    let fptn_token_prefix = uri
+        .get(..5)
+        .is_some_and(|head| head.eq_ignore_ascii_case("fptn:"))
+        && !uri
+            .get(..7)
+            .is_some_and(|head| head.eq_ignore_ascii_case("fptn://"));
+    let fptnb_token_prefix = uri
+        .get(..6)
+        .is_some_and(|head| head.eq_ignore_ascii_case("fptnb:"))
+        && !uri
+            .get(..8)
+            .is_some_and(|head| head.eq_ignore_ascii_case("fptnb://"));
+    if (fptn_token_prefix || fptnb_token_prefix)
         && let Some(first) = parse_fptn_token_nodes(uri).into_iter().next()
     {
         return Some(first);
@@ -1039,4 +1051,649 @@ pub fn parse_proxy_uri(uri: &str, idx: usize) -> Option<ParsedProxyNode> {
         raw_uri: uri.to_string(),
         outbound_json,
     })
+}
+
+/// Universal URI parser converting a proxy link into a `ParsedProxyNode` with native `tachyon-core` JSON.
+fn parse_vmess_uri(full_uri: &str, b64_part: &str, idx: usize) -> Option<ParsedProxyNode> {
+    let (body, raw_frag) = match b64_part.split_once('#') {
+        Some((b, f)) => (b.trim(), url_decode_percent(f)),
+        None => (b64_part.trim(), String::new()),
+    };
+    if body.contains('@') {
+        let (before_query, query_raw) = body.split_once('?').unwrap_or((body, ""));
+        let (uuid_raw, host_port_path) = before_query.rsplit_once('@')?;
+        let uuid = url_decode_percent(uuid_raw).trim().to_string();
+        if uuid.is_empty() {
+            return None;
+        }
+        let host_port = host_port_path.split('/').next().unwrap_or(host_port_path);
+        let (host, port) = split_host_port(host_port, 443)?;
+        let params = parse_query_params(query_raw);
+        let tag = if !raw_frag.trim().is_empty() {
+            raw_frag.trim().to_string()
+        } else {
+            format!("vmess-{host}:{port}-{idx}")
+        };
+        let country = detect_country_code(&tag);
+        let mut obj = Map::new();
+        obj.insert("type".into(), json!("vmess"));
+        obj.insert("tag".into(), json!(tag));
+        obj.insert("server".into(), json!(host));
+        obj.insert("server_port".into(), json!(port));
+        obj.insert("uuid".into(), json!(uuid));
+        let scy = params
+            .get("encryption")
+            .or_else(|| params.get("security"))
+            .filter(|s| !s.trim().is_empty() && *s != "tls" && *s != "none")
+            .cloned()
+            .unwrap_or_else(|| "auto".to_string());
+        obj.insert("security".into(), json!(scy));
+        if let Some(tls) = build_tls_object(&params, &host) {
+            obj.insert("tls".into(), tls);
+        }
+        if let Some(tr) = build_transport_object(&params) {
+            obj.insert("transport".into(), tr);
+        }
+        return Some(ParsedProxyNode {
+            tag,
+            protocol: "vmess".to_string(),
+            server: host,
+            server_port: port,
+            country,
+            raw_uri: full_uri.to_string(),
+            outbound_json: Value::Object(obj),
+        });
+    }
+
+    let decoded = decode_b64_flex(body)?;
+    let v: Value = serde_json::from_slice(&decoded).ok()?;
+    let host = v.get("add")?.as_str()?.to_string();
+    let port_u64 = v.get("port").and_then(|p| {
+        p.as_u64()
+            .or_else(|| p.as_str().and_then(|s| s.parse::<u64>().ok()))
+    })?;
+    let port = u16::try_from(port_u64).ok().filter(|&p| p >= 1)?;
+    let uuid = v.get("id")?.as_str()?.to_string();
+    let ps = v.get("ps").and_then(Value::as_str).unwrap_or("");
+    let tag = if !ps.trim().is_empty() {
+        ps.trim().to_string()
+    } else if !raw_frag.trim().is_empty() {
+        raw_frag.trim().to_string()
+    } else {
+        format!("vmess-{host}:{port}-{idx}")
+    };
+    let country = detect_country_code(&tag);
+    let net = v
+        .get("net")
+        .and_then(Value::as_str)
+        .unwrap_or("tcp")
+        .trim()
+        .to_ascii_lowercase();
+    let tls_on = v.get("tls").is_some_and(|tv| {
+        tv.as_bool() == Some(true)
+            || tv.as_u64() == Some(1)
+            || tv.as_str().is_some_and(|s| {
+                let lc = s.trim().to_ascii_lowercase();
+                lc == "tls" || lc == "1" || lc == "true"
+            })
+    });
+    let sni = v
+        .get("sni")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            v.get("host")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+        })
+        .unwrap_or(&host);
+    let security = v
+        .get("scy")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("auto");
+    let alter_id = v.get("aid").and_then(|a| {
+        a.as_u64()
+            .or_else(|| a.as_str().and_then(|s| s.trim().parse::<u64>().ok()))
+    });
+
+    let mut obj = Map::new();
+    obj.insert("type".into(), json!("vmess"));
+    obj.insert("tag".into(), json!(tag));
+    obj.insert("server".into(), json!(host));
+    obj.insert("server_port".into(), json!(port));
+    obj.insert("uuid".into(), json!(uuid));
+    obj.insert("security".into(), json!(security));
+    if let Some(aid) = alter_id
+        && aid > 0
+    {
+        obj.insert("alter_id".into(), json!(aid));
+    }
+    if tls_on {
+        let mut tls = Map::new();
+        tls.insert("enabled".into(), json!(true));
+        tls.insert("server_name".into(), json!(sni));
+        if let Some(fp) = v
+            .get("fp")
+            .and_then(Value::as_str)
+            .map(normalize_utls_fingerprint)
+            .filter(|s| !s.is_empty())
+        {
+            tls.insert("utls".into(), json!({ "enabled": true, "fingerprint": fp }));
+        }
+        if let Some(alpn_raw) = v
+            .get("alpn")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let alpn: Vec<&str> = alpn_raw
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect();
+            if !alpn.is_empty() {
+                tls.insert("alpn".into(), json!(alpn));
+            }
+        }
+        let insecure = v
+            .get("allowInsecure")
+            .or_else(|| v.get("insecure"))
+            .is_some_and(|iv| {
+                iv.as_bool() == Some(true)
+                    || iv.as_u64() == Some(1)
+                    || iv
+                        .as_str()
+                        .is_some_and(|s| s == "1" || s.eq_ignore_ascii_case("true"))
+            });
+        if insecure {
+            tls.insert("insecure".into(), json!(true));
+        }
+        obj.insert("tls".into(), Value::Object(tls));
+    }
+    let tr_host = v
+        .get("host")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    let tr_path = v
+        .get("path")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    match net.as_str() {
+        "ws" => {
+            let mut tr = Map::new();
+            tr.insert("type".into(), json!("ws"));
+            tr.insert(
+                "path".into(),
+                json!(if tr_path.is_empty() { "/" } else { tr_path }),
+            );
+            if !tr_host.is_empty() {
+                tr.insert("headers".into(), json!({ "Host": tr_host }));
+            }
+            obj.insert("transport".into(), Value::Object(tr));
+        }
+        "grpc" => {
+            obj.insert(
+                "transport".into(),
+                json!({
+                    "type": "grpc",
+                    "service_name": tr_path
+                }),
+            );
+        }
+        "http" | "h2" => {
+            let mut tr = Map::new();
+            tr.insert("type".into(), json!("http"));
+            tr.insert(
+                "path".into(),
+                json!(if tr_path.is_empty() { "/" } else { tr_path }),
+            );
+            if !tr_host.is_empty() {
+                let hosts: Vec<&str> = tr_host
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                if !hosts.is_empty() {
+                    tr.insert("host".into(), json!(hosts));
+                }
+            }
+            obj.insert("transport".into(), Value::Object(tr));
+        }
+        "httpupgrade" => {
+            let mut tr = Map::new();
+            tr.insert("type".into(), json!("httpupgrade"));
+            tr.insert(
+                "path".into(),
+                json!(if tr_path.is_empty() { "/" } else { tr_path }),
+            );
+            if !tr_host.is_empty() {
+                tr.insert("host".into(), json!(tr_host));
+            }
+            obj.insert("transport".into(), Value::Object(tr));
+        }
+        "xhttp" | "splithttp" => {
+            let mut primary = v.as_object().cloned().unwrap_or_default();
+            primary.insert(
+                "path".into(),
+                json!(if tr_path.is_empty() { "/" } else { tr_path }),
+            );
+            if !tr_host.is_empty() {
+                primary.insert("host".into(), json!(tr_host));
+            }
+            let extra_raw = primary.get("extra").cloned();
+            obj.insert(
+                "transport".into(),
+                build_xhttp_transport(&primary, extra_raw.as_ref(), None),
+            );
+        }
+        _ => {}
+    }
+
+    Some(ParsedProxyNode {
+        tag,
+        protocol: "vmess".to_string(),
+        server: host,
+        server_port: port,
+        country,
+        raw_uri: full_uri.to_string(),
+        outbound_json: Value::Object(obj),
+    })
+}
+
+fn parse_phobos_uri(full_uri: &str, _rest: &str, idx: usize) -> Option<ParsedProxyNode> {
+    let trimmed = full_uri.trim();
+    if trimmed.len() <= "phobos://".len()
+        || !trimmed[.."phobos://".len()].eq_ignore_ascii_case("phobos://")
+    {
+        return None;
+    }
+    let body = &trimmed["phobos://".len()..];
+    let (payload_raw, frag_raw) = match body.split_once('#') {
+        Some((b, f)) => (b, Some(f)),
+        None => (body, None),
+    };
+    let payload_trimmed = payload_raw.trim();
+    let payload = payload_trimmed
+        .strip_prefix("v1.")
+        .unwrap_or(payload_trimmed);
+    let decoded = decode_b64_flex(payload)?;
+    let conf_text = String::from_utf8(decoded).ok()?;
+    let fallback_tag = format!("phobos-{idx}");
+    let (_, mut outbound_json) =
+        parse_amnezia_conf_outbounds_with_prefix(&fallback_tag, &conf_text)
+            .into_iter()
+            .next()?;
+    let server = outbound_json
+        .get("server")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let server_port = outbound_json
+        .get("server_port")
+        .and_then(Value::as_u64)
+        .unwrap_or(51820) as u16;
+    let tag_from_frag = frag_raw
+        .map(|f| url_decode_percent(f).trim().to_string())
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("none"));
+    let tag = tag_from_frag.unwrap_or_else(|| format!("phobos-{server}:{server_port}-{idx}"));
+    if let Some(obj) = outbound_json.as_object_mut() {
+        obj.insert("tag".into(), json!(tag));
+    }
+    let country = detect_country_code(&tag);
+    Some(ParsedProxyNode {
+        tag,
+        protocol: "wireguard".to_string(),
+        server,
+        server_port,
+        country,
+        raw_uri: trimmed.to_string(),
+        outbound_json,
+    })
+}
+
+fn parse_vpn_uri(full_uri: &str, _rest: &str, idx: usize) -> Option<ParsedProxyNode> {
+    extract_amnezia_vpn_nodes_inner(full_uri, idx, "", 0)
+        .ok()
+        .and_then(|mut nodes| {
+            if nodes.is_empty() {
+                None
+            } else {
+                Some(nodes.swap_remove(0))
+            }
+        })
+}
+
+fn split_mieru_host_optional_port(hp: &str) -> Option<(String, Option<u16>)> {
+    let trimmed = hp.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(rest) = trimmed.strip_prefix('[') {
+        let (ipv6, after) = rest.split_once(']')?;
+        let host = ipv6.trim();
+        if host.is_empty() || host.chars().any(char::is_whitespace) {
+            return None;
+        }
+        if after.is_empty() {
+            return Some((host.to_string(), None));
+        }
+        let port_str = after.strip_prefix(':')?;
+        if port_str.is_empty() || !port_str.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let port = port_str.parse::<u16>().ok().filter(|&p| p >= 1)?;
+        return Some((host.to_string(), Some(port)));
+    }
+
+    if let Some((h, p_str)) = trimmed.rsplit_once(':') {
+        if h.contains(':') {
+            return None;
+        }
+        let host = h.trim();
+        if host.is_empty() || host.chars().any(char::is_whitespace) {
+            return None;
+        }
+        if p_str.is_empty() || !p_str.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let port = p_str.parse::<u16>().ok().filter(|&p| p >= 1)?;
+        return Some((host.to_string(), Some(port)));
+    }
+
+    if trimmed.chars().any(char::is_whitespace) {
+        return None;
+    }
+    Some((trimmed.to_string(), None))
+}
+
+pub(super) fn first_port_from_specs<'a>(mut specs: impl Iterator<Item = &'a str>) -> Option<u16> {
+    specs.find_map(|spec| {
+        let first = spec.split(['-', ':']).next()?.trim();
+        first.parse::<u16>().ok().filter(|&p| p >= 1)
+    })
+}
+
+pub(super) fn append_mieru_port_specs(
+    raw: &str,
+    query_specs: &mut Vec<String>,
+    seen_specs: &mut HashSet<String>,
+    has_explicit_range: &mut bool,
+    force_range: bool,
+) -> bool {
+    if force_range {
+        *has_explicit_range = true;
+    }
+    for raw_tok in raw.split(|c: char| c == ',' || c.is_whitespace()) {
+        let norm = raw_tok.trim().replace(':', "-");
+        if norm.is_empty() {
+            continue;
+        }
+        let spec = if let Some((lo_s, hi_s)) = norm.split_once('-') {
+            if lo_s.is_empty()
+                || hi_s.is_empty()
+                || !lo_s.bytes().all(|b| b.is_ascii_digit())
+                || !hi_s.bytes().all(|b| b.is_ascii_digit())
+            {
+                return false;
+            }
+            let Ok(lo) = lo_s.parse::<u32>() else {
+                return false;
+            };
+            let Ok(hi) = hi_s.parse::<u32>() else {
+                return false;
+            };
+            if !(1..=65535).contains(&lo) || !(1..=65535).contains(&hi) || lo > hi {
+                return false;
+            }
+            if lo == hi {
+                lo.to_string()
+            } else {
+                *has_explicit_range = true;
+                format!("{lo}-{hi}")
+            }
+        } else {
+            if !norm.bytes().all(|b| b.is_ascii_digit()) {
+                return false;
+            }
+            let Ok(p) = norm.parse::<u16>() else {
+                return false;
+            };
+            if p == 0 {
+                return false;
+            }
+            p.to_string()
+        };
+        if seen_specs.insert(spec.clone()) {
+            query_specs.push(spec);
+        }
+    }
+    true
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn build_mieru_parsed_node(
+    full_uri: &str,
+    scheme_lower: &str,
+    host: String,
+    auth_port: Option<u16>,
+    query_specs: Vec<String>,
+    has_explicit_range: bool,
+    username: String,
+    password: String,
+    transport_raw: Option<&str>,
+    multiplexing: Option<&str>,
+    traffic_pattern: Option<&str>,
+    handshake_mode: Option<&str>,
+    tag_override: &str,
+    profile: Option<&str>,
+) -> Option<ParsedProxyNode> {
+    if host.is_empty() || username.is_empty() || password.is_empty() {
+        return None;
+    }
+
+    let single_port: Option<u16>;
+    let mut port_ranges: Vec<String> = Vec::new();
+    if !query_specs.is_empty() {
+        let single_query_port = if query_specs.len() == 1
+            && !has_explicit_range
+            && query_specs[0].bytes().all(|b| b.is_ascii_digit())
+        {
+            query_specs[0].parse::<u16>().ok().filter(|&p| p >= 1)
+        } else {
+            None
+        };
+        if let Some(sqp) = single_query_port {
+            if auth_port.is_none() || auth_port == Some(sqp) || scheme_lower == "mierus" {
+                single_port = Some(sqp);
+            } else {
+                single_port = auth_port;
+                port_ranges = query_specs;
+            }
+        } else {
+            port_ranges = query_specs;
+            single_port = auth_port;
+        }
+    } else {
+        single_port = Some(auth_port?);
+    }
+
+    let transport = if transport_raw
+        .map(|s| s.trim().eq_ignore_ascii_case("UDP"))
+        .unwrap_or(false)
+    {
+        "UDP"
+    } else {
+        "TCP"
+    };
+
+    let display_port = port_ranges
+        .first()
+        .cloned()
+        .or_else(|| single_port.map(|p| p.to_string()))
+        .unwrap_or_default();
+    let tag_trim = tag_override.trim();
+    let tag = if !tag_trim.is_empty() {
+        tag_trim.to_string()
+    } else if let Some(prof) = profile.map(str::trim).filter(|s| !s.is_empty()) {
+        prof.to_string()
+    } else {
+        format!("{host}:{display_port}")
+    };
+    let country = detect_country_code(&tag);
+
+    let mut obj = Map::new();
+    obj.insert("type".into(), json!("mieru"));
+    obj.insert("tag".into(), json!(tag));
+    obj.insert("server".into(), json!(host));
+    obj.insert("transport".into(), json!(transport));
+    obj.insert("username".into(), json!(username));
+    obj.insert("password".into(), json!(password));
+    if !port_ranges.is_empty() {
+        obj.insert("server_ports".into(), json!(port_ranges));
+    }
+    if let Some(sp) = single_port {
+        obj.insert("server_port".into(), json!(sp));
+    }
+    if let Some(mux) = multiplexing.map(str::trim).filter(|s| !s.is_empty()) {
+        obj.insert("multiplexing".into(), json!(mux));
+    }
+    if let Some(tp) = traffic_pattern.map(str::trim).filter(|s| !s.is_empty()) {
+        obj.insert("traffic_pattern".into(), json!(tp));
+    }
+    if let Some(hm) = handshake_mode.map(str::trim).filter(|s| !s.is_empty()) {
+        obj.insert("handshake_mode".into(), json!(hm));
+    }
+
+    let summary_port = single_port
+        .or_else(|| first_port_from_specs(port_ranges.iter().map(String::as_str)))
+        .unwrap_or(0);
+    let out_val = Value::Object(obj);
+    let raw_uri = if full_uri.is_empty() {
+        serialize_mieru_outbound(&out_val).unwrap_or_else(|| "clash:mieru".to_string())
+    } else {
+        full_uri.to_string()
+    };
+
+    Some(ParsedProxyNode {
+        tag,
+        protocol: "mieru".to_string(),
+        server: host,
+        server_port: summary_port,
+        country,
+        raw_uri,
+        outbound_json: out_val,
+    })
+}
+
+fn parse_mieru_uri(full_uri: &str, scheme_lower: &str, rest: &str) -> Option<ParsedProxyNode> {
+    let (before_hash, raw_fragment) = match rest.split_once('#') {
+        Some((b, f)) => (b, url_decode_percent(f).trim().to_string()),
+        None => (rest, String::new()),
+    };
+    let (authority_and_path, query_str) = match before_hash.split_once('?') {
+        Some((a, q)) => (a, q),
+        None => (before_hash, ""),
+    };
+    let authority = authority_and_path
+        .split('/')
+        .next()
+        .unwrap_or(authority_and_path);
+
+    let (raw_userinfo, host_port_part) = match authority.rsplit_once('@') {
+        Some((u, hp)) => (u, hp),
+        None => ("", authority),
+    };
+    let (host, auth_port) = split_mieru_host_optional_port(host_port_part)?;
+
+    let (username, mut password) = if raw_userinfo.is_empty() {
+        (String::new(), String::new())
+    } else if let Some((raw_u, raw_p)) = raw_userinfo.split_once(':') {
+        (url_decode_percent(raw_u), url_decode_percent(raw_p))
+    } else {
+        (url_decode_percent(raw_userinfo), String::new())
+    };
+
+    let mut params: HashMap<String, String> = HashMap::new();
+    let mut query_specs: Vec<String> = Vec::new();
+    let mut seen_specs: HashSet<String> = HashSet::new();
+    let mut has_explicit_range = false;
+
+    for pair in query_str.split('&') {
+        if pair.is_empty() {
+            continue;
+        }
+        let (raw_k, raw_v) = pair.split_once('=').unwrap_or((pair, ""));
+        let key = url_decode(raw_k).trim().to_ascii_lowercase();
+        if key.is_empty() {
+            continue;
+        }
+        let val = if matches!(
+            key.as_str(),
+            "traffic-pattern" | "traffic_pattern" | "password" | "pass"
+        ) {
+            url_decode_percent(raw_v)
+        } else {
+            url_decode(raw_v)
+        }
+        .trim()
+        .to_string();
+        if !val.is_empty()
+            && matches!(
+                key.as_str(),
+                "port" | "ports" | "port-range" | "server_ports"
+            )
+            && !append_mieru_port_specs(
+                &val,
+                &mut query_specs,
+                &mut seen_specs,
+                &mut has_explicit_range,
+                key != "port",
+            )
+        {
+            return None;
+        }
+        params.insert(key, val);
+    }
+
+    if password.is_empty() {
+        password = params
+            .get("password")
+            .or_else(|| params.get("pass"))
+            .cloned()
+            .unwrap_or_default();
+    }
+
+    build_mieru_parsed_node(
+        full_uri,
+        scheme_lower,
+        host,
+        auth_port,
+        query_specs,
+        has_explicit_range,
+        username,
+        password,
+        params
+            .get("protocol")
+            .or_else(|| params.get("transport"))
+            .or_else(|| params.get("network"))
+            .map(String::as_str),
+        params
+            .get("multiplexing")
+            .or_else(|| params.get("mux"))
+            .map(String::as_str),
+        params
+            .get("traffic-pattern")
+            .or_else(|| params.get("traffic_pattern"))
+            .map(String::as_str),
+        params
+            .get("handshake-mode")
+            .or_else(|| params.get("handshake_mode"))
+            .map(String::as_str),
+        &raw_fragment,
+        params.get("profile").map(String::as_str),
+    )
 }
