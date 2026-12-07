@@ -354,3 +354,11 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - Use bounded ASCII-insensitive comparisons for wrapper schemes and FPTN dispatch instead of lowercasing the entire subscription. Use `str::get` to reject non-boundary UTF-8 slices safely. Preserve the existing case-sensitive payload and wrapper suffix rules.
 - The original Base64 candidate is borrowed; the optional percent-decoded candidate is still owned and tried second. Keep recursion depth and decode order unchanged. The existing `unwrap_subscription_entry` owned-string API is unchanged.
 - Regression coverage checks mixed-case wrapper schemes, UTF-8 boundary handling and preservation of payload case. Existing percent/Base64/BOM tests remain. This is a source-level allocation reduction, not a measured runtime improvement.
+
+## Core subscription parser allocation reductions — 2026-12-07
+
+- `normalize_core_subscription_outbounds` builds URLTest membership from borrowed `&str` values in the original Core JSON input. This avoids one owned `String` per member and allows `raw_nodes` to be mutated independently. Preserve exact tag matching and the existing selector exposure rules.
+- Subscription stub-host classification trims the same bracket/trailing-dot forms as before and compares the borrowed host with ASCII-insensitive predicates. Keep `.invalid`, `0.0.0.0`, `::` and the expanded unspecified IPv6 address semantics unchanged.
+- Unsupported-client tag detection preserves the existing phrase allowlist. It borrows already-lowercase tags and allocates a lowercase copy only when a Unicode uppercase character is present, preserving English and Russian matching.
+- `decode_base64_flex_bytes` first tries the standard padded Base64 engine directly when the input contains no ASCII whitespace or URL-safe alphabet characters. On failure it retains the existing normalization path for whitespace, URL-safe alphabets and missing padding. This is a source-level allocation reduction, not a measured runtime speedup.
+- Regression coverage includes mixed-case host/tag detection, UTF-8 boundaries, standard padded/unpadded, whitespace-containing and URL-safe Base64 inputs. Exact-source CI remains required.

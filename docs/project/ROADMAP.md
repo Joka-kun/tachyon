@@ -5,7 +5,7 @@ Last updated: 2026-12-07
 ## Current baseline
 
 - Repository: `Joka-kun/tachyon`; active working branch: `product`.
-- Latest source baseline: `a905f0141332ae578c0bf476f5d3b71f609bc3fd`. Retains the qualified parser consolidation, borrowed JSON subscription normalization, borrowed port ranges and URLTest labels. Subscription wrapper and FPTN dispatch compare only the ASCII prefix instead of lowercasing the entire input; the Base64 fallback borrows its original candidate and no longer allocates a candidate vector. The existing owned wrapper return API and percent-decoding order are preserved. Added regression coverage for mixed-case schemes, UTF-8 boundaries and case-sensitive payloads. Exact-source CI [47875834481](https://github.com/Joka-kun/tachyon/actions/runs/47875834481) was pending at review. The previous fully qualified source `69d20a4` passed [47866956965](https://github.com/Joka-kun/tachyon/actions/runs/47866956965). Runtime speedup is unmeasured.
+- Latest source baseline: `c793f270226c4d56c7499b2a57f6cf0ca3d4ea89`. In addition to borrowed JSON normalization, port ranges and URLTest labels, the Core subscription selector now borrows URLTest member tags from the original JSON rather than allocating a `String` per member. Subscription stub detection compares hostnames without lowercase copies, only lowercases a tag when Unicode uppercase characters are present, and retains the exact existing stub phrase set. Valid standard padded Base64 is decoded directly before the compatibility normalizer. Added regression tests for mixed-case hosts/tags, UTF-8 boundaries and Base64 fallback formats. Exact-source CI [47878246399](https://github.com/Joka-kun/tachyon/actions/runs/47878246399) is queued. No runtime performance percentages are claimed.
 - Fork package version remains `2.0.0`. The latest reviewed upstream baseline is `v2.0.1-rc.15` at `57f3d38ac021db2b8a62de2cfe7f79d35ce66950`, the current upstream default branch `main` (no upstream `2.0` branch). Selected RC14 stack-safety and OpenVPN UCI-import changes are backported; do not bump the package version or merge upstream blindly.
 - Git ancestry against upstream `main`: `product` is 1042 commits ahead and 104 behind; merge base `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`. These are graph counts, not a recommendation to merge; only selectively backport relevant fixes.
 - Branches: `main`, `product`, and `qualification/product-upstream-config-plan-projection-20261206`. Open PRs: **0**. No new branches or PRs were created.
@@ -65,9 +65,11 @@ Last updated: 2026-12-07
 
 - [x] Re-audit the source tree at `a905f01`: 652 tracked blobs, 28,927,135 bytes, zero identical blob groups or suspicious temporary/build-output paths. No files proven unused; no file deletion.
 
+- [x] Re-audit the exact source tree at `c793f27`: 652 tracked blobs, 28,929,888 bytes, zero duplicate blob groups and no suspicious temporary, backup, or build-output paths. No file was proven unused, so no deletion was made.
+
 ## Current CI qualification
 
-- Current product source commit: `a905f0141332ae578c0bf476f5d3b71f609bc3fd`; exact-source workflow [47875834481](https://github.com/Joka-kun/tachyon/actions/runs/47875834481) was pending at review. Do not treat the latest source as qualified until that workflow succeeds.
+- Current product source commit: `c793f270226c4d56c7499b2a57f6cf0ca3d4ea89`; exact-source workflow [47878246399](https://github.com/Joka-kun/tachyon/actions/runs/47878246399) is queued. The preceding formatting-correction baseline `0ece2b0` has passed formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust dependency checks, MIPS32 atomic checks and musl cross-compilation; ARMv6/ARMv7 package qualification is still running at this update. Do not treat `c793f27` as qualified until its own exact-source workflow passes.
 - The previous source baseline `69d20a4` passed all four workflow jobs: ShellCheck and Packager Check, Frontend CI and Locale Sync, Rust Check/Test/Pure-Rust Audit, and Product ARM64 package qualification. The preceding `c20cce9` workflow also succeeded.
 - The Amnezia module boundary and feature-gated Base64 imports were corrected and qualified on those previous source baselines.
 - The CI workflow rebases generated frontend commits onto the latest `product` branch, refuses conflicts and retries fast-forward publication without force-push.
@@ -87,6 +89,9 @@ Last updated: 2026-12-07
 - [ ] Keep Tachyon Core and the live router unchanged until a separately approved qualification and deployment step.
 
 ## P1 — Performance and architecture
+- [x] Borrow Core subscription URLTest member tags from the input JSON instead of allocating owned strings; preserve case-sensitive tag matching and selector visibility behavior.
+- [x] Remove per-node host lowercase/copy allocations from subscription stub detection; normalize unsupported-client tags only when uppercase Unicode characters are present, retaining the exact original phrase allowlist.
+- [x] Add a direct standard padded Base64 decode path before the legacy whitespace/URL-safe/unpadded compatibility normalization; preserve the fallback behavior and add regression coverage.
 
 - [x] Replace owned URLTest membership keys and labels with borrowed string slices; retain last-group-wins behavior and hidden-node metadata, with a regression test (`c40491f`). Exact-source CI must qualify this change before release.
 - [x] Eliminate temporary owned port-spec strings and vector allocation in JSON outbound normalization; retain the shared Mieru range parser and add regression coverage (`8bc8b90`). Exact-source CI pending.
