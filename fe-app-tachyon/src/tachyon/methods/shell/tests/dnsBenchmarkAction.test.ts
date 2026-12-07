@@ -170,7 +170,7 @@ describe('TachyonShellMethods DNS Benchmark Actions', () => {
       }),
     );
   });
-  
+
   it('forwards the selected DNS benchmark recommendation as inline JSON', async () => {
     const recommendation = {
       dns_type: 'doh',
@@ -202,5 +202,4 @@ describe('TachyonShellMethods DNS Benchmark Actions', () => {
       }),
     );
   });
-
 });
