@@ -683,9 +683,25 @@ async fn explain_exclusion_trs_match_with_rt(
             };
 
             let output_text = String::from_utf8_lossy(&output.stdout);
-            let matched = output_text
+            let output_lines: Vec<&str> = output_text
                 .lines()
-                .any(|line| line.trim().starts_with("[0] match"));
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .collect();
+            let matched = output_lines
+                .iter()
+                .any(|line| line.starts_with("[0] match"));
+            let explicit_no_match = output_lines
+                .iter()
+                .all(|line| line.starts_with("[0] no match"));
+            if !matched && !output_lines.is_empty() && !explicit_no_match {
+                unavailable_reason.get_or_insert_with(|| {
+                    format!(
+                        "Core matcher returned an unrecognized result for exclusion list '{token}'"
+                    )
+                });
+                continue;
+            }
 
             if let (Some(file_fp), Some(matcher_fp)) = (file_fp, matcher_fp) {
                 let mut rt = rt_lock.write().await;
@@ -2629,7 +2645,6 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[cfg(unix)]
     #[tokio::test]
     async fn trs_exclusion_check_distinguishes_no_match_from_unavailable() {
         use std::os::unix::fs::PermissionsExt;
@@ -2674,6 +2689,18 @@ mod tests {
             TrsExclusionResult::Matched("excluded_trs:test".to_string())
         );
 
+        let empty = write_matcher("matcher-empty", "", 0);
+        assert_eq!(
+            explain_exclusion_trs_match_with_rt(&empty, "example.com", &data, &rt).await,
+            TrsExclusionResult::NoMatch
+        );
+
+        let unknown = write_matcher("matcher-unknown", "unexpected output", 0);
+        assert!(matches!(
+            explain_exclusion_trs_match_with_rt(&unknown, "example.com", &data, &rt).await,
+            TrsExclusionResult::Unavailable(_)
+        ));
+
         let failed = write_matcher("matcher-failed", "", 2);
         assert!(matches!(
             explain_exclusion_trs_match_with_rt(&failed, "example.com", &data, &rt).await,
@@ -2702,6 +2729,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn trs_match_cache_reuses_positive_and_negative_results_and_invalidates_changed_files() {
         use std::os::unix::fs::PermissionsExt;
