@@ -177,9 +177,9 @@ fn build_source_eligibility_index(sources: &[OutboundSource]) -> SourceEligibili
     index
 }
 
-fn is_section_eligible_with_index(
+fn is_section_eligible_with_source_lookup(
     sec: &RoutingSection,
-    source_index: &SourceEligibilityIndex<'_>,
+    mut source_is_tunnel: impl FnMut(&str) -> Option<bool>,
 ) -> bool {
     if !sec.enabled
         || matches_ascii_case_insensitive(&sec.action, NON_TUNNEL_ACTIONS)
@@ -200,7 +200,7 @@ fn is_section_eligible_with_index(
         let mut found_any = false;
         let mut has_tunnel_source = false;
         for source_ref in &sec.outbound_source_refs {
-            if let Some(&is_tunnel_source) = source_index.get(source_ref.as_str()) {
+            if let Some(is_tunnel_source) = source_is_tunnel(source_ref.as_str()) {
                 found_any = true;
                 if is_tunnel_source {
                     has_tunnel_source = true;
@@ -216,11 +216,28 @@ fn is_section_eligible_with_index(
     true
 }
 
+fn is_section_eligible_with_index(
+    sec: &RoutingSection,
+    source_index: &SourceEligibilityIndex<'_>,
+) -> bool {
+    is_section_eligible_with_source_lookup(sec, |source_ref| {
+        source_index.get(source_ref).copied()
+    })
+}
+
 /// Returns `true` strictly for active tunnel/proxy sections eligible as Smart Detect targets.
 /// Non-tunnel actions (`block`, `reject`, `direct`, `bypass`, `dns`, `desync`, `hosts`) and
 /// modular `Core Desync`-only sections are unconditionally excluded.
 pub fn is_section_eligible(sec: &RoutingSection, sources: &[OutboundSource]) -> bool {
-    is_section_eligible_with_index(sec, &build_source_eligibility_index(sources))
+    // A one-off query is cheaper as a linear lookup; multi-section callers build and reuse the index.
+    is_section_eligible_with_source_lookup(sec, |source_ref| {
+        sources
+            .iter()
+            .find(|source| source.enabled && source.id == source_ref)
+            .map(|source| {
+                !matches_ascii_case_insensitive(&source.source_type, NON_TUNNEL_SOURCE_TYPES)
+            })
+    })
 }
 
 /// Resolve ordered eligible target section IDs for Smart Detect:
@@ -2049,6 +2066,14 @@ mod tests {
             !is_section_eligible(&section, &first_enabled),
             "the first enabled matching source remains authoritative"
         );
+        assert_eq!(
+            is_section_eligible(&section, &first_enabled),
+            is_section_eligible_with_index(
+                &section,
+                &build_source_eligibility_index(&first_enabled)
+            ),
+            "indexed and one-off lookup paths must agree"
+        );
 
         let disabled_then_enabled = vec![
             OutboundSource {
@@ -2073,6 +2098,41 @@ mod tests {
         assert!(
             !is_section_eligible(&section, &disabled_then_enabled),
             "disabled duplicates are skipped, then the first enabled match wins"
+        );
+        assert_eq!(
+            is_section_eligible(&section, &disabled_then_enabled),
+            is_section_eligible_with_index(
+                &section,
+                &build_source_eligibility_index(&disabled_then_enabled)
+            ),
+            "indexed and one-off lookup paths must agree"
+        );
+
+        let disabled_tunnel_then_enabled_proxy = vec![
+            OutboundSource {
+                id: "duplicate".to_string(),
+                enabled: false,
+                source_type: "desync".to_string(),
+                ..Default::default()
+            },
+            OutboundSource {
+                id: "duplicate".to_string(),
+                enabled: true,
+                source_type: "vless".to_string(),
+                ..Default::default()
+            },
+        ];
+        assert!(
+            is_section_eligible(&section, &disabled_tunnel_then_enabled_proxy),
+            "disabled duplicate sources must not mask a later enabled tunnel source"
+        );
+        assert_eq!(
+            is_section_eligible(&section, &disabled_tunnel_then_enabled_proxy),
+            is_section_eligible_with_index(
+                &section,
+                &build_source_eligibility_index(&disabled_tunnel_then_enabled_proxy)
+            ),
+            "indexed and one-off lookup paths must agree"
         );
     }
 
