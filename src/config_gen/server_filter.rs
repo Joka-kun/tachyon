@@ -667,19 +667,6 @@ impl<'a> CompiledTagFilter<'a> {
     }
 }
 
-pub(super) fn tag_matches_keyword_or_telemetry(
-    tag: &str,
-    pattern: &str,
-    known_prefixes: &[String],
-) -> bool {
-    let Some(mut filter) = CompiledTagFilter::new(pattern) else {
-        return false;
-    };
-    let mut tag_lower = None;
-    filter.matches(tag, known_prefixes, &mut tag_lower)
-}
-
-/// Lowercase and trim static keywords once when a source-filter plan is built.
 fn lowercase_keywords(keywords: &[String]) -> Vec<String> {
     keywords
         .iter()

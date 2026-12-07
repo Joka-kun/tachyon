@@ -42,13 +42,12 @@ mod wdtt;
 mod xhttp;
 
 pub(crate) use self::server_filter::subscription_keyword_passes;
-pub(super) use self::server_filter::{
-    CompiledSourceFilter, matches_iso_or_eu_telemetry_date, passes_source_filters,
-    server_tag_matches, strip_node_tag_prefix, tag_matches_keyword_or_telemetry,
+use self::server_filter::{CompiledSourceFilter, server_tag_matches, strip_node_tag_prefix};
+#[cfg(test)]
+use self::server_filter::{
+    is_dynamic_telemetry_segment, matches_iso_or_eu_telemetry_date, passes_source_filters,
 };
-pub use self::server_filter::{
-    is_dynamic_telemetry_segment, server_filter_name_matches, strip_dynamic_server_telemetry,
-};
+pub use self::server_filter::{server_filter_name_matches, strip_dynamic_server_telemetry};
 
 #[cfg(test)]
 use self::desync::CS2_STUN_UDP_FAKE_PAYLOAD;
