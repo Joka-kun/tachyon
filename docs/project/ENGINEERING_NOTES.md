@@ -215,6 +215,24 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - The early-exit probe is 16 × 50 ms (800 ms), matching the upstream reliability window. This catches delayed startup exits beyond the previous 200 ms window but can add up to 600 ms to a successful start/reload check; treat it as a reliability tradeoff, not a speed improvement.
 - A Unix regression test uses a mock Core process that exits after 350 ms to ensure the delayed failure is observed.
 
+## DNS benchmark recommendation apply — 2026-12-07
+
+- The benchmark writes its measured recommendation to `runtime_state_dir()/dns-benchmark-cache.json`.
+- The UI keeps the selected recommendation and passes it as one JSON CLI argument to `dns_benchmark_apply`; the shell command timeout is 30 seconds. Legacy explicit `dns_type` / address arguments remain supported.
+- Recommendation precedence is inline payload first, then the cached benchmark result, then conservative defaults. Explicit legacy type/address arguments override their corresponding values.
+- Apply `dns_type`, `dns_upstream_mode`, `dns_server`, `bootstrap_dns_server` and `dns_fallback_server` together. Clear the legacy scalar `fallback_dns_server` so its default cannot leak into generated fallback DNS.
+- Persist the JSON/UCI mirror while holding the existing UCI transaction gate, then import/commit through `sync_uci_to_rust_store_inner_uci_locked`. Keep this merge/revision path; do not bypass it with a second direct Store writer.
+- On success, invalidate the LuCI UCI client cache and reload the page. Backend tests cover inline-over-cache precedence, cache fallback and clearing the legacy fallback; frontend tests cover JSON argument forwarding.
+- The previous implementation ignored the measured recommendation and always wrote fixed Cloudflare/Google values. The fix corrects application semantics; any DNS latency improvement still requires a real router benchmark.
+
+## Upstream gap triage — 2026-12-07
+
+- Do not bulk-port the remaining 103 upstream commits. The current upstream default branch is `main`; no upstream `2.0` branch is published.
+- TDLT is a new 1,609-line codec plus roughly 500 lines of updater/catalog integration. Defer it until actual rule-set payload sizes and same-router bandwidth, CPU and flash-write savings justify the added format/parser surface.
+- `source_hostname` and per-rule `override_address` / `override_port` / `udp_timeout` require Store schema, UCI migration, UI and exact Core-schema regression coverage. Defer until a concrete routing use case is selected.
+- DNS optimistic/serve-stale, RDRC, mDNS, DHCP and split-DNS fields are Core-facing capabilities. Do not emit them until the pinned original Tachyon Core accepts each field and safe fallback behavior is tested.
+- Full-only DNS Path Doctor and Route Guard are optional diagnostics; keep them out of the minimal runtime. No alternate proxy core or Tachyon Core source modification is allowed.
+
 ## Node 24-compatible GitHub Actions — 2026-12-07
 
 - CI, build and docs workflows pin Node 24-compatible GitHub Actions releases to immutable commit SHAs. Keep the SHA pins and version comments together; do not revert to deprecated Node 20 action releases.
