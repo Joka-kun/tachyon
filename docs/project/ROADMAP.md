@@ -5,7 +5,7 @@ Last updated: 2026-12-07
 ## Current baseline
 
 - Repository: `Joka-kun/tachyon`; active working branch: `product`.
-- Latest source baseline: `4d6ed3067f17632be28543c975b324b3a4070c86`. The 1,200-line LuCI shell/translation/static-asset block lives in `src/ubus_bridge/ui.rs`; merged-subscription outbound construction avoids cloning the full `OutboundSource` and re-copying its cached node vector; Full and Safe Minimal now honor `dns_upstream_mode`. Exact-source CI [47839773347](https://github.com/Joka-kun/tachyon/actions/runs/47839773347) is pending.
+- Latest source baseline: `3b4bcc275ae60ff4a32981b8be2ae826e43c587d`. The 1,200-line LuCI shell/translation/static-asset block lives in `src/ubus_bridge/ui.rs`; merged-subscription outbound construction avoids cloning the full `OutboundSource` and re-copying its cached node vector; Full and Safe Minimal now honor `dns_upstream_mode`. Existing config expectations now reflect the `parallel` default. Exact-source CI [47840385118](https://github.com/Joka-kun/tachyon/actions/runs/47840385118) is pending.
 - Fork package version remains `2.0.0`. The latest reviewed upstream baseline is `v2.0.1-rc.15` at `57f3d38ac021db2b8a62de2cfe7f79d35ce66950`, the current upstream default branch `main` (no upstream `2.0` branch). Selected RC14 stack-safety and OpenVPN UCI-import changes are backported; do not bump the package version or merge upstream blindly.
 - Git ancestry against upstream `main`: `product` is 1027 commits ahead and 104 behind; merge base `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`. These are graph counts, not a recommendation to merge; only selectively backport relevant fixes.
 - Branches: `main`, `product`, and `qualification/product-upstream-config-plan-projection-20261206`. Open PRs: **0**. No new branches or PRs were created.
@@ -34,14 +34,14 @@ Last updated: 2026-12-07
 - [x] Remove duplicate Telegram mirror sync after quick fixes, snapshot restore and snapshot import.
 - [x] Correct snapshot-merge test fixtures so the canonical Store and shared JSON mirror use the same three-way-merge baseline.
 - [x] Move ARM64 package qualification into the `product` workflow. The qualification ref no longer triggers CI.
-- [x] Re-audit the exact `product` tree at `4d6ed30`: 644 tracked blobs, 28,897,750 bytes; 0 duplicate blob groups, no temporary/backup/old/scratch path matches and no tracked build-output directories. The previously identified unreferenced Worker Cycle 2 snapshot remains removed; no runtime source, test, migration fixture or provenance file was deleted.
+- [x] Re-audit the exact `product` tree at `3b4bcc2`: 644 tracked blobs, 28,898,730 bytes; 0 duplicate blob groups, no temporary/backup/old/scratch path matches and no tracked build-output directories. The previously identified unreferenced Worker Cycle 2 snapshot remains removed; no runtime source, test, migration fixture or provenance file was deleted.
 - [x] Add a complete Selective TProxy target plan shared by nftables and iptables. Missing, unsupported, truncated or over-budget CIDR inputs now select full TProxy instead of silently omitting targets.
 - [x] Reuse one iptables target plan across IPv4, IPv6 and router OUTPUT rules; use effective runtime IPv6 state in config generation.
 - [x] Add regression coverage for unavailable community subnet caches, router-originated traffic and nested remote-subnet conditions (active parent and child fixtures).
 - [x] Complete a first-pass audit of the rc.12 upstream gap; several high-value refactors are already present in the fork, and optional feature modules were deliberately not imported.
 - [x] Review upstream RC14 stack and OpenVPN import changes selectively: heap-box identified heavy async paths and Store bootstrap (`2c2946c`); preserve all OpenVPN CA/certificate/key/TLS UCI fields in the fork importer (`30f648e`).
 - [x] Reduce merged-subscription config-build allocations: keep the original `OutboundSource` borrowed and construct one owned merged-node vector instead of cloning the full source plus cloning cached nodes again. Preserve output equivalence with a regression test (`b7658f3`, test-only wrapper cleanup `e896b55`).
-- [x] Backport the RC15 DNS upstream-mode mapping: `parallel` and `fastest` are preserved; sequential, empty and unknown values safely map to Core `stable` in both Full and Safe Minimal configs. Regression coverage exercises both builders (`4d6ed30`).
+- [x] Backport the RC15 DNS upstream-mode mapping: `parallel` and `fastest` are preserved; sequential, empty and unknown values safely map to Core `stable` in both Full and Safe Minimal configs. Regression coverage exercises both builders (`4d6ed30`). Update existing default-mode expectations to `parallel`, matching `RouterStoreData::default()` (`3b4bcc2`).
 - [ ] Continue selective RC15 review for AWG v3.1 gating and WARP scanner improvements; do not bulk-merge.
 - [x] Port selected rc.13 Core-compatibility safeguards: parse unclosed indexed errors, safely strip unsupported route fields, remove unsupported DNS server references, retain safe partial DNS fallback for untagged servers, and sanitize remote-only rule-set fields (`8d1f19c`, `226eb4c`).
 - [x] Retry Core startup once after stripping recognized unsupported optional fields before falling back to Safe Minimal (`da2793e`).
@@ -61,9 +61,9 @@ Last updated: 2026-12-07
 
 ## Current CI qualification
 
-- Current product source commit: `4d6ed3067f17632be28543c975b324b3a4070c86`. Exact-source workflow [47839773347](https://github.com/Joka-kun/tachyon/actions/runs/47839773347) is queued.
-- The preceding UI-extraction source baseline `3341d3e` has passed Frontend CI, ShellCheck/Packager, Rust formatting, Clippy, Full/Light unit tests, service-probe prerequisites, Pure-Rust musl dependency checks and MIPS32 atomic checks. Its musl cross-compilation/package qualification is still running in [47838335979](https://github.com/Joka-kun/tachyon/actions/runs/47838335979).
-- The latest source adds the merged-subscription allocation reduction and DNS upstream-mode mapping. Do not claim the latest tree qualified until exact-source workflow 47839773347 completes successfully.
+- Current product source commit: `3b4bcc275ae60ff4a32981b8be2ae826e43c587d`. Exact-source workflow [47840385118](https://github.com/Joka-kun/tachyon/actions/runs/47840385118) is pending.
+- The preceding UI-extraction source baseline `3341d3e` has passed Frontend CI, ShellCheck/Packager, Rust formatting, Clippy, Full/Light unit tests, service-probe prerequisites, Pure-Rust musl dependency checks and MIPS32 atomic checks. Its ARMv6/ARMv7 package qualification is still running in [47838335979](https://github.com/Joka-kun/tachyon/actions/runs/47838335979).
+- The latest source adds the merged-subscription allocation reduction, DNS upstream-mode mapping and default-mode regression updates. Do not claim the latest tree qualified until exact-source workflow 47840385118 completes successfully.
 - CI does not replace same-device runtime benchmarking for throughput, latency, CPU, peak RSS or allocation claims.
 - No release, package promotion, installation or deployment was performed.
 

@@ -269,4 +269,4 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - The persisted `dns_upstream_mode` setting and DNS benchmark apply path must drive the `dns-remote` group in both Full and Safe Minimal config builders.
 - Map `parallel` to Core mode `parallel`, `fastest` to `fastest`, and sequential/empty/unknown values to the compatible `stable` mode.
 - Normalize with `trim()` and `eq_ignore_ascii_case()`; avoid allocating a lowercased copy on the config-compilation path.
-- Regression coverage checks the same mapping in both builders. This is a fork-side config-generation fix; Tachyon Core is unchanged.
+- Regression coverage checks the same mapping in both builders. `RouterStoreData::default()` is `parallel`; existing full-config fixtures must expect `parallel` rather than `stable` when they do not override the setting. This is a fork-side config-generation fix; Tachyon Core is unchanged.
