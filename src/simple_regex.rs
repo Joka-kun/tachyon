@@ -756,7 +756,6 @@ impl CompiledRegex {
         RegexMatchScratch::new(self.states.len())
     }
 
-    #[cfg(test)]
     pub(crate) fn is_match(&self, text: &str) -> bool {
         let mut scratch = self.new_scratch();
         self.is_match_with_scratch(text, &mut scratch)
