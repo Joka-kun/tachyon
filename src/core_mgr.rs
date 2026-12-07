@@ -2423,7 +2423,8 @@ impl CoreManager {
             .spawn()
             .map_err(|e| format!("tachyon-core spawn failed: {e:#}"))?;
 
-        for _ in 0..4 {
+        // Keep the 800ms grace window used by upstream: slow Core builds can fail after 200ms.
+        for _ in 0..16 {
             tokio::time::sleep(Duration::from_millis(50)).await;
             if let Ok(Some(status)) = child.try_wait() {
                 let mut early_err = String::new();
@@ -13605,4 +13606,41 @@ mod subscription_memory_update_tests {
         drop(removed_store);
         assert_eq!(removed_lock.revision(), removed_revision);
     }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn spawn_probe_detects_delayed_startup_exit() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!(
+            "tachyon-core-startup-probe-{}",
+            crate::crypto_gen::generate_hex(8)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("fake-core");
+        std::fs::write(&script, "#!/bin/sh\nsleep 0.35\nexit 1\n").unwrap();
+        let mut permissions = std::fs::metadata(&script).unwrap().permissions();
+        permissions.set_mode(0o755);
+        std::fs::set_permissions(&script, permissions).unwrap();
+
+        let cfg_path = dir.join("config.json");
+        let result = CoreManager::spawn_and_verify_core(
+            script.to_str().unwrap(),
+            &cfg_path,
+            0,
+        )
+        .await;
+        match result {
+            Err(err) => assert!(err.contains("exited immediately"), "{err}"),
+            Ok(mut child) => {
+                let _ = child.kill().await;
+                let _ = child.wait().await;
+                let _ = std::fs::remove_dir_all(&dir);
+                panic!("delayed Core startup failure escaped the 800ms probe window");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+
 }
