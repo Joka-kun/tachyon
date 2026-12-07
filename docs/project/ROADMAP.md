@@ -5,7 +5,7 @@ Last updated: 2026-12-07
 ## Current baseline
 
 - Repository: `Joka-kun/tachyon`; active working branch: `product`.
-- Latest source baseline: `69d20a4b2dde781e1a227ed24b2950bdf34d3aa7`. Desync, AmneziaWG/Phobos, FPTN, JSON/Clash subscription, server-inbound and XHTTP logic remain isolated in focused modules. Amnezia/Xray normalization borrows outbound JSON slices; JSON subscription normalization chains borrowed `outbounds` and `endpoints` without an intermediate deep-cloned vector; the Amnezia `last_config` path reuses its owned JSON value rather than cloning it again. The AWG boolean parser is exposed through the parent module for URI dispatch, and URL-safe base64 is gated to tests/server-inbounds so the Light runtime stays free of unused imports. Exact-source CI [47866956965](https://github.com/Joka-kun/tachyon/actions/runs/47866956965) is queued for this source commit. The preceding baseline [47865299111](https://github.com/Joka-kun/tachyon/actions/runs/47865299111) passed formatting, both Clippy profiles, unit tests, service-probe prerequisites, Pure-Rust dependency checks and MIPS32 atomic checks; musl cross-compilation is running and ARM package qualification remains pending.
+- Latest source baseline: `8bc8b90adb3814439e15b489d04194ff6591c643`. The focused parser modules, borrowed JSON subscription normalization, Amnezia ownership optimization and Full/Light import fixes are retained. The port-range parser now reads borrowed string slices directly, without allocating an intermediate vector or copying each string; regression coverage preserves explicit-port precedence, first-valid-range selection and invalid-input handling. Exact-source CI [47875481266](https://github.com/Joka-kun/tachyon/actions/runs/47875481266) is running. The preceding source baseline `69d20a4b2dde781e1a227ed24b2950bdf34d3aa7` passed the complete CI workflow [47866956965](https://github.com/Joka-kun/tachyon/actions/runs/47866956965).
 - Fork package version remains `2.0.0`. The latest reviewed upstream baseline is `v2.0.1-rc.15` at `57f3d38ac021db2b8a62de2cfe7f79d35ce66950`, the current upstream default branch `main` (no upstream `2.0` branch). Selected RC14 stack-safety and OpenVPN UCI-import changes are backported; do not bump the package version or merge upstream blindly.
 - Git ancestry against upstream `main`: `product` is 1042 commits ahead and 104 behind; merge base `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`. These are graph counts, not a recommendation to merge; only selectively backport relevant fixes.
 - Branches: `main`, `product`, and `qualification/product-upstream-config-plan-projection-20261206`. Open PRs: **0**. No new branches or PRs were created.
@@ -65,11 +65,10 @@ Last updated: 2026-12-07
 
 ## Current CI qualification
 
-- Current product source commit: `65df875fb33aa36e827f78d9eb622d9608e4ea81`. Exact-source workflow [47862345700](https://github.com/Joka-kun/tachyon/actions/runs/47862345700) is queued; it includes the Amnezia parser consolidation correction and removes a redundant deep clone in the Amnezia Xray `last_config` path.
-- The preceding run [47857659263](https://github.com/Joka-kun/tachyon/actions/runs/47857659263) on `da0fbd50` passed formatting, Clippy, full and Light unit tests, service-probe prerequisites, Pure-Rust dependency audit, MIPS32 atomic compatibility and all musl cross-compilation checks. ARMv6/ARMv7 package qualification is still running; this run predates the newer parser changes and does not qualify the current tree.
-- The AmneziaWG/Phobos extraction briefly had a duplicated old module body and a later import regression. The current `amnezia.rs` has one definition per top-level function and the required base64 and host/port helper imports. Exact-source CI must verify this final state.
-- The CI workflow rebases generated frontend commits onto the latest `product` branch, refuses conflicts and retries fast-forward publication without force-push (`8dea725`).
-- Do not claim the current tree qualified until exact-source run `47862345700` passes Clippy, unit tests, Pure-Rust audits, musl cross-compilation and ARMv6/ARMv7 package qualification.
+- Current product source commit: `8bc8b90adb3814439e15b489d04194ff6591c643`; exact-source workflow [47875481266](https://github.com/Joka-kun/tachyon/actions/runs/47875481266) is running. Its results are not yet established.
+- The previous source baseline `69d20a4` passed all four workflow jobs: ShellCheck and Packager Check, Frontend CI and Locale Sync, Rust Check/Test/Pure-Rust Audit, and Product ARM64 package qualification. The preceding `c20cce9` workflow also succeeded.
+- The Amnezia module boundary and feature-gated Base64 imports were corrected and qualified on those previous source baselines.
+- The CI workflow rebases generated frontend commits onto the latest `product` branch, refuses conflicts and retries fast-forward publication without force-push.
 - CI does not replace same-device runtime benchmarking. No throughput, CPU, RSS or latency percentage is claimed without comparable router measurements.
 - No release, installation, promotion or deployment has been performed.
 
@@ -86,6 +85,8 @@ Last updated: 2026-12-07
 - [ ] Keep Tachyon Core and the live router unchanged until a separately approved qualification and deployment step.
 
 ## P1 — Performance and architecture
+- [x] Eliminate temporary owned port-spec strings and vector allocation in JSON outbound normalization; retain the shared Mieru range parser and add regression coverage (`8bc8b90`). Exact-source CI pending.
+- [x] Audit the pre-change product tree at `a811ca2`: 652 tracked blobs, 28,922,791 bytes, zero identical-blob groups and no matching temporary/build-output paths. No safe deletion candidate established by this scan.
 - [x] Extract FPTN token normalization, decoding, outbound expansion and server-IP discovery into `src/config_gen/fptn.rs`; retain the parent-module API and cover preferred-server ordering (`58c5a44`, `37ad9a5`).
 - [x] Extract Desync argument parsing, UDP option normalization, per-source/section outbound generation and settings application into `src/config_gen/desync.rs`; retain the parent-module compatibility surface (`e6bc71d`).
 - [x] Borrow Amnezia/Xray outbound arrays and source text where possible, using owned strings only for transformed VPN blocks (`4327f7d`, `6c460e1`).
