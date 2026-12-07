@@ -19,6 +19,7 @@ Last updated: 2026-12-07
 - No release, installation, promotion or deployment is authorized by this roadmap.
 - Do not introduce alternative proxy engines or unnecessary dependencies.
 - Keep transaction revision checks and UCI mirror serialization intact.
+- Keep one live project-status source in `docs/project/ROADMAP.md`; technical contracts stay in `ENGINEERING_NOTES.md` rather than duplicated status/audit/architecture documents.
 - Delete files only after proving they are unused by source, generators, scripts, packaging, CI, docs, tests and downstream consumers.
 
 ## Completed in this pass

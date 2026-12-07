@@ -55,8 +55,6 @@
 ### Для разработчиков и сопровождающих
 
 - [Дорожная карта проекта](docs/project/ROADMAP.md)
-- [Текущий статус и CI](docs/project/PROJECT_STATUS.md)
-- [Аудит очистки и правила удаления файлов](docs/project/CLEANUP_AUDIT.md)
 - [Технические контракты и инженерные заметки](docs/project/ENGINEERING_NOTES.md)
 
 ---
