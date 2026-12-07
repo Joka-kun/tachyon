@@ -93,6 +93,23 @@ Subscription refreshes already retain a request snapshot and compare the current
 
 A source-scoped path must still avoid overwriting newer telemetry. For fields such as upload/download counters, merge fetched values only when the current field still matches the pre-fetch value; otherwise preserve the newer current value. Persistent full-store candidates remain protected by the transaction engine's revision checks. Use deterministic race tests for both same-source edits and unrelated Store writes before choosing the final policy.
 
+## Subscription refresh last-known-good guard — 2026-12-07
+
+- Fetch results count parser issues and failed entries separately. A non-empty result is considered clean only when both counts are zero.
+- For a source with cached nodes, preserve the last-known-good cache when the refresh returns no usable nodes, or when the previous cache has at least 3 nodes, the new result is non-empty, at least one parse/fetch issue occurred, and the new count is at most half the previous count.
+- A clean shrink with no parse/fetch issues is accepted. Do not reject legitimate provider-side reductions.
+- When the guard keeps the previous cache, preserve cached nodes, static metadata, usage counters and `last_updated_unix`; surface the refresh issue through `sub_last_error` and do not trigger a Core reload for the rejected partial result.
+- The source-scoped refresh snapshot must carry both `last_updated_unix` and `sub_last_error`. Without these pre-fetch baselines, the memory-only three-way merge could mistake default values for unchanged fields and overwrite newer telemetry.
+- Regression tests cover severe partial shrink, clean shrink, empty results, and persistent plus memory-only update paths.
+- This is a data-integrity/reliability guard, not a measured runtime performance improvement.
+
+## AI rule-list migration policy — 2026-12-07
+
+- `google_ai` is proxy-oriented; `google_services` is an explicit direct-route choice.
+- `apply_ai_lists_1_8` adds `qwen` and `kimi` only when at least two provider-specific AI lists are selected and `ai_all` is absent.
+- Do not automatically infer or insert `google_services` from `google_ai` or provider-specific AI lists. Preserve explicit `google_services` selections; selecting AI proxy lists must not silently change regular Google services to direct routing.
+- Do not reintroduce the older automatic `google_services` injection from the inert qualification ref; `product` is the canonical implementation.
+
 ## Snapshot metadata must stay streaming
 
 Snapshot listing and retention need only a small metadata header. Large `store_data` and `config_sections` payloads should be consumed as `IgnoredAny`, not materialized into a second object tree.
