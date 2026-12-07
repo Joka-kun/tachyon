@@ -18155,7 +18155,10 @@ mod tests {
         ];
         let nodes = normalize_singbox_json_outbounds(&items);
         assert_eq!(
-            nodes.iter().map(|node| node.server_port).collect::<Vec<_>>(),
+            nodes
+                .iter()
+                .map(|node| node.server_port)
+                .collect::<Vec<_>>(),
             vec![443, 8443, 0]
         );
         assert_eq!(
