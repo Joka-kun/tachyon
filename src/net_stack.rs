@@ -160,10 +160,94 @@ pub(crate) fn effective_disable_quic_tunneled(store: &RouterStoreData) -> bool {
         || (store.settings.disable_quic && !effective_disable_quic_global(store))
 }
 
+/// True when a subnet ruleset can be represented by the kernel CIDR collector.
+fn selective_tproxy_can_materialize_rule_set_subnets(raw: &str) -> bool {
+    let clean = raw.trim();
+    if clean.is_empty() {
+        return true;
+    }
+    if !crate::config_gen::is_community_list_token(clean) {
+        return false;
+    }
+
+    let normalized = clean.to_ascii_lowercase();
+    let list_name = normalized.strip_prefix("trs-").unwrap_or(&normalized);
+    let canonical = crate::config_gen::resolve_tachyon_list_canonical_name(
+        list_name,
+        crate::config_gen::is_low_ram_device(),
+    );
+    crate::config_gen::community_service_has_subnet_list(&canonical)
+}
+
+/// True when a routed section relies on IP targets that the selective kernel collector
+/// cannot materialize. In that case full TProxy keeps Tachyon Core's rule-set matching
+/// authoritative instead of silently bypassing an IP-based route.
+fn selective_tproxy_has_unmaterialized_targets(store: &RouterStoreData) -> bool {
+    let cond_map: HashMap<&str, &crate::store::TrafficCondition> = store
+        .conditions
+        .iter()
+        .map(|cond| (cond.id.as_str(), cond))
+        .collect();
+    let mut stack_conds: Vec<&str> = Vec::new();
+
+    for sec in store.sections.iter().filter(|sec| sec.enabled) {
+        let action = sec.action.trim().to_ascii_lowercase();
+        let connection_type = sec.connection_type.trim().to_ascii_lowercase();
+        if matches!(
+            action.as_str(),
+            "direct" | "bypass" | "hosts" | "block" | "reject" | "dns"
+        ) || matches!(
+            connection_type.as_str(),
+            "direct" | "bypass" | "hosts" | "block" | "reject" | "dns"
+        ) {
+            continue;
+        }
+
+        if !sec.domain_ip_lists.is_empty()
+            || !sec.geoip_codes.is_empty()
+            || !sec.asn_list.is_empty()
+            || sec
+                .rule_set_with_subnets
+                .iter()
+                .any(|token| !selective_tproxy_can_materialize_rule_set_subnets(token))
+        {
+            return true;
+        }
+        stack_conds.extend(sec.condition_refs.iter().map(String::as_str));
+    }
+
+    let mut seen_conds = std::collections::HashSet::new();
+    while let Some(cid) = stack_conds.pop() {
+        if !seen_conds.insert(cid) {
+            continue;
+        }
+        let Some(cond) = cond_map.get(cid) else {
+            continue;
+        };
+        if !cond.enabled {
+            continue;
+        }
+        if !cond.domain_ip_lists.is_empty()
+            || !cond.remote_subnet_lists.is_empty()
+            || !cond.geoip_codes.is_empty()
+            || !cond.asn_list.is_empty()
+            || cond
+                .rule_set_with_subnets
+                .iter()
+                .any(|token| !selective_tproxy_can_materialize_rule_set_subnets(token))
+        {
+            return true;
+        }
+        stack_conds.extend(cond.children.iter().map(String::as_str));
+    }
+
+    false
+}
+
 /// True when selective TProxy bypass is active: only FakeIP destinations, embedded Tailscale,
 /// explicit routed subnets, and `fully_routed_ips`/MACs enter TProxy `:1602`; direct WAN
 /// connections traverse `inet fw4 forward` and keep Hardware/Software Flow Offloading.
-/// Yields to full TProxy when `full_tunnel` or `smart_detect` is active.
+/// Yields to full TProxy when `full_tunnel`, `smart_detect`, or unmaterialized IP targets are active.
 pub fn selective_tproxy_active(store: &RouterStoreData) -> bool {
     if !store.settings.selective_tproxy
         || store.settings.proxy_mode != "tproxy"
@@ -188,9 +272,8 @@ pub fn selective_tproxy_active(store: &RouterStoreData) -> bool {
                 sec.connection_type.trim().to_ascii_lowercase().as_str(),
                 "direct" | "bypass" | "hosts"
             )
-    })
+    }) && !selective_tproxy_has_unmaterialized_targets(store)
 }
-
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SelectiveScopedRule {
     pub src_v4: Vec<String>,
@@ -10989,6 +11072,102 @@ table inet TachyonTable {
         let mut store = RouterStoreData::default();
         assert!(selective_tproxy_active(&store));
         store.settings.smart_detect = true;
+        assert!(!selective_tproxy_active(&store));
+    }
+
+
+    #[test]
+    fn test_selective_tproxy_falls_back_for_unmaterialized_section_targets() {
+        let mut store = RouterStoreData::default();
+        store.settings.proxy_mode = "tproxy".to_string();
+        store.settings.routing_strategy = "split".to_string();
+        store.settings.fakeip_enabled = true;
+        store.settings.selective_tproxy = true;
+        store.sections = vec![RoutingSection {
+            id: "Proxy".to_string(),
+            enabled: true,
+            action: "proxy".to_string(),
+            connection_type: "proxy".to_string(),
+            ..Default::default()
+        }];
+
+        assert!(selective_tproxy_active(&store));
+
+        store.sections[0].rule_set_with_subnets =
+            vec!["https://example.invalid/custom-subnets.srs".to_string()];
+        assert!(!selective_tproxy_active(&store));
+
+        store.sections[0].rule_set_with_subnets = vec!["telegram".to_string()];
+        assert!(
+            selective_tproxy_active(&store),
+            "known community subnet lists remain eligible for selective TProxy"
+        );
+
+        store.sections[0].rule_set_with_subnets.clear();
+        store.sections[0].domain_ip_lists =
+            vec!["https://example.invalid/domain-ip.srs".to_string()];
+        assert!(!selective_tproxy_active(&store));
+
+        store.sections[0].domain_ip_lists.clear();
+        store.sections[0].geoip_codes = vec!["ru".to_string()];
+        assert!(!selective_tproxy_active(&store));
+
+        store.sections[0].geoip_codes.clear();
+        store.sections[0].asn_list = vec!["AS13335".to_string()];
+        assert!(!selective_tproxy_active(&store));
+    }
+
+    #[test]
+    fn test_selective_tproxy_falls_back_for_unmaterialized_condition_targets() {
+        let mut store = RouterStoreData::default();
+        store.settings.proxy_mode = "tproxy".to_string();
+        store.settings.routing_strategy = "split".to_string();
+        store.settings.fakeip_enabled = true;
+        store.settings.selective_tproxy = true;
+        store.sections = vec![RoutingSection {
+            id: "Proxy".to_string(),
+            enabled: true,
+            action: "proxy".to_string(),
+            connection_type: "proxy".to_string(),
+            condition_refs: vec!["root".to_string()],
+            ..Default::default()
+        }];
+        store.conditions = vec![
+            crate::store::TrafficCondition {
+                id: "root".to_string(),
+                children: vec!["leaf".to_string()],
+                ..Default::default()
+            },
+            crate::store::TrafficCondition {
+                id: "leaf".to_string(),
+                remote_subnet_lists: vec![
+                    "https://example.invalid/remote-subnets.srs".to_string(),
+                ],
+                ..Default::default()
+            },
+        ];
+
+        assert!(
+            !selective_tproxy_active(&store),
+            "nested remote subnet rules must use full TProxy until CIDRs are materialized"
+        );
+
+        store.conditions[1].remote_subnet_lists.clear();
+        store.conditions[1].rule_set_with_subnets =
+            vec!["/etc/tachyon/rulesets/custom.srs".to_string()];
+        assert!(!selective_tproxy_active(&store));
+
+        store.conditions[1].rule_set_with_subnets.clear();
+        store.conditions[1].geoip_codes = vec!["ru".to_string()];
+        assert!(!selective_tproxy_active(&store));
+
+        store.conditions[1].geoip_codes.clear();
+        store.conditions[1].asn_list = vec!["AS13335".to_string()];
+        assert!(!selective_tproxy_active(&store));
+
+        store.conditions[1].asn_list.clear();
+        store.conditions[1].domain_ip_lists =
+            vec!["https://example.invalid/domain-ip.srs".to_string()];
         assert!(!selective_tproxy_active(&store));
     }
 
