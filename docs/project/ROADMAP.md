@@ -5,7 +5,7 @@ Last updated: 2026-12-07
 ## Current baseline
 
 - Repository: `Joka-kun/tachyon`; active working branch: `product`.
-- Latest source change and current branch tip: `3341d3e9981f563fa0d076da8137edaff48464c3` (UBUS UI extraction plus formatting and test-scope fixes). The 1,200-line LuCI shell/translation/static-asset block lives in `src/ubus_bridge/ui.rs`; UBUS dispatch remains in the parent module. Exact-tree CI [47838335979](https://github.com/Joka-kun/tachyon/actions/runs/47838335979) is pending.
+- Latest source baseline: `3341d3e9981f563fa0d076da8137edaff48464c3` (UBUS UI extraction plus formatting and test-scope fixes). The 1,200-line LuCI shell/translation/static-asset block lives in `src/ubus_bridge/ui.rs`; UBUS dispatch remains in the parent module. The current branch tip is a documentation-only roadmap refresh. Exact-source CI [47838335979](https://github.com/Joka-kun/tachyon/actions/runs/47838335979) is pending.
 - Fork package version remains `2.0.0`. The latest reviewed upstream baseline is `v2.0.1-rc.15` at `57f3d38ac021db2b8a62de2cfe7f79d35ce66950`, the current upstream default branch `main` (no upstream `2.0` branch). Selected RC14 stack-safety and OpenVPN UCI-import changes are backported; do not bump the package version or merge upstream blindly.
 - Git ancestry against upstream `main`: `product` is 1027 commits ahead and 104 behind; merge base `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`. These are graph counts, not a recommendation to merge; only selectively backport relevant fixes.
 - Branches: `main`, `product`, and `qualification/product-upstream-config-plan-projection-20261206`. Open PRs: **0**. No new branches or PRs were created.
