@@ -535,10 +535,7 @@ fn is_safe_trs_list_token(token: &str) -> bool {
         && components.next().is_none()
 }
 
-fn find_trs_list_paths(
-    data: &RouterStoreData,
-    token: &str,
-) -> Result<Vec<std::path::PathBuf>, ()> {
+fn find_trs_list_paths(data: &RouterStoreData, token: &str) -> Result<Vec<std::path::PathBuf>, ()> {
     if !is_safe_trs_list_token(token) {
         return Err(());
     }
@@ -2779,7 +2776,11 @@ mod tests {
                 "unsafe token was accepted: {token}"
             );
         }
-        assert!(find_trs_list_paths(&data, "russia_outside").unwrap().is_empty());
+        assert!(
+            find_trs_list_paths(&data, "russia_outside")
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[tokio::test]
