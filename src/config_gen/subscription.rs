@@ -7,7 +7,8 @@ use serde_json::{Map, Value, json};
 use super::{
     append_mieru_port_specs, assign_unique_node_tag, build_mieru_parsed_node,
     build_xhttp_transport, detect_country_code, extract_amnezia_vpn_nodes_inner,
-    normalize_awg_tag_chain, normalize_singbox_json_outbounds, normalize_utls_fingerprint,
+    normalize_awg_tag_chain, normalize_singbox_json_outbounds,
+    normalize_singbox_json_outbounds_from_iter, normalize_utls_fingerprint,
     normalize_xray_json_configs, parse_awg_h_value, parse_fptn_token_nodes, parse_json_u16,
     parse_proxy_uri,
 };
@@ -116,14 +117,9 @@ fn parse_json_subscription_value(val: &Value, depth: usize) -> Option<Vec<Parsed
             let obs = m.get("outbounds").and_then(Value::as_array);
             let eps = m.get("endpoints").and_then(Value::as_array);
             if obs.is_some() || eps.is_some() {
-                let mut combined = Vec::new();
-                if let Some(arr) = obs {
-                    combined.extend(arr.iter().cloned());
-                }
-                if let Some(arr) = eps {
-                    combined.extend(arr.iter().cloned());
-                }
-                let sb_nodes = normalize_singbox_json_outbounds(&combined);
+                let sb_nodes = normalize_singbox_json_outbounds_from_iter(
+                    obs.into_iter().flatten().chain(eps.into_iter().flatten()),
+                );
                 if !sb_nodes.is_empty() {
                     return Some(sb_nodes);
                 }
@@ -1392,4 +1388,42 @@ pub(crate) fn parse_clash_yaml_subscription_payload(decoded: &str) -> Option<Vec
     }
 
     if nodes.is_empty() { None } else { Some(nodes) }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn singbox_outbounds_and_endpoints_keep_global_order_and_urltest_labels() {
+        let payload = serde_json::json!({
+            "outbounds": [
+                {
+                    "type": "urltest",
+                    "tag": "🇳🇱 Netherlands",
+                    "outbounds": ["wireguard-3"]
+                },
+                {
+                    "type": "vless",
+                    "server": "first.example",
+                    "server_port": 443
+                }
+            ],
+            "endpoints": [
+                {
+                    "type": "wireguard",
+                    "peers": [{"address": "second.example", "port": 51820}]
+                }
+            ]
+        })
+        .to_string();
+
+        let nodes = super::parse_json_subscription_payload(&payload)
+            .expect("sing-box outbounds and endpoints");
+        assert_eq!(nodes.len(), 3);
+        assert_eq!(nodes[0].tag, "🇳🇱 Netherlands");
+        assert_eq!(nodes[1].tag, "vless-2");
+        assert_eq!(nodes[2].tag, "wireguard-3");
+        assert_eq!(nodes[2].country, "NL");
+        assert_eq!(nodes[2].server, "second.example");
+        assert_eq!(nodes[2].server_port, 51820);
+    }
 }

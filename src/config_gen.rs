@@ -3701,8 +3701,15 @@ fn normalize_xray_json_configs(configs: &[Value]) -> Vec<ParsedProxyNode> {
 }
 
 pub(crate) fn normalize_singbox_json_outbounds(items: &[Value]) -> Vec<ParsedProxyNode> {
+    normalize_singbox_json_outbounds_from_iter(items.iter())
+}
+
+fn normalize_singbox_json_outbounds_from_iter<'a, I>(items: I) -> Vec<ParsedProxyNode>
+where
+    I: Iterator<Item = &'a Value> + Clone,
+{
     let mut urltest_labels: HashMap<String, String> = HashMap::new();
-    for item in items {
+    for item in items.clone() {
         if item.get("type").and_then(Value::as_str) == Some("urltest") {
             let lbl = json_str_at(item, &["remark", "tag"]).unwrap_or("");
             if let Some(arr) = item.get("outbounds").and_then(Value::as_array) {
@@ -3714,7 +3721,7 @@ pub(crate) fn normalize_singbox_json_outbounds(items: &[Value]) -> Vec<ParsedPro
     }
 
     let mut nodes = Vec::new();
-    for (idx, item) in items.iter().enumerate() {
+    for (idx, item) in items.enumerate() {
         let Some(otype) = json_str_at(item, &["type"]).map(|s| s.to_ascii_lowercase()) else {
             continue;
         };
