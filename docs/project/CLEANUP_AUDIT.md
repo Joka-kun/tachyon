@@ -6,8 +6,8 @@ Last audited: 2026-12-07 (UTC)
 
 - Repository: `Joka-kun/tachyon`
 - Branch: `product`
-- Verified source/generated baseline: `2fd2a16d354f0223085cd219387f81f5367dd9e2`; this status refresh changes documentation only.
-- Recursive Git tree: **745 entries**, **647 tracked blobs**, **28,824,588 bytes**.
+- Verified code baseline: `c91a67d05cf7b0b4957f2948e9d72dac3e0a6b58`; this audit refresh changes documentation only.
+- Recursive Git tree: **745 entries**, **647 tracked blobs**, **28,860,426 bytes**.
 - No tracked paths were added or removed; the changes are limited to existing source, tests, workflow, generated frontend outputs and project documentation.
 - Source inventory: **42 Rust**, **373 TypeScript/TSX**, **82 JavaScript**
 - Cargo manifest: **10 direct dependencies**
@@ -19,7 +19,7 @@ Last audited: 2026-12-07 (UTC)
 - Temporary/backup/scratch/old/unused/deprecated/log/archive path matches: **0**
 - Tracked `node_modules/`, `target/`, `dist/` or `coverage/` directories: **0**
 - Remote branches: **3** (`main`, `product`, `qualification/product-upstream-config-plan-projection-20261206`).
-- The workflow-managed qualification branch has no PR; it is 50 commits behind `product` with two unique commits. Direct comparison confirms its `src/api.rs` `startup_projection` call and `src/store.rs` parity assertions are superseded by the current product implementation, which retains the projection path and adds config-validation projection parity; only its older `ROADMAP.md` differs otherwise. Validation run `47699377570` completed successfully and no active run depends on this ref. The branch is stale and safe to delete, but the current GitHub connection exposes no delete-ref operation; do not create another one.
+- The workflow-managed qualification branch has no PR; it is 97 commits behind `product` with two unique commits. Direct comparison confirms its `src/api.rs` `startup_projection` call and `src/store.rs` parity assertions are already represented in `product`; only its older `ROADMAP.md` differs otherwise. ARM64 qualification now runs on `product`, and no active run depends on the old ref. The branch is stale and safe to delete, but the current GitHub connection exposes no delete-ref operation; do not create another one.
 - Open pull requests: **0**
 - Default branch: `main`; retained because its history is separate from the integrated `product` line.
 - No safe tracked-file deletion candidate was established. **No tracked file was deleted.**
@@ -48,6 +48,6 @@ The old candidate paths `tachyon.ru.lmo`, `divider_stream.svg`, `fe-app-tachyon/
 
 ## Verification and safety boundary
 
-- Exact-source CI: [workflow run 47711452756](https://github.com/Joka-kun/tachyon/actions/runs/47711452756). Frontend/locale, ShellCheck/packager, Rust formatting, Clippy, unit tests, service-probe, Pure-Rust dependency audit, MIPS32 atomics and six musl cross-target checks passed. ARMv6/ARMv7 packaging is in progress; the separate ARM64 job is skipped on push.
+- Exact-source CI: [workflow run 47780035967](https://github.com/Joka-kun/tachyon/actions/runs/47780035967) on code head `c91a67d0`. Frontend/locale, ShellCheck/packager, Rust formatting, Clippy, unit tests, service-probe, Pure-Rust/musl dependency audit, MIPS32 atomics and six musl cross-target checks passed. ARMv6/ARMv7 packaging is in progress; `product_arm64` is now scheduled on pushes to `product`.
 - No matched-device benchmark was run; no CPU/RAM percentage improvement is claimed.
 - This is a repository-only audit. It does not touch Tachyon Core, the live router, running services, the mini-PC or deployed packages.

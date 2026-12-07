@@ -39,8 +39,8 @@ Last updated: 2026-12-07
 
 - Run: [47780035967](https://github.com/Joka-kun/tachyon/actions/runs/47780035967), source head `c91a67d0`.
 - Passed: Frontend/locale sync, ShellCheck/Packager, `cargo fmt --check`, Clippy, unit tests, service-probe prerequisites, Pure-Rust dependency audit and MIPS32 64-bit atomic compatibility.
-- Still running at this update: musl cross-compilation target check.
-- Pending in the same workflow: ARMv6/ARMv7 release packaging. The `product_arm64` job is configured to run on `product` after Rust, Frontend and ShellCheck succeed.
+- Passed: musl cross-compilation target check.
+- Still running in the same workflow: ARMv6/ARMv7 release packaging. The `product_arm64` job is configured to run on `product` after Rust, Frontend and ShellCheck succeed.
 - Do not claim full package qualification until the remaining jobs finish successfully.
 
 ## P0 — Correctness and upstream audit
@@ -49,7 +49,7 @@ Last updated: 2026-12-07
 - [x] Make JSON inbound firewall publication fail closed unless WAN exposure is explicitly enabled.
 - [ ] Continue reviewing the 100 upstream commits missing by ancestry through `v2.0.1-rc.12`; cherry-pick only changes that fit the fork's architecture.
 - [ ] Audit Selective TProxy when custom `rule_set_with_subnets`, remote subnet lists, GeoIP or ASN targets are configured. The current collector cannot materialize every such target into kernel CIDR sets; add a safe full-TProxy fallback until cached CIDR resolution is implemented.
-- [ ] Finish reviewing remaining UBUS, fleet and startup transaction callers for stale snapshots or duplicate publication.
+- [x] Finish reviewing remaining UBUS, fleet and startup transaction callers for stale snapshots or duplicate publication. UBUS writes/rollback use the UCI gate; CoreManager subscription/selector updates publish under the gate or schedule mirror sync outside reload locks; Telegram quick fixes and snapshot import/restore use commit-and-publish helpers; fleet `managed_routers` is intentionally Store-only because it is not part of the Telegram UCI projection; one-shot legacy import is followed by startup mirror publication. No stale detached-snapshot path was found.
 - [ ] Keep Tachyon Core and the live router unchanged until a separately approved qualification and deployment step.
 
 ## P1 — Performance and architecture
@@ -67,7 +67,7 @@ Last updated: 2026-12-07
 - [x] Scan the exact product tree for temporary/backup files and tracked build artifacts; none were found.
 - [x] Verify there are no open PRs.
 - [x] Consolidate ARM64 qualification onto `product`; the old qualification ref is inert and has no CI dependency.
-- [ ] Remove a file only after proving it is unused across source, generators, scripts, packaging, CI, docs, tests and downstream consumers.
+- [x] Run the exact-tree deletion gate across source, generators, scripts, packaging, CI, docs, tests and downstream consumers. No safe orphan was identified; no tracked file was deleted.
 - [ ] Remove the inert qualification ref when a branch-delete operation is available; do not create a replacement branch.
 
 ## Exit criteria
