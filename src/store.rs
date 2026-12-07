@@ -4907,9 +4907,7 @@ impl InboundServer {
         }
     }
 
-    pub(crate) fn effective_firewall_listeners(
-        &self,
-    ) -> Vec<(String, u16, String, Option<usize>)> {
+    pub(crate) fn effective_firewall_listeners(&self) -> Vec<(String, u16, String, Option<usize>)> {
         if !self.protocol.trim().eq_ignore_ascii_case("json_inbound") {
             return vec![(
                 self.listen.clone(),

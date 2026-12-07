@@ -3996,10 +3996,8 @@ async fn try_fast_diag_and_ruleset(
         }
         "config_plan" => {
             let snapshot = Box::new(state.data.read().await.startup_projection());
-            match tokio::task::spawn_blocking(move || {
-                transaction::analyze_config_plan(&snapshot)
-            })
-            .await
+            match tokio::task::spawn_blocking(move || transaction::analyze_config_plan(&snapshot))
+                .await
             {
                 Ok(plan) => {
                     let s = serde_json::to_string(&plan).unwrap_or_else(|_| "{}".to_string());
@@ -13160,7 +13158,7 @@ async fn execute_cli_part_early(
             #[cfg(feature = "server-inbounds")]
             {
                 let d = d?;
-                let d_clone = Box::new(d.clone());
+                let d_clone = Box::new(d.startup_projection());
                 tokio::task::spawn_blocking(move || build_check_inbounds_result(&d_clone))
                     .await
                     .unwrap_or_else(|e| json!({ "success": false, "error": e.to_string() }))
@@ -13169,11 +13167,9 @@ async fn execute_cli_part_early(
         "engine_plan" => {
             let d = d?;
             let target_engine = d.settings.engine_variant.clone();
-            let snapshot = Box::new(d.clone());
-            match tokio::task::spawn_blocking(move || {
-                transaction::analyze_config_plan(&snapshot)
-            })
-            .await
+            let snapshot = Box::new(d.startup_projection());
+            match tokio::task::spawn_blocking(move || transaction::analyze_config_plan(&snapshot))
+                .await
             {
                 Ok(plan) => json!({
                     "success": true,

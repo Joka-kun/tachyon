@@ -6999,9 +6999,7 @@ fn build_firewall_sync_commands(store: &RouterStoreData, uci_show: &str) -> Vec<
             continue;
         }
         let mut seen_listeners = std::collections::HashSet::new();
-        for (eff_listen, eff_port, eff_proto, array_index) in
-            srv.effective_firewall_listeners()
-        {
+        for (eff_listen, eff_port, eff_proto, array_index) in srv.effective_firewall_listeners() {
             if eff_port == 0
                 || (!is_json_inbound && srv.is_loopback_listen())
                 || (is_json_inbound
