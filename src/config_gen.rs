@@ -3793,13 +3793,11 @@ fn build_filtered_source_nodes_from_nodes(
         if is_ut {
             let mut kept_members = Vec::new();
             if let Some(arr) = val.get("outbounds").and_then(Value::as_array) {
+                let mut seen_members: HashSet<&str> = HashSet::with_capacity(arr.len());
+                kept_members.reserve(arr.len());
                 for m in arr.iter().filter_map(Value::as_str) {
                     let mapped = renamed_tags.get(m).map(String::as_str).unwrap_or(m);
-                    if surviving_leaf_tags.contains(mapped)
-                        && !kept_members
-                            .iter()
-                            .any(|existing: &String| existing == mapped)
-                    {
+                    if surviving_leaf_tags.contains(mapped) && seen_members.insert(mapped) {
                         kept_members.push(mapped.to_string());
                     }
                 }
@@ -17044,6 +17042,55 @@ mod tests {
             first_port_from_specs(["bad", "2012-2022"].into_iter()),
             Some(2012)
         );
+    }
+
+    #[test]
+    fn filtered_urltest_members_deduplicate_in_original_order() {
+        let urltest = ParsedProxyNode {
+            tag: "auto".to_string(),
+            protocol: "urltest".to_string(),
+            outbound_json: json!({
+                "type": "urltest",
+                "tag": "auto",
+                "outbounds": ["node-b", "node-a", "node-b", "missing", "node-a"]
+            }),
+            ..Default::default()
+        };
+        let make_node = |tag: &str, server: &str| ParsedProxyNode {
+            tag: tag.to_string(),
+            protocol: "vless".to_string(),
+            server: server.to_string(),
+            server_port: 443,
+            outbound_json: json!({
+                "type": "vless",
+                "tag": tag,
+                "server": server,
+                "server_port": 443
+            }),
+            ..Default::default()
+        };
+        let source = OutboundSource {
+            id: "src".to_string(),
+            enabled: true,
+            source_type: "subscription".to_string(),
+            include_urltest_groups: true,
+            ..Default::default()
+        };
+
+        let built = build_filtered_source_nodes_from_nodes(
+            &source,
+            vec![
+                urltest,
+                make_node("node-a", "1.1.1.1"),
+                make_node("node-b", "1.0.0.1"),
+            ],
+        );
+        let group = built
+            .iter()
+            .find(|(_, outbound, _)| outbound["type"] == "urltest")
+            .map(|(_, outbound, _)| outbound)
+            .expect("URLTest group should remain");
+        assert_eq!(group["outbounds"], json!(["node-b", "node-a"]));
     }
 
     #[test]
