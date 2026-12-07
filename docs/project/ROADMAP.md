@@ -5,7 +5,7 @@ Last updated: 2026-12-07
 ## Current baseline
 
 - Repository: `Joka-kun/tachyon`; active working branch: `product`.
-- Latest product code head: `cc662f9c31a84749a2c44c2783df05f60a4a6a10`; exact-head CI [47815299888](https://github.com/Joka-kun/tachyon/actions/runs/47815299888) completed successfully on 2026-12-07 (4/4 jobs).
+- Latest product code head: `aa35d39f4b652ff63410afe0e2c1bdb74ddce1c1`; exact-head CI [47829590900](https://github.com/Joka-kun/tachyon/actions/runs/47829590900) is pending. The immediately preceding source baseline `cc662f9` passed all 4 exact-head CI jobs.
 - Fork package version remains `2.0.0`. The last reviewed upstream compatibility baseline is `v2.0.1-rc.13` at `8f16e9a1`; current upstream default branch `main` is `d5cdc92bd342d7fec82f3e6616cc5f89d50eb259` (the upstream currently has no `2.0` branch). Keep selected compatibility backports; do not bump the package version or merge upstream blindly.
 - Git ancestry against upstream `main`: `product` is 997 commits ahead and 103 behind; merge base `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`. These are graph counts, not a recommendation to merge; only selectively backport relevant fixes.
 - Branches: `main`, `product`, and `qualification/product-upstream-config-plan-projection-20261206`. Open PRs: **0**. No new branches or PRs were created.
@@ -34,7 +34,7 @@ Last updated: 2026-12-07
 - [x] Remove duplicate Telegram mirror sync after quick fixes, snapshot restore and snapshot import.
 - [x] Correct snapshot-merge test fixtures so the canonical Store and shared JSON mirror use the same three-way-merge baseline.
 - [x] Move ARM64 package qualification into the `product` workflow. The qualification ref no longer triggers CI.
-- [x] Re-audit the exact `product` tree at `cc662f9`: 643 tracked files, 28,865,103 bytes; 0 duplicate blob groups, no temporary/backup/old/scratch path matches and no tracked build-output directories. The previously identified unreferenced Worker Cycle 2 snapshot remains removed; no runtime source, test, migration fixture or provenance file was deleted.
+- [x] Re-audit the exact `product` tree at `aa35d39`: 643 tracked blobs, 28,882,141 bytes; 0 duplicate blob groups, no temporary/backup/old/scratch path matches and no tracked build-output directories. The previously identified unreferenced Worker Cycle 2 snapshot remains removed; no runtime source, test, migration fixture or provenance file was deleted.
 - [x] Add a complete Selective TProxy target plan shared by nftables and iptables. Missing, unsupported, truncated or over-budget CIDR inputs now select full TProxy instead of silently omitting targets.
 - [x] Reuse one iptables target plan across IPv4, IPv6 and router OUTPUT rules; use effective runtime IPv6 state in config generation.
 - [x] Add regression coverage for unavailable community subnet caches, router-originated traffic and nested remote-subnet conditions (active parent and child fixtures).
@@ -53,22 +53,26 @@ Last updated: 2026-12-07
 
 ## Current CI qualification
 
-- Current product head: `cc662f9c31a84749a2c44c2783df05f60a4a6a10`; exact-head workflow [47815299888](https://github.com/Joka-kun/tachyon/actions/runs/47815299888) completed successfully on 2026-12-07.
-- All four exact-head jobs passed: Rust Check, Test & Pure-Rust Audit; Frontend CI & Locale Sync; ShellCheck & Packager Check; Product ARM64 package qualification.
-- This confirms source checks and the ARM64 package build for this exact commit. It does not replace same-device runtime benchmarking for throughput, latency, CPU, peak RSS or allocation claims.
+- Current product head: `aa35d39f4b652ff63410afe0e2c1bdb74ddce1c1`; exact-head workflow [47829590900](https://github.com/Joka-kun/tachyon/actions/runs/47829590900) is pending.
+- The immediately preceding source baseline `cc662f9` completed exact-head CI successfully: 4/4 jobs passed (Rust Check/Test/Pure-Rust Audit; Frontend/Locale; ShellCheck/Packager; ARM64 package qualification).
+- The current head includes the DNS benchmark recommendation fix across backend, CLI arguments, UI and regression tests. Do not claim this new head qualified until its own workflow completes successfully.
+- CI does not replace same-device runtime benchmarking for throughput, latency, CPU, peak RSS or allocation claims.
 - No release, package promotion, installation or deployment was performed.
+
+- [x] Fix DNS benchmark application: pass the measured inline recommendation, fall back to the saved benchmark cache, persist DNS type/upstream/primary/bootstrap/fallback lists through the existing JSON/UCI-to-Store transaction path, clear the legacy fallback field, and invalidate the LuCI UCI cache after apply. Add backend and shell regression tests (`ef5a82b`, `d5320a9`, `41c4b92`, `aa35d39`).
 
 ## P0 — Correctness and upstream audit
 
 - [x] Port the multi-tag JSON inbound isolation/DNS/routing fix and the related HTTP/Mixed TLS/CIDR UI fixes.
 - [x] Make JSON inbound firewall publication fail closed unless WAN exposure is explicitly enabled.
-- [ ] Finish the targeted review of the 103-commit upstream gap through the reviewed `v2.0.1-rc.13` baseline and subsequent upstream `main` changes. The `geo` extraction, narrow Store snapshots and strict safe-minimal DNS fallback already exist in `product`; selected Core Manager compatibility safeguards are now backported. The upstream stack fix for `preview_reload_plan_for_store` is not applicable because that preview path is absent. Review remaining DNS, TDLT, source-hostname and per-rule address/port changes against actual fork call paths; do not modify Tachyon Core or import optional WARP/stream/diagnostic subsystems blindly.
+- [ ] Finish the targeted review of the 103-commit upstream gap; do not bulk-merge. The `geo` extraction, narrow Store snapshots, strict safe-minimal DNS fallback and subscription LKG protection are already in `product`. The upstream stack fix for `preview_reload_plan_for_store` is not applicable because that preview path is absent. Current triage: TDLT adds a 1,609-line codec plus roughly 500 lines of updater/catalog integration and is deferred until bandwidth, CPU and flash-write savings are measured; `source_hostname` and per-rule `override_address`/`override_port`/`udp_timeout` require Store/UI/migration work plus exact Core schema tests; DNS optimistic/serve-stale/RDRC/mDNS/DHCP/split-DNS fields require capability checks against the pinned original Core. Full-only DNS Path Doctor and Route Guard remain excluded from the minimal runtime. Do not modify Tachyon Core.
 - [x] Make Selective TProxy fail closed for unsupported or incomplete `rule_set_with_subnets`, remote subnet lists, GeoIP/ASN and domain-IP selectors. nftables, iptables and config generation use the complete-plan gate; incomplete cached `.trs/.lst` data falls back to full TProxy. Cached remote CIDR resolution remains a separate future optimization.
 - [x] Finish reviewing remaining UBUS, fleet and startup transaction callers for stale snapshots or duplicate publication. UBUS writes/rollback use the UCI gate; CoreManager subscription/selector updates publish under the gate or schedule mirror sync outside reload locks; Telegram quick fixes and snapshot import/restore use commit-and-publish helpers; fleet `managed_routers` is intentionally Store-only because it is not part of the Telegram UCI projection; one-shot legacy import is followed by startup mirror publication. No stale detached-snapshot path was found.
 - [x] Implement subscription last-known-good protection: retain cached nodes and metadata on empty results or severe partial shrink (`previous_count >= 3`, `new_count > 0`, parse/fetch issues present, and `new_count * 2 <= previous_count`); accept clean shrink when no issues occurred; preserve source-scoped `last_updated_unix` / `sub_last_error` merge baselines and transaction guards. Regression coverage includes partial shrink, clean shrink, empty results and memory-only/persistent update paths (`09124c9`, `d639d93`).
 - [ ] Keep Tachyon Core and the live router unchanged until a separately approved qualification and deployment step.
 
 ## P1 — Performance and architecture
+- [x] Apply the actual DNS benchmark recommendation instead of fixed Cloudflare/Google defaults; preserve the current UCI/Store transaction and Core reload path.
 
 - [x] Use compact `startup_projection()` snapshots for AI Doctor, UBUS config-plan, engine-plan and inbound checks.
 - [x] Offload synchronous Config Plan analysis from the Tokio executor.
@@ -82,7 +86,7 @@ Last updated: 2026-12-07
 
 ## P2 — Hygiene and branch consolidation
 
-- [x] Scan the exact `product` tree at `cc662f9`: 643 tracked blobs, 28,865,103 bytes, no duplicate blob groups, no suspicious temporary/backup paths and no tracked build-output directories. No additional safe file deletion candidate was established.
+- [x] Scan the exact `product` tree at `aa35d39`: 643 tracked blobs, 28,882,141 bytes, no duplicate blob groups, no suspicious temporary/backup paths and no tracked build-output directories. No additional safe file deletion candidate was established.
 - [x] Verify there are no open PRs.
 - [x] Consolidate ARM64 qualification onto `product`; the old qualification ref is inert and has no CI dependency.
 - [x] Run the exact-tree deletion gate across source, generators, scripts, packaging, CI, docs, tests and downstream consumers. Remove the stale `docs/project/tasks/WORKER_CYCLE_2_20261205.md` snapshot: it was not referenced by current Roadmap/Engineering Notes, build scripts or CI and duplicated the live project-status source. No runtime source or test files were deleted.
