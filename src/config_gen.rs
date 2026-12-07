@@ -41,14 +41,13 @@ mod uri_common;
 mod wdtt;
 mod xhttp;
 
-pub use self::server_filter::{
-    is_dynamic_telemetry_segment, server_filter_name_matches, strip_dynamic_server_telemetry,
-};
 pub(crate) use self::server_filter::subscription_keyword_passes;
 pub(super) use self::server_filter::{
-    matches_iso_or_eu_telemetry_date, passes_source_filters, server_tag_matches,
-    CompiledSourceFilter,
-    strip_node_tag_prefix, tag_matches_keyword_or_telemetry,
+    CompiledSourceFilter, matches_iso_or_eu_telemetry_date, passes_source_filters,
+    server_tag_matches, strip_node_tag_prefix, tag_matches_keyword_or_telemetry,
+};
+pub use self::server_filter::{
+    is_dynamic_telemetry_segment, server_filter_name_matches, strip_dynamic_server_telemetry,
 };
 
 #[cfg(test)]
@@ -8693,8 +8692,7 @@ fn compile_core_config_with_rt_dir(
         } else if lower_dns.starts_with("h3://")
             || (lower_dns.starts_with("https://")
                 && store.settings.dns_type.trim().eq_ignore_ascii_case("h3"))
-            || (!has_explicit_scheme
-                && store.settings.dns_type.trim().eq_ignore_ascii_case("h3"))
+            || (!has_explicit_scheme && store.settings.dns_type.trim().eq_ignore_ascii_case("h3"))
         {
             let mut o = build_dns_server_entry(&tag, "h3", main_dns, None);
             if store.settings.dns_doq_ech
@@ -11199,7 +11197,10 @@ fn build_section_routed_dns_entries(
             }
         }
         for raw_boot in collect_dns_tokens(&settings.bootstrap_dns_servers) {
-            if !matches!(infer_dns_entry_type(&raw_boot, ""), "doh" | "dot" | "doq" | "h3") {
+            if !matches!(
+                infer_dns_entry_type(&raw_boot, ""),
+                "doh" | "dot" | "doq" | "h3"
+            ) {
                 push_entry(&mut entries, &mut seen_keys, "udp", &raw_boot);
             }
         }
@@ -16880,10 +16881,10 @@ mod bug005_config_gen_tests {
             assert_eq!(server["tls"]["ech"]["enabled"], true);
         }
         assert!(
-            !servers
-                .iter()
-                .any(|server| server["tag"].as_str().is_some_and(|tag| tag.starts_with("dns-fallback-"))
-                    && server["server"] == "9.9.9.9"),
+            !servers.iter().any(|server| server["tag"]
+                .as_str()
+                .is_some_and(|tag| tag.starts_with("dns-fallback-"))
+                && server["server"] == "9.9.9.9"),
             "plain UDP fallback must not join an encrypted H3 resolver group: {servers:?}"
         );
     }
@@ -16892,8 +16893,7 @@ mod bug005_config_gen_tests {
     fn test_safe_minimal_global_h3_dns_transport_and_bootstrap_rule() {
         let mut store = RouterStoreData::factory_defaults();
         store.settings.dns_type = "h3".to_string();
-        store.settings.dns_servers =
-            vec!["https://dns.cloudflare.com/dns-query".to_string()];
+        store.settings.dns_servers = vec!["https://dns.cloudflare.com/dns-query".to_string()];
         store.settings.bootstrap_dns_servers = vec!["77.88.8.8".to_string()];
         store.settings.dns_doq_ech = true;
 
@@ -16926,8 +16926,7 @@ mod bug005_config_gen_tests {
     fn test_routed_h3_dns_keeps_encrypted_fallbacks_only() {
         let mut store = RouterStoreData::factory_defaults();
         store.settings.dns_type = "h3".to_string();
-        store.settings.dns_servers =
-            vec!["https://dns.cloudflare.com/dns-query".to_string()];
+        store.settings.dns_servers = vec!["https://dns.cloudflare.com/dns-query".to_string()];
         store.settings.dns_fallback_servers = vec![
             "h3://dns.quad9.net/dns-query".to_string(),
             "9.9.9.9".to_string(),

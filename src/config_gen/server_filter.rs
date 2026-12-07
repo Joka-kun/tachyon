@@ -650,8 +650,7 @@ impl<'a> CompiledTagFilter<'a> {
         if tag_lower.contains(&self.pattern_lower) {
             return true;
         }
-        self.needs_telemetry_match
-            && server_filter_name_matches(tag, self.pattern, known_prefixes)
+        self.needs_telemetry_match && server_filter_name_matches(tag, self.pattern, known_prefixes)
     }
 
     fn matches_with_prefix(
