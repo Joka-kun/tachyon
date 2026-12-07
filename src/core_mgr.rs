@@ -1568,7 +1568,8 @@ impl CoreManager {
                         .and_then(Value::as_array_mut)
                     {
                         for srv in srvs {
-                            if let Some(members) = srv.get_mut("servers").and_then(Value::as_array_mut)
+                            if let Some(members) =
+                                srv.get_mut("servers").and_then(Value::as_array_mut)
                             {
                                 members.retain(|m| m.as_str() != Some(tag.as_str()));
                             }
@@ -1578,7 +1579,9 @@ impl CoreManager {
                         .pointer_mut("/dns/rules")
                         .and_then(Value::as_array_mut)
                     {
-                        rules.retain(|r| r.get("server").and_then(Value::as_str) != Some(tag.as_str()));
+                        rules.retain(|r| {
+                            r.get("server").and_then(Value::as_str) != Some(tag.as_str())
+                        });
                     }
                 }
                 return true;
@@ -2839,10 +2842,9 @@ impl CoreManager {
                     if cfg_path == self.state.path {
                         self.state.refresh_disk_fingerprint();
                     }
-                    if let Ok(child) = boxed_fut(|| {
-                        Self::spawn_and_verify_core(&bin_path, &cfg_path, mem_limit)
-                    })
-                    .await
+                    if let Ok(child) =
+                        boxed_fut(|| Self::spawn_and_verify_core(&bin_path, &cfg_path, mem_limit))
+                            .await
                     {
                         prepared_cfg = patched_cfg;
                         retried_child = Some(child);
@@ -2873,10 +2875,13 @@ impl CoreManager {
                         && !self.auto_rollback_in_flight.load(Ordering::Acquire)
                     {
                         drop(reload_guard_opt.take());
-                        let early_reason =
-                            format!("Ранний сбой запуска tachyon-core ({pretty}); выполнен автооткат");
-                        match boxed_fut(|| self.auto_rollback_to_working_config(&early_reason, None))
-                            .await
+                        let early_reason = format!(
+                            "Ранний сбой запуска tachyon-core ({pretty}); выполнен автооткат"
+                        );
+                        match boxed_fut(|| {
+                            self.auto_rollback_to_working_config(&early_reason, None)
+                        })
+                        .await
                         {
                             Ok(true) => return Ok(()),
                             Ok(false) => {
@@ -11592,7 +11597,6 @@ mod core_mgr_tests {
             None
         );
     }
-
 
     #[test]
     fn test_strip_unimplemented_dns_server_without_tag_reports_change() {
