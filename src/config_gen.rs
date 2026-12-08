@@ -11838,7 +11838,6 @@ fn build_outbound_group_map_with_outbounds<O: std::borrow::Borrow<Value>>(
 /// Strictly adheres to the balancer invariant: candidate nodes come from `sec.outbound_source_refs`,
 /// `sec.outbound_group_ref(s)`, or nested `sec.section_refs`, while `sec.balancer_refs` provides
 /// the selection policy across all 14 balancer modes.
-#[allow(clippy::too_many_arguments)]
 #[cfg(test)]
 mod outbound_group_map_tests {
     use super::*;
@@ -11904,6 +11903,7 @@ mod outbound_group_map_tests {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn resolve_section_outbound(
     sec: &RoutingSection,
     sources: &[OutboundSource],
