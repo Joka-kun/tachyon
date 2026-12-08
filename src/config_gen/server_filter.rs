@@ -839,10 +839,6 @@ pub(super) fn strip_node_tag_prefix<'a>(tag: &'a str, known_prefixes: &[String])
     t
 }
 
-pub(super) fn server_tag_matches(tag: &str, filter: &str, known_prefixes: &[String]) -> bool {
-    server_filter_name_matches(tag, filter, known_prefixes)
-}
-
 #[cfg(test)]
 mod tests {
     use super::{is_dynamic_telemetry_segment, normalize_telemetry_text};
@@ -890,7 +886,7 @@ struct OutboundFilterMeta<'a> {
 
 struct FilterCriteria<'a> {
     prefixes: &'a [String],
-    outbounds_filter: &'a [String],
+    outbounds_filter: &'a [CompiledServerNameFilter<'a>],
     regexes: &'a mut [crate::simple_regex::ReusableRegex],
     regex_configured: bool,
     countries: &'a [String],
@@ -1221,12 +1217,90 @@ fn display_name_for_filter<'a>(
     name
 }
 
+struct CompiledServerNameFilter<'a> {
+    trimmed: &'a str,
+    unprefixed: &'a str,
+    canonical: String,
+    unprefixed_canonical: String,
+    without_type: &'a str,
+}
+
+impl<'a> CompiledServerNameFilter<'a> {
+    fn new(raw: &'a str, known_prefixes: &[String]) -> Self {
+        let trimmed = raw.trim();
+        let unprefixed = strip_node_tag_prefix(trimmed, known_prefixes).trim();
+        Self {
+            trimmed,
+            unprefixed,
+            canonical: strip_dynamic_server_telemetry(trimmed),
+            unprefixed_canonical: strip_dynamic_server_telemetry(unprefixed),
+            without_type: strip_server_filter_type_suffix(unprefixed),
+        }
+    }
+}
+
+struct ServerNameCandidate<'a> {
+    trimmed: &'a str,
+    unprefixed: &'a str,
+    canonical: Option<String>,
+    unprefixed_canonical: Option<String>,
+}
+
+impl<'a> ServerNameCandidate<'a> {
+    fn new(raw: &'a str, known_prefixes: &[String]) -> Self {
+        let trimmed = raw.trim();
+        Self {
+            trimmed,
+            unprefixed: strip_node_tag_prefix(trimmed, known_prefixes).trim(),
+            canonical: None,
+            unprefixed_canonical: None,
+        }
+    }
+
+    fn matches_filter(&mut self, filter: &CompiledServerNameFilter<'_>) -> bool {
+        if self.trimmed.is_empty() || filter.trimmed.is_empty() {
+            return false;
+        }
+        if self.trimmed == filter.trimmed {
+            return true;
+        }
+        if !self.unprefixed.is_empty() && self.unprefixed == filter.unprefixed {
+            return true;
+        }
+
+        let canonical = self
+            .canonical
+            .get_or_insert_with(|| strip_dynamic_server_telemetry(self.trimmed));
+        if !canonical.is_empty()
+            && (canonical.as_str() == filter.trimmed
+                || canonical.as_str() == filter.canonical.as_str())
+        {
+            return true;
+        }
+
+        let unprefixed_canonical = self
+            .unprefixed_canonical
+            .get_or_insert_with(|| strip_dynamic_server_telemetry(self.unprefixed));
+        if !unprefixed_canonical.is_empty()
+            && (unprefixed_canonical.as_str() == filter.unprefixed
+                || unprefixed_canonical.as_str() == filter.unprefixed_canonical.as_str())
+        {
+            return true;
+        }
+
+        let without_type = strip_server_filter_type_suffix(self.unprefixed);
+        !without_type.is_empty()
+            && !filter.without_type.is_empty()
+            && without_type == filter.without_type
+    }
+}
+
 fn candidate_matches_criteria(
     tag: &str,
     display_name: &str,
     country_code: &str,
     tag_srcs: &[&OutboundSource],
-    known_prefixes: &[String],
+    name_match: &mut Option<ServerNameCandidate<'_>>,
     ob_meta: Option<&OutboundFilterMeta>,
     criteria: &mut FilterCriteria<'_>,
 ) -> bool {
@@ -1236,10 +1310,12 @@ fn candidate_matches_criteria(
             .iter()
             .any(|p| prefix_matches_tag(tag, tag_srcs, p));
     let name_matched = (!criteria.outbounds_filter.is_empty()
-        && criteria
-            .outbounds_filter
-            .iter()
-            .any(|flt| server_tag_matches(tag, flt, known_prefixes)))
+        && name_match.as_mut().is_some_and(|candidate| {
+            criteria
+                .outbounds_filter
+                .iter()
+                .any(|filter| candidate.matches_filter(filter))
+        }))
         || criteria
             .regexes
             .iter_mut()
@@ -1370,6 +1446,23 @@ pub(super) fn apply_server_filter_spec<O: std::borrow::Borrow<Value>>(
         Vec::new()
     };
 
+    let include_outbounds_filter = if evaluate_include {
+        spec.include_outbounds
+            .iter()
+            .map(|filter| CompiledServerNameFilter::new(filter, &known_prefixes))
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
+    let exclude_outbounds_filter = if evaluate_exclude {
+        spec.exclude_outbounds
+            .iter()
+            .map(|filter| CompiledServerNameFilter::new(filter, &known_prefixes))
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
+
     let mut tag_sources: HashMap<&str, Vec<&OutboundSource>> = HashMap::new();
     if needs_source_map {
         let src_by_id: HashMap<&str, &OutboundSource> =
@@ -1407,7 +1500,7 @@ pub(super) fn apply_server_filter_spec<O: std::borrow::Borrow<Value>>(
     };
     let mut inc_criteria = FilterCriteria {
         prefixes: &spec.include_prefixes,
-        outbounds_filter: &spec.include_outbounds,
+        outbounds_filter: &include_outbounds_filter,
         regexes: &mut inc_regexes,
         regex_configured: include_regex_configured,
         countries: &spec.include_countries,
@@ -1421,7 +1514,7 @@ pub(super) fn apply_server_filter_spec<O: std::borrow::Borrow<Value>>(
     };
     let mut exc_criteria = FilterCriteria {
         prefixes: &spec.exclude_prefixes,
-        outbounds_filter: &spec.exclude_outbounds,
+        outbounds_filter: &exclude_outbounds_filter,
         regexes: &mut exc_regexes,
         regex_configured: exclude_regex_configured,
         countries: &spec.exclude_countries,
@@ -1474,6 +1567,8 @@ pub(super) fn apply_server_filter_spec<O: std::borrow::Borrow<Value>>(
             } else {
                 tag.as_str()
             };
+            let mut name_match = needs_outbound_name_match
+                .then(|| ServerNameCandidate::new(tag, &known_prefixes));
             let country_code = if !needs_country {
                 String::new()
             } else if use_flag_only {
@@ -1492,7 +1587,7 @@ pub(super) fn apply_server_filter_spec<O: std::borrow::Borrow<Value>>(
                     display_name,
                     &country_code,
                     tag_srcs,
-                    &known_prefixes,
+                    &mut name_match,
                     ob_meta,
                     &mut inc_criteria,
                 );
@@ -1502,7 +1597,7 @@ pub(super) fn apply_server_filter_spec<O: std::borrow::Borrow<Value>>(
                     display_name,
                     &country_code,
                     tag_srcs,
-                    &known_prefixes,
+                    &mut name_match,
                     ob_meta,
                     &mut exc_criteria,
                 );
@@ -1594,7 +1689,7 @@ mod filter_country_criteria_tests {
             "node",
             "",
             &[],
-            &[],
+            &mut None,
             None,
             &mut criteria
         ));
@@ -1624,7 +1719,7 @@ mod filter_country_criteria_tests {
             "node",
             "DE",
             &[],
-            &[],
+            &mut None,
             None,
             &mut criteria
         ));
@@ -1633,7 +1728,7 @@ mod filter_country_criteria_tests {
             "node",
             "NL",
             &[],
-            &[],
+            &mut None,
             None,
             &mut criteria
         ));
@@ -1642,7 +1737,7 @@ mod filter_country_criteria_tests {
             "node",
             "nl",
             &[],
-            &[],
+            &mut None,
             None,
             &mut criteria
         ));
@@ -1724,6 +1819,66 @@ mod server_filter_evaluation_tests {
     #[test]
     fn include_mode_without_include_rules_keeps_existing_empty_result() {
         assert!(run_prefix_filter("include", &[], &["US"], &["EU node", "US node"]).is_empty());
+    }
+
+    #[test]
+    fn compiled_name_matcher_skips_normalization_for_exact_and_prefix_matches() {
+        let prefixes = vec!["sub".to_string()];
+        let exact_filter = CompiledServerNameFilter::new("same", &prefixes);
+        let mut exact_candidate = ServerNameCandidate::new("same", &prefixes);
+        assert!(exact_candidate.matches_filter(&exact_filter));
+        assert!(exact_candidate.canonical.is_none());
+        assert!(exact_candidate.unprefixed_canonical.is_none());
+
+        let prefix_filter = CompiledServerNameFilter::new("DE Berlin", &prefixes);
+        let mut prefix_candidate = ServerNameCandidate::new("sub DE Berlin", &prefixes);
+        assert!(prefix_candidate.matches_filter(&prefix_filter));
+        assert!(prefix_candidate.canonical.is_none());
+        assert!(prefix_candidate.unprefixed_canonical.is_none());
+    }
+
+    #[test]
+    fn compiled_name_matcher_preserves_telemetry_and_static_server_identity() {
+        let prefixes = Vec::new();
+        let mut telemetry_candidate =
+            ServerNameCandidate::new("DE Berlin (#1) [151.02 GiB]", &prefixes);
+        let telemetry_filter =
+            CompiledServerNameFilter::new("DE Berlin (#1) [154.77 GiB]", &prefixes);
+        assert!(telemetry_candidate.matches_filter(&telemetry_filter));
+
+        let mut numbered_candidate = ServerNameCandidate::new("DE Berlin (#2)", &prefixes);
+        let numbered_filter = CompiledServerNameFilter::new("DE Berlin (#1)", &prefixes);
+        assert!(!numbered_candidate.matches_filter(&numbered_filter));
+
+        let mut protocol_candidate = ServerNameCandidate::new("Frankfurt [VLESS]", &prefixes);
+        let protocol_filter = CompiledServerNameFilter::new("Frankfurt", &prefixes);
+        assert!(protocol_candidate.matches_filter(&protocol_filter));
+    }
+
+    #[test]
+    fn compiled_outbound_name_filters_preserve_include_exclude_results() {
+        let spec = ServerFilterSpec {
+            filter_mode: "mixed".to_string(),
+            include_outbounds: vec![
+                "DE Berlin (#1) [154.77 GiB]".to_string(),
+                "DE Berlin (#2)".to_string(),
+            ],
+            exclude_outbounds: vec!["DE Berlin (#2)".to_string()],
+            ..ServerFilterSpec::default()
+        };
+        let tags = vec![
+            "DE Berlin (#1) [151.02 GiB]".to_string(),
+            "DE Berlin (#2)".to_string(),
+            "NL Amsterdam".to_string(),
+        ];
+        let sources: Vec<OutboundSource> = Vec::new();
+        let source_tag_map: HashMap<String, Vec<String>> = HashMap::new();
+        let outbounds: Vec<Value> = Vec::new();
+
+        assert_eq!(
+            apply_server_filter_spec(&tags, &spec, &sources, &source_tag_map, &outbounds),
+            vec!["DE Berlin (#1) [151.02 GiB]".to_string()]
+        );
     }
 
     #[test]
