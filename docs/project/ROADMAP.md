@@ -4,10 +4,10 @@ Last updated: 2026-12-08
 
 ## Current baseline
 
-- Repository: `Joka-kun/tachyon`; active working branch: `product`; current source HEAD: `23f8ea4e` (format-only correction). Continue on this branch only. Keep `main` as default and leave the historical qualification ref untouched; no new branches or PRs.
-- Latest source changes: `7377afab` removes intermediate telemetry tokenization allocations; `567a2aa3` borrows unchanged printable-ASCII telemetry text; `68fca7dd` narrows ARP/DHCP processing to requested MACs; `12b13d8f` uses stack `[u8; 6]` MAC keys. `23f8ea4e` applies the exact rustfmt correction reported by CI. Regression tests cover delimiter behavior, normalization, target matching and MAC validation/case normalization.
-- Exact-source CI: #2980 on `68fca7dd` passed all four jobs, including ARM64 qualification. #2981 on `567a2aa3` failed only `cargo fmt --all --check` (frontend and ShellCheck/Packager passed); `23f8ea4e` removes the reported extra blank line. #2982 on pre-format `12b13d8f` was still running (ShellCheck/Packager passed); #2983 on corrected HEAD `23f8ea4e` was pending. Do not mark the current source qualified until #2983 passes every job.
-- Tree audit at `23f8ea4e`: 660 tracked blobs, 29,069,549 bytes, zero duplicate blob groups and zero obvious temporary/backup/build-cache paths by name scan. No safe file deletion was established; preserve files until references across build, packaging, tests, CI and runtime are disproven.
+- Repository: `Joka-kun/tachyon`; active working branch: `product`; current source HEAD: `15b6d779` (server-filter evaluator moved into the existing module; exact-source CI #2984 is in progress). Continue on this branch only. Keep `main` as default and leave the historical qualification ref untouched; no new branches or PRs.
+- Latest source changes: `7377afab` removes intermediate telemetry tokenization allocations; `567a2aa3` borrows unchanged printable-ASCII telemetry text; `68fca7dd` narrows ARP/DHCP processing to requested MACs; `12b13d8f` uses stack `[u8; 6]` MAC keys; `23f8ea4e` applies the reported rustfmt correction; `15b6d779` moves server-filter evaluation and its tests into the existing `server_filter.rs` module (868 lines removed from `config_gen.rs`, no new files). Regression tests cover delimiter behavior, normalization, target matching, MAC validation and filter evaluation.
+- Exact-source CI: #2980 on `68fca7dd` passed all four jobs, including ARM64 qualification. #2981 (`567a2aa3`) and #2982 (`12b13d8f`) failed only `cargo fmt --all --check`; frontend and ShellCheck/Packager passed. #2983 was cancelled after the subsequent source push. Current exact-source run [#2984](https://github.com/Joka-kun/tachyon/actions/runs/48123877661) targets `15b6d779`; ShellCheck/Packager passed and Frontend was in progress at the last check. Rust tests and ARM64 qualification remain pending. Do not mark current source qualified until #2984 (or its successor) passes all jobs.
+- Tree audit at `15b6d779`: 660 tracked blobs, 29,066,066 bytes, zero duplicate blob groups and zero obvious temporary/backup/build-cache paths by name scan. No safe file deletion was established; preserve files until references across build, packaging, tests, CI and runtime are disproven.
 - Branches remain `main`, `product`, and `qualification/product-upstream-config-plan-projection-20261206`; open PRs: 0. No extra branches or PRs created.
 - Fork package version remains `2.0.0`. Last recorded upstream audit: `Dushnilin/tachyon/main` at `d48ca278` (`2.0.2-beta.2`). Do not bump package version or bulk-import optional upstream subsystems without a focused compatibility review.
 - Preserve Full/Light parity, existing UCI behavior and transaction/mirror invariants. Tachyon Core remains unchanged; no router deployment, release, install or promotion is included. No alternative proxy engines or unnecessary dependencies.
@@ -227,8 +227,8 @@ Last updated: 2026-12-08
 
 ## Next architecture pass — 2026-12-08
 
-- [ ] After the corrected exact-source qualification (#2979 or its successor), consider moving the cohesive section/server-filter specification and evaluation helpers from the large `src/config_gen.rs` into the existing `src/config_gen/server_filter.rs` module. Keep the public behavior unchanged, avoid a new module if the existing boundary suffices, and add tests before claiming the extraction complete.
-- [ ] Measure the inactive-filter optimization with identical source lists/configs on the same OpenWrt hardware; report CPU time, peak RSS and generated config equivalence. No percentage is claimed before measurement.
+- [ ] The server-filter evaluation extraction into the existing `src/config_gen/server_filter.rs` module is implemented in `15b6d779`. After exact-source CI #2984 (or successor) passes, review remaining `config_gen.rs` responsibilities for similarly cohesive boundaries; do not extract merely to reduce line count.
+- [ ] Measure inactive-filter, targeted ARP/DHCP and telemetry fast paths with identical workloads on the same OpenWrt hardware; capture CPU time, peak RSS, allocations and generated-config equivalence. No percentage is claimed before measurement.
 
 ## CI recovery checkpoint — 2026-12-08
 
@@ -242,3 +242,10 @@ Last updated: 2026-12-08
 - [x] Independent JavaScript differential model compared the old replace-then-split and new combined-split token sequences across 531,441 deterministic four-atom combinations (including Unicode whitespace, Cyrillic, punctuation and protocol tokens); zero mismatches. This checks only tokenization equivalence, not execution of Rust predicates or actual allocator/CPU costs.
 - [x] Recursive tree at `40de6704`: 660 blobs, 29,063,738 bytes, no duplicate blob groups or obvious temporary/build-output paths. No safe deletion candidate established by this structural audit.
 - [ ] Wait for exact-source CI #2979 or successor to pass before another runtime refactor; then profile on identical OpenWrt hardware and retain original Core unchanged.
+
+## Server-filter module extraction checkpoint — 2026-12-08
+
+- [x] Move `OutboundFilterMeta`, `FilterCriteria`, server-filter JSON parsing helpers, outbound metadata extraction, prefix/candidate matching, filter evaluation, `EmptyFallback` and the associated tests from `src/config_gen.rs` into the existing `src/config_gen/server_filter.rs` module (`15b6d779`). `ServerFilterSpec` remains the compiler-facing data structure in `config_gen.rs`; its parsing/evaluation methods live with the module implementation. No new file or dependency was added.
+- [x] Static test inventory across `config_gen.rs` and `server_filter.rs`: 200 `#[test]` attributes before and after the move; no test function names were lost or added by the extraction.
+- [ ] Exact-source CI #2984 on `15b6d779` must pass Rust, Full/Light and ARM64 jobs before treating the extraction as qualified. ShellCheck/Packager passed; Frontend was still running at last observation.
+- [ ] After qualification, continue only with evidence-backed hot paths and module boundaries. Do not delete files without a complete reference audit; no safe deletion candidate exists in the current tree scan.

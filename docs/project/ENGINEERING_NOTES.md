@@ -615,3 +615,10 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - Regression tests cover borrowed fast-path selection, decimal-comma and uppercase conversion, Cyrillic normalization, control characters, delimiter tokenization, protected protocol labels, MAC validation/case normalization and unique target resolution.
 - Commits: `7377afab` (borrowed telemetry tokenization), `68fca7dd` (target-only ARP/DHCP processing), `567a2aa3` (borrowed telemetry normalization), `12b13d8f` (stack-octet MAC representation). CI #2980 passed all four jobs for `68fca7dd`; #2981 for `567a2aa3` and #2982 for `12b13d8f` were not yet fully qualified at the time of this note.
 - These are structural allocation/work reductions. No router throughput, CPU or RSS percentage is claimed without comparable same-device measurements.
+
+## Server-filter evaluator module extraction — 2026-12-08
+
+- Move the server-filter evaluation implementation from `config_gen.rs` into the existing `config_gen/server_filter.rs`: `OutboundFilterMeta`, `FilterCriteria`, JSON list/flag parsing, port matching, outbound metadata projection, prefix/name matching, candidate evaluation, `apply_server_filter_spec`, the empty-fallback helper and their focused tests.
+- Keep `ServerFilterSpec` as the compiler-facing data structure in the parent module. Its parsing and rule-presence methods are implemented beside the evaluator; the parent continues resolving section/balancer inputs and consumes the module's evaluator. This avoids a new module and preserves existing call sites.
+- The change is an architecture-only extraction, not a runtime optimization claim. Static inventory across the two affected files remained at 200 `#[test]` attributes with identical test function names.
+- Commit: `15b6d779`. Exact-source CI #2984 is in progress; ShellCheck/Packager passed, Frontend was running, and Rust/ARM64 qualification had not completed at the last observation.
