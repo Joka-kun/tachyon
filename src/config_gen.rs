@@ -2348,7 +2348,20 @@ fn build_filtered_source_nodes_from_nodes(
     }
 
     let mut urltest_member_tags: HashSet<&str> = HashSet::new();
-    let mut survivor_keys: HashSet<String> = HashSet::new();
+    // Only hidden group members can require standalone deduplication.
+    let survivor_keys = std::cell::OnceCell::new();
+    let build_survivor_keys = || {
+        nodes
+            .iter()
+            .filter(|n| {
+                n.protocol != "urltest"
+                    && n.outbound_json.get("type").and_then(Value::as_str) != Some("urltest")
+                    && !n.raw_uri.starts_with("json:hidden")
+            })
+            .map(outbound_dedup_key)
+            .filter(|key| !key.is_empty())
+            .collect::<HashSet<_>>()
+    };
     for n in &nodes {
         let is_ut = n.protocol == "urltest"
             || n.outbound_json.get("type").and_then(Value::as_str) == Some("urltest");
@@ -2357,11 +2370,6 @@ fn build_filtered_source_nodes_from_nodes(
                 for m in arr.iter().filter_map(Value::as_str) {
                     urltest_member_tags.insert(m);
                 }
-            }
-        } else if !n.raw_uri.starts_with("json:hidden") {
-            let dkey = outbound_dedup_key(n);
-            if !dkey.is_empty() {
-                survivor_keys.insert(dkey);
             }
         }
     }
@@ -2392,13 +2400,16 @@ fn build_filtered_source_nodes_from_nodes(
                 let Some(m_obj) = nodes_by_tag.get(m_tag) else {
                     continue;
                 };
-                let m_hidden = m_obj.raw_uri.starts_with("json:hidden");
-                let dkey = outbound_dedup_key(m_obj);
-                let is_dup_standalone = !dkey.is_empty() && survivor_keys.contains(&dkey);
-                let is_aux = m_hidden
+                let is_aux = m_obj.raw_uri.starts_with("json:hidden")
                     && (is_bal_internal_tag(m_tag)
                         || is_reserve_like_tag(m_tag)
-                        || is_dup_standalone);
+                        || {
+                            let dkey = outbound_dedup_key(m_obj);
+                            !dkey.is_empty()
+                                && survivor_keys
+                                    .get_or_init(build_survivor_keys)
+                                    .contains(&dkey)
+                        });
                 if is_aux {
                     aux_balancer_members.insert(m_tag);
                 } else {
@@ -15799,6 +15810,37 @@ mod tests {
             .map(|(_, outbound, _)| outbound)
             .expect("URLTest group should remain");
         assert_eq!(group["outbounds"], json!(["node-b", "node-a"]));
+    }
+
+    #[test]
+    fn hidden_group_duplicate_of_standalone_node_is_dropped() {
+        let nodes = normalize_singbox_json_outbounds(&[
+            json!({
+                "type": "vless", "tag": "standalone",
+                "server": "node.example", "server_port": 443,
+                "uuid": "11111111-1111-4111-8111-111111111111"
+            }),
+            json!({
+                "type": "vless", "tag": "hidden-member",
+                "server": "node.example", "server_port": 443,
+                "uuid": "11111111-1111-4111-8111-111111111111",
+                "__tachyon_hidden": true
+            }),
+            json!({
+                "type": "urltest", "tag": "auto",
+                "outbounds": ["hidden-member"]
+            }),
+        ]);
+        let source = OutboundSource {
+            id: "src".to_string(),
+            enabled: true,
+            source_type: "subscription".to_string(),
+            include_urltest_groups: false,
+            ..Default::default()
+        };
+        let built = build_filtered_source_nodes_from_nodes(&source, nodes);
+        assert_eq!(built.len(), 1);
+        assert_eq!(built[0].0, "standalone");
     }
 
     #[test]
