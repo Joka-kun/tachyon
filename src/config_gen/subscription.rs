@@ -373,20 +373,27 @@ fn parse_yaml_value_items(raw: &str) -> Vec<String> {
     }
 }
 
-fn clash_first_scalar(fields: &HashMap<String, Vec<String>>, keys: &[&str]) -> String {
+fn clash_first_scalar_ref<'a>(
+    fields: &'a HashMap<String, Vec<String>>,
+    keys: &[&str],
+) -> &'a str {
     for k in keys {
         if let Some(vals) = fields.get(*k)
             && let Some(first) = vals.iter().find(|v| !v.trim().is_empty())
         {
-            return first.trim().to_string();
+            return first.trim();
         }
     }
-    String::new()
+    ""
+}
+
+fn clash_first_scalar(fields: &HashMap<String, Vec<String>>, keys: &[&str]) -> String {
+    clash_first_scalar_ref(fields, keys).to_string()
 }
 
 fn normalize_clash_mieru_proxy(fields: &HashMap<String, Vec<String>>) -> Option<ParsedProxyNode> {
-    let ptype = clash_first_scalar(fields, &["type"]).to_ascii_lowercase();
-    if ptype != "mieru" {
+    let ptype = clash_first_scalar_ref(fields, &["type"]);
+    if !ptype.eq_ignore_ascii_case("mieru") {
         return None;
     }
     let host = clash_first_scalar(fields, &["server", "host"]);
@@ -396,7 +403,7 @@ fn normalize_clash_mieru_proxy(fields: &HashMap<String, Vec<String>>) -> Option<
         return None;
     }
 
-    let auth_port = clash_first_scalar(fields, &["port", "server_port"])
+    let auth_port = clash_first_scalar_ref(fields, &["port", "server_port"])
         .parse::<u16>()
         .ok()
         .filter(|&p| p >= 1);
@@ -423,11 +430,11 @@ fn normalize_clash_mieru_proxy(fields: &HashMap<String, Vec<String>>) -> Option<
         return None;
     }
 
-    let transport = clash_first_scalar(fields, &["protocol", "transport", "network"]);
-    let multiplexing = clash_first_scalar(fields, &["multiplexing", "mux"]);
-    let traffic_pattern = clash_first_scalar(fields, &["traffic-pattern", "traffic_pattern"]);
-    let handshake_mode = clash_first_scalar(fields, &["handshake-mode", "handshake_mode"]);
-    let tag_override = clash_first_scalar(fields, &["name", "tag"]);
+    let transport = clash_first_scalar_ref(fields, &["protocol", "transport", "network"]);
+    let multiplexing = clash_first_scalar_ref(fields, &["multiplexing", "mux"]);
+    let traffic_pattern = clash_first_scalar_ref(fields, &["traffic-pattern", "traffic_pattern"]);
+    let handshake_mode = clash_first_scalar_ref(fields, &["handshake-mode", "handshake_mode"]);
+    let tag_override = clash_first_scalar_ref(fields, &["name", "tag"]);
 
     build_mieru_parsed_node(
         "",
@@ -438,11 +445,11 @@ fn normalize_clash_mieru_proxy(fields: &HashMap<String, Vec<String>>) -> Option<
         has_explicit_range,
         username,
         password,
-        (!transport.is_empty()).then_some(transport.as_str()),
-        (!multiplexing.is_empty()).then_some(multiplexing.as_str()),
-        (!traffic_pattern.is_empty()).then_some(traffic_pattern.as_str()),
-        (!handshake_mode.is_empty()).then_some(handshake_mode.as_str()),
-        &tag_override,
+        (!transport.is_empty()).then_some(transport),
+        (!multiplexing.is_empty()).then_some(multiplexing),
+        (!traffic_pattern.is_empty()).then_some(traffic_pattern),
+        (!handshake_mode.is_empty()).then_some(handshake_mode),
+        tag_override,
         None,
     )
 }
@@ -457,7 +464,7 @@ fn split_yaml_kv(line: &str) -> Option<(String, String)> {
 }
 
 fn clash_bool(fields: &HashMap<String, Vec<String>>, keys: &[&str]) -> Option<bool> {
-    let val = clash_first_scalar(fields, keys);
+    let val = clash_first_scalar_ref(fields, keys);
     if val.is_empty() {
         return None;
     }
@@ -1463,6 +1470,19 @@ mod tests {
         assert_eq!(crlf_nodes[0].protocol, "vless");
         assert_eq!(crlf_nodes[0].outbound_json["transport"]["type"], "ws");
         assert_eq!(crlf_nodes[0].outbound_json["transport"]["path"], "/ws");
+    }
+
+    #[test]
+    fn clash_first_scalar_ref_returns_first_nonempty_trimmed_alias() {
+        let fields = std::collections::HashMap::from([
+            ("primary".to_string(), vec!["  ".to_string(), " value ".to_string()]),
+            ("fallback".to_string(), vec!["other".to_string()]),
+        ]);
+        assert_eq!(
+            super::clash_first_scalar_ref(&fields, &["primary", "fallback"]),
+            "value"
+        );
+        assert_eq!(super::clash_first_scalar_ref(&fields, &["missing"]), "");
     }
 
     #[test]
