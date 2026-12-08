@@ -2,6 +2,8 @@
 
 use std::collections::HashSet;
 
+use serde_json::Value;
+
 pub(crate) fn is_low_ram_device() -> bool {
     #[cfg(target_os = "linux")]
     {
@@ -95,6 +97,104 @@ pub fn community_service_has_subnet_list(service: &str) -> bool {
     SUBNET_SERVICES
         .iter()
         .any(|known| canonical.eq_ignore_ascii_case(known))
+}
+
+fn local_json_ruleset_is_ip_only(path: &str) -> bool {
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    let Ok(val) = serde_json::from_str::<Value>(&raw) else {
+        return false;
+    };
+    let Some(rules) = val.get("rules").and_then(Value::as_array) else {
+        return false;
+    };
+    if rules.is_empty() {
+        return false;
+    }
+    let mut has_ip = false;
+    let mut has_domain = false;
+    for rule in rules {
+        let Some(obj) = rule.as_object() else {
+            continue;
+        };
+        if obj.contains_key("ip_cidr") || obj.contains_key("source_ip_cidr") {
+            has_ip = true;
+        }
+        if obj.contains_key("domain")
+            || obj.contains_key("domain_suffix")
+            || obj.contains_key("domain_keyword")
+            || obj.contains_key("domain_regex")
+        {
+            has_domain = true;
+        }
+    }
+    has_ip && !has_domain
+}
+
+fn is_known_ip_only_community_ruleset_tag(tag: &str) -> bool {
+    let Some(service) = tag.strip_prefix("trs-") else {
+        return false;
+    };
+    [
+        "vps_clouds",
+        "et_spamhaus_block",
+        "hagezi_tif_ip_block",
+        "botnet_attackers_ip_block",
+        "discord_voice",
+        "tor",
+    ]
+    .iter()
+    .any(|known| service.eq_ignore_ascii_case(known))
+}
+
+pub(super) fn is_ip_only_ruleset_tag(tag: &str, rule_sets: &[Value]) -> bool {
+    if tag.starts_with("geoip-")
+        || tag.starts_with("trs-geoip_")
+        || tag.ends_with("-subnets-ruleset")
+        || is_known_ip_only_community_ruleset_tag(tag)
+    {
+        return true;
+    }
+
+    let entry = rule_sets
+        .iter()
+        .find(|ruleset| ruleset.get("tag").and_then(Value::as_str) == Some(tag));
+    if tag.starts_with("custom-local-")
+        && let Some(entry) = entry
+        && entry.get("format").and_then(Value::as_str) == Some("source")
+        && let Some(path) = entry.get("path").and_then(Value::as_str)
+        && local_json_ruleset_is_ip_only(path)
+    {
+        return true;
+    }
+
+    if let Some(entry) = entry
+        && entry.get("type").and_then(Value::as_str) == Some("inline")
+    {
+        let rules = entry.get("rules").and_then(Value::as_array);
+        let has_domain = rules.is_some_and(|items| {
+            items.iter().any(|rule| {
+                rule.as_object().is_some_and(|fields| {
+                    fields.keys().any(|key| {
+                        matches!(
+                            key.as_str(),
+                            "domain" | "domain_suffix" | "domain_keyword" | "domain_regex"
+                        )
+                    })
+                })
+            })
+        });
+        let has_ip = rules.is_some_and(|items| {
+            items
+                .iter()
+                .any(|rule| rule.as_object().is_some_and(|fields| fields.contains_key("ip_cidr")))
+        });
+        if has_ip && !has_domain {
+            return true;
+        }
+    }
+    false
 }
 
 pub fn community_subnet_url(service: &str) -> Option<String> {
@@ -395,6 +495,59 @@ mod tests {
             resolve_device_targets_with_tables(&items, arp, leases),
             vec!["192.0.2.2/32", "192.0.2.5/32", "2001:db8::1/128"]
         );
+    }
+
+    #[test]
+    fn ip_only_ruleset_classifier_distinguishes_known_and_mixed_community_lists() {
+        assert!(is_ip_only_ruleset_tag("geoip-nl", &[]));
+        assert!(is_ip_only_ruleset_tag("trs-vps_clouds", &[]));
+        assert!(is_ip_only_ruleset_tag("custom-subnets-ruleset", &[]));
+        assert!(!is_ip_only_ruleset_tag("trs-discord", &[]));
+        assert!(!is_ip_only_ruleset_tag("trs-telegram", &[]));
+    }
+
+    #[test]
+    fn ip_only_ruleset_classifier_distinguishes_inline_and_mixed_rulesets() {
+        let rulesets = vec![
+            serde_json::json!({
+                "tag": "inline-ip",
+                "type": "inline",
+                "rules": [{ "ip_cidr": ["192.0.2.0/24"] }]
+            }),
+            serde_json::json!({
+                "tag": "inline-mixed",
+                "type": "inline",
+                "rules": [
+                    { "ip_cidr": ["192.0.2.0/24"] },
+                    { "domain_suffix": ["example.com"] }
+                ]
+            }),
+        ];
+
+        assert!(is_ip_only_ruleset_tag("inline-ip", &rulesets));
+        assert!(!is_ip_only_ruleset_tag("inline-mixed", &rulesets));
+    }
+
+    #[test]
+    fn custom_local_source_ruleset_classifier_reads_ip_only_json() {
+        let path = std::env::temp_dir().join(format!(
+            "tachyon-ip-only-ruleset-{}.json",
+            std::process::id()
+        ));
+        std::fs::write(
+            &path,
+            r#"{"rules":[{"ip_cidr":["192.0.2.0/24"]}]}"#,
+        )
+        .expect("write local ruleset fixture");
+        let rulesets = vec![serde_json::json!({
+            "tag": "custom-local-ip-only",
+            "format": "source",
+            "path": path.to_string_lossy()
+        })];
+
+        let is_ip_only = is_ip_only_ruleset_tag("custom-local-ip-only", &rulesets);
+        let _ = std::fs::remove_file(&path);
+        assert!(is_ip_only);
     }
 
     #[test]

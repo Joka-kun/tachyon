@@ -52,7 +52,9 @@ pub use self::network_lists::{
     is_community_list_token, is_local_ruleset_path, is_remote_ruleset_url, parse_valid_cidr_list,
     resolve_tachyon_list_canonical_name,
 };
-use self::network_lists::{parse_valid_cidr_token, resolve_device_targets_to_cidrs};
+use self::network_lists::{
+    is_ip_only_ruleset_tag, parse_valid_cidr_token, resolve_device_targets_to_cidrs,
+};
 use self::outbound_dedup::outbound_dedup_key;
 pub(crate) use self::outbound_dedup::outbound_dedup_key_pub;
 pub(crate) use self::server_filter::subscription_keyword_passes;
@@ -4752,68 +4754,6 @@ fn is_section_bypass_or_direct(sec: &RoutingSection) -> bool {
     )
 }
 
-fn is_known_ip_only_community_ruleset_tag(tag: &str) -> bool {
-    let Some(service) = tag.strip_prefix("trs-") else {
-        return false;
-    };
-    [
-        "vps_clouds",
-        "et_spamhaus_block",
-        "hagezi_tif_ip_block",
-        "botnet_attackers_ip_block",
-        "discord_voice",
-        "tor",
-    ]
-    .iter()
-    .any(|known| service.eq_ignore_ascii_case(known))
-}
-
-fn is_ip_only_ruleset_tag(tag: &str, rule_sets: &[Value]) -> bool {
-    if tag.starts_with("geoip-")
-        || tag.starts_with("trs-geoip_")
-        || tag.ends_with("-subnets-ruleset")
-        || is_known_ip_only_community_ruleset_tag(tag)
-    {
-        return true;
-    }
-    if tag.starts_with("custom-local-")
-        && let Some(entry) = rule_sets
-            .iter()
-            .find(|rs| rs.get("tag").and_then(Value::as_str) == Some(tag))
-        && entry.get("format").and_then(Value::as_str) == Some("source")
-        && let Some(path) = entry.get("path").and_then(Value::as_str)
-        && local_json_ruleset_is_ip_only(path)
-    {
-        return true;
-    }
-    if let Some(entry) = rule_sets
-        .iter()
-        .find(|rs| rs.get("tag").and_then(Value::as_str) == Some(tag))
-        && entry.get("type").and_then(Value::as_str) == Some("inline")
-    {
-        let rules_arr = entry.get("rules").and_then(Value::as_array);
-        let has_domain = rules_arr.is_some_and(|arr| {
-            arr.iter().any(|rule| {
-                rule.as_object().is_some_and(|fields| {
-                    fields.keys().any(|key| {
-                        matches!(
-                            key.as_str(),
-                            "domain" | "domain_suffix" | "domain_keyword" | "domain_regex"
-                        )
-                    })
-                })
-            })
-        });
-        let has_ip = rules_arr.is_some_and(|arr| {
-            arr.iter()
-                .any(|rule| rule.as_object().is_some_and(|fields| fields.contains_key("ip_cidr")))
-        });
-        if has_ip && !has_domain {
-            return true;
-        }
-    }
-    false
-}
 
 fn rule_matches_ip_criteria(rule: &Value, rule_sets: &[Value]) -> bool {
     let Some(obj) = rule.as_object() else {
@@ -9128,62 +9068,31 @@ pub fn section_ipv6_supported(sec: &RoutingSection) -> bool {
     true
 }
 
-fn local_json_ruleset_is_ip_only(path: &str) -> bool {
-    let Ok(raw) = std::fs::read_to_string(path) else {
-        return false;
-    };
-    let Ok(val) = serde_json::from_str::<Value>(&raw) else {
-        return false;
-    };
-    let Some(rules) = val.get("rules").and_then(Value::as_array) else {
-        return false;
-    };
-    if rules.is_empty() {
-        return false;
-    }
-    let mut has_ip = false;
-    let mut has_domain = false;
-    for r in rules {
-        let Some(obj) = r.as_object() else {
-            continue;
-        };
-        if obj.contains_key("ip_cidr") || obj.contains_key("source_ip_cidr") {
-            has_ip = true;
-        }
-        if obj.contains_key("domain")
-            || obj.contains_key("domain_suffix")
-            || obj.contains_key("domain_keyword")
-            || obj.contains_key("domain_regex")
-        {
-            has_domain = true;
-        }
-    }
-    has_ip && !has_domain
-}
 
 fn extract_dns_domain_rule_sets(
     branch: &Map<String, Value>,
     rule_sets: &[Value],
 ) -> Option<Vec<String>> {
     let val = branch.get("rule_set")?;
-    let tags: Vec<&str> = match val {
-        Value::String(s) => vec![s.as_str()],
-        Value::Array(arr) => arr.iter().filter_map(Value::as_str).collect(),
-        _ => Vec::new(),
-    };
-    let domain_only: Vec<String> = tags
-        .into_iter()
-        .filter(|tag| !is_ip_only_ruleset_tag(tag, rule_sets))
-        .map(str::to_string)
-        .collect();
-    if domain_only.is_empty() {
-        None
-    } else {
-        Some(domain_only)
+    let mut domain_only = Vec::new();
+    match val {
+        Value::String(tag) => {
+            if !is_ip_only_ruleset_tag(tag, rule_sets) {
+                domain_only.push(tag.clone());
+            }
+        }
+        Value::Array(tags) => {
+            for tag in tags.iter().filter_map(Value::as_str) {
+                if !is_ip_only_ruleset_tag(tag, rule_sets) {
+                    domain_only.push(tag.to_string());
+                }
+            }
+        }
+        _ => {}
     }
+    (!domain_only.is_empty()).then_some(domain_only)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn collect_condition_aaaa_dns_rules(
     cond: &TrafficCondition,
     cond_map: &HashMap<&str, &TrafficCondition>,
@@ -25880,6 +25789,41 @@ proxies:
         let cfg_auto_v6 = compile_safe_minimal_core_config_with_wan6(&store, true);
         assert_eq!(cfg_auto_v6["inbounds"][0]["listen"], "::");
         assert_eq!(cfg_auto_v6["dns"]["strategy"], "prefer_ipv4");
+    }
+
+    #[test]
+    fn extract_dns_domain_rule_sets_preserves_order_and_omits_ip_only_tags() {
+        let branch = json!({
+            "rule_set": [
+                "domain-first",
+                "trs-vps_clouds",
+                "geoip-nl",
+                "domain-second",
+                "domain-first"
+            ]
+        });
+        let rulesets = Vec::new();
+
+        assert_eq!(
+            extract_dns_domain_rule_sets(branch.as_object().expect("branch object"), &rulesets),
+            Some(vec![
+                "domain-first".to_string(),
+                "domain-second".to_string(),
+                "domain-first".to_string()
+            ])
+        );
+
+        let single = json!({ "rule_set": "domain-only" });
+        assert_eq!(
+            extract_dns_domain_rule_sets(single.as_object().expect("branch object"), &rulesets),
+            Some(vec!["domain-only".to_string()])
+        );
+
+        let only_ip = json!({ "rule_set": ["trs-vps_clouds", "geoip-nl"] });
+        assert_eq!(
+            extract_dns_domain_rule_sets(only_ip.as_object().expect("branch object"), &rulesets),
+            None
+        );
     }
 
     #[test]
