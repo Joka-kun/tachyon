@@ -564,3 +564,13 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - Clippy in workflow #2954 found four calls passing `&network` when `network` was already `&str`.
 - Removed the redundant references in all four Xray TLS conversion paths in `8173837f`. This preserves the same borrowed string and behavior; no lint suppression was added.
 - Exact-source workflow #2955 is validating the correction.
+
+## Config compiler allocation pass — 2026-12-08
+
+- `OutboundFilterMeta<'a>` borrows protocol, transport and security values from the source outbound JSON. Default transport classification remains `quic` for Hysteria2/TUIC, `tcp` for other proxy outbounds, and empty for selector/direct/block; comparisons remain ASCII case-insensitive. This removes per-outbound owned lowercase strings from each filter evaluation.
+- Filter mode and country-detection mode now use `eq_ignore_ascii_case` instead of allocating lowercase copies. Country criteria borrow the original configured lists and compare trimmed values against the detected uppercase country code, avoiding per-call uppercase vectors while preserving whitespace and case semantics.
+- Outbound-group source references use a borrowed `HashSet<&str>` for membership and retain the ordered vector for first-seen output. This avoids cloning IDs and replaces repeated linear membership checks.
+- The metadata regression test covers mixed-case Hysteria2, explicit WebSocket transport, TLS, direct outbound fallback and ports. Existing group-map tests cover duplicate references, duplicate tags, ordering, enabled-source fallback and missing references.
+- JSON boolean parsing and Clash scalar reads also avoid temporary lowercase/owned strings where the caller only reads the value. The owned scalar wrapper remains at call sites that need to construct output; YAML parsing continues to borrow its input and has BOM/CRLF coverage.
+- Outbound deduplication was extracted to `src/config_gen/outbound_dedup.rs`. It appends normalized fields to one pre-sized key buffer, uses incremental `fmt::Write` for numbers, and performs ASCII lowercase while writing rather than allocating intermediate normalized strings. Existing tests cover relay, PQ Reality, Hysteria2, WireGuard, Shadowsocks, exact duplicates, casefolding and empty-host behavior.
+- These are structural allocation reductions, not measured throughput/RAM percentages. Exact-source CI #2963 on `9e25bcb2` is pending; the earlier green #2955 does not qualify this newer source.
