@@ -517,10 +517,10 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 
 ## Current qualification state — 2026-12-08
 
-- Integrated source commit: `dbd59b76`; exact-source workflow #2945 (`48035469071`) is pending.
+- Integrated source commit: `dbd59b76`; exact-source workflow #2945 (`48035469071`) is pending. Workflow #2944 on `91d55868` was cancelled before jobs were assigned and provides no qualification evidence.
 - The previous exact-source workflow #2936 on `05c50c97` passed Full/Light tests, Clippy, musl/MIPS checks and ARM package qualification. It does not qualify the Xray module extraction or later source changes.
-- The regex seed-dedup optimization is in `0580cad5`; the repeated-alternation test's negative case was corrected in `1d49825e` (`b` does not match `(?:a|a|a)+b`). Do not claim the newer source is green until #2941 finishes.
-- The section-pool filter UI restoration passed the Frontend CI job in #2939; exact integrated source qualification remains pending in #2944.
+- The regex seed-dedup optimization is in `0580cad5`; the repeated-alternation test's negative case was corrected in `1d49825e` (`b` does not match `(?:a|a|a)+b`). Do not claim the newer source is green until #2945 finishes.
+- The section-pool filter UI restoration passed the Frontend CI job in #2939; exact integrated source qualification remains pending in #2945.
 
 ## Outbound-group tag deduplication — 2026-12-08
 
