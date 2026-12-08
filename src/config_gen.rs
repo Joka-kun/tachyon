@@ -3540,7 +3540,7 @@ fn build_fail_closed_dns_exclusion_subrules(
                     &store.settings.github_mirror,
                     rule_sets,
                     seen_rule_sets,
-                    &mut local_ip_only_ruleset_cache,
+                    local_ip_only_ruleset_cache,
                     ipv6_active,
                     false,
                     resolve_dns_server,
@@ -3582,7 +3582,7 @@ fn build_fail_closed_dns_exclusion_subrules(
             &store.settings.github_mirror,
             rule_sets,
             seen_rule_sets,
-            &mut local_ip_only_ruleset_cache,
+            local_ip_only_ruleset_cache,
             ipv6_active,
             false,
             resolve_dns_server,
@@ -9147,7 +9147,7 @@ fn collect_condition_aaaa_dns_rules(
                     github_mirror,
                     rule_sets,
                     seen_rule_sets,
-                    &mut local_ip_only_ruleset_cache,
+                    local_ip_only_ruleset_cache,
                     enable_ipv6,
                     inject_ru_domains,
                     depth + 1,
@@ -9341,7 +9341,7 @@ fn collect_section_aaaa_noerror_dns_rules(
                 github_mirror,
                 rule_sets,
                 seen_rule_sets,
-                &mut local_ip_only_ruleset_cache,
+                local_ip_only_ruleset_cache,
                 enable_ipv6,
                 inject_ru_domains,
                 0,
@@ -9397,7 +9397,7 @@ fn collect_section_aaaa_noerror_dns_rules(
             github_mirror,
             rule_sets,
             seen_rule_sets,
-            &mut local_ip_only_ruleset_cache,
+            local_ip_only_ruleset_cache,
             enable_ipv6,
             inject_ru_domains,
             0,
@@ -10305,7 +10305,7 @@ fn collect_custom_dns_section_rules(
         github_mirror,
         rule_sets,
         seen_rule_sets,
-        &mut local_ip_only_ruleset_cache,
+        local_ip_only_ruleset_cache,
         enable_ipv6,
         true,
         &mut tmp,
@@ -25849,9 +25849,14 @@ proxies:
             ]
         });
         let rulesets = Vec::new();
+        let mut local_ip_only_ruleset_cache = IpOnlyRulesetCache::default();
 
         assert_eq!(
-            extract_dns_domain_rule_sets(branch.as_object().expect("branch object"), &rulesets),
+            extract_dns_domain_rule_sets(
+                branch.as_object().expect("branch object"),
+                &rulesets,
+                &mut local_ip_only_ruleset_cache,
+            ),
             Some(vec![
                 "domain-first".to_string(),
                 "domain-second".to_string(),
@@ -25861,13 +25866,21 @@ proxies:
 
         let single = json!({ "rule_set": "domain-only" });
         assert_eq!(
-            extract_dns_domain_rule_sets(single.as_object().expect("branch object"), &rulesets),
+            extract_dns_domain_rule_sets(
+                single.as_object().expect("branch object"),
+                &rulesets,
+                &mut local_ip_only_ruleset_cache,
+            ),
             Some(vec!["domain-only".to_string()])
         );
 
         let only_ip = json!({ "rule_set": ["trs-vps_clouds", "geoip-nl"] });
         assert_eq!(
-            extract_dns_domain_rule_sets(only_ip.as_object().expect("branch object"), &rulesets),
+            extract_dns_domain_rule_sets(
+                only_ip.as_object().expect("branch object"),
+                &rulesets,
+                &mut local_ip_only_ruleset_cache,
+            ),
             None
         );
     }
