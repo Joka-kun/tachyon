@@ -664,3 +664,19 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - Commit `ba86f7f6` attempted to replace `ParsedDeviceTargets` with tuple-based helpers but left the original `parse_device_targets` definition in place, producing duplicate function definitions. Static review caught this before qualification.
 - Commit `19a50c6f` reverts the attempt. The branch retains the existing single-pass parser and resolver from `021221c8`; there is no duplicate definition in the current tree.
 - CI #2991 was cancelled; exact-source CI #2992 on `19a50c6f` is pending behind #2988. No runtime or packaging qualification is claimed for the latest source yet.
+
+
+## Upstream beta.5 memory fallback compatibility review — 2026-12-08
+
+- Upstream commit `10aa7e15` adds a Linux `/proc/meminfo` fallback for kernels without `MemAvailable`. The fork currently initializes `avail_kb = 0` and computes `mem_used_bytes = MemTotal - MemAvailable`; on a kernel lacking `MemAvailable`, this reports all physical RAM as used.
+- The upstream parser estimates available memory from `MemFree`, reclaimable file pages, `SReclaimable` and `Buffers`; if no usable availability field exists, it adds `mem_avail_unknown` and sets `mem_used_bytes = 0`.
+- Do not port that source file change in isolation. Local consumers derive free memory from `mem_total_bytes - mem_used_bytes` in diagnostics (`low_memory` threshold, resource summary and AI Doctor system payload) and in ubus/stability/CLI projections (`ram_free_mb`, pressure percentage and memory report). With the upstream fallback's `mem_used_bytes = 0`, these consumers would interpret unknown availability as all RAM free unless they also honor the unknown flag.
+- A complete fork implementation must preserve three distinct states: exact `MemAvailable`, a documented legacy estimate, and unknown. Propagate the state through serialized host info and every derived diagnostic/API/UI consumer; suppress low-memory penalties and show an explicit unknown value rather than inventing 0% or 100% usage. Add tests for modern, legacy, malformed and unknown `/proc/meminfo` samples, plus consumer-level behavior. Keep the original Tachyon Core untouched.
+- This is a correctness/compatibility fix, not a performance optimization. Defer it behind exact-source CI for the current config-generation changes.
+
+## FakeIP/Desync classifier performance review — 2026-12-08
+
+- The `d3f50c98` classifier correctly distinguishes IP-only rulesets from domain-capable ones before generating FakeIP resolve rules. The regression test covers the `trs-vps_clouds` ordering case.
+- Review point: `is_ip_only_ruleset_tag` calls `local_json_ruleset_is_ip_only` for `custom-local-*` source rulesets. That helper reads and parses the local JSON file. The classifier is reached from both pre-resolve rule matching and DNS domain rule-set extraction, so repeated references to the same custom-local tag can repeat file I/O and JSON parsing during one config compilation.
+- Before adding a cache, measure/confirm call frequency and choose a per-compilation cache (not an unbounded process-global cache) so changes to local rulesets are visible on the next generation. Also consider eliminating the intermediate `Vec<&str>` in `extract_dns_domain_rule_sets`; preserve tag order and the current omission of IP-only tags.
+- The `ba86f7f6` resolver rewrite briefly introduced a second `parse_device_targets` definition. It was reverted by `19a50c6f`; current tree has exactly one parser and retains `ParsedDeviceTargets`. Do not repeat this rewrite.
