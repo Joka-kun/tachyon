@@ -130,11 +130,7 @@ pub(super) fn outbound_dedup_key(node: &ParsedProxyNode) -> String {
         .unwrap_or("")
         .trim();
 
-    let flow = ob
-        .get("flow")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim();
+    let flow = ob.get("flow").and_then(Value::as_str).unwrap_or("").trim();
     let enc = ob
         .get("encryption")
         .and_then(Value::as_str)
@@ -216,7 +212,10 @@ pub(super) fn outbound_dedup_key(node: &ParsedProxyNode) -> String {
     push_compact_value_field(&mut key, tls.and_then(|value| value.get("alpn")));
     push_ascii_lowercase_field(&mut key, utls_fp);
     push_bool_field(&mut key, tls_insecure);
-    push_compact_value_field(&mut key, tls.and_then(|value| value.get("certificate_sha256")));
+    push_compact_value_field(
+        &mut key,
+        tls.and_then(|value| value.get("certificate_sha256")),
+    );
     push_compact_value_field(&mut key, tls.and_then(|value| value.get("fragment")));
     push_ascii_lowercase_field(&mut key, tr_type);
     push_field(&mut key, tr_path);
@@ -224,9 +223,18 @@ pub(super) fn outbound_dedup_key(node: &ParsedProxyNode) -> String {
     push_ascii_lowercase_field(&mut key, tr_mode);
     push_field(&mut key, tr_svc);
     push_compact_value_field(&mut key, tr.and_then(|value| value.get("x_padding_bytes")));
-    push_compact_value_field(&mut key, tr.and_then(|value| value.get("session_placement")));
-    push_compact_value_field(&mut key, tr.and_then(|value| value.get("uplink_http_method")));
-    push_compact_value_field(&mut key, tr.and_then(|value| value.get("sc_max_each_post_bytes")));
+    push_compact_value_field(
+        &mut key,
+        tr.and_then(|value| value.get("session_placement")),
+    );
+    push_compact_value_field(
+        &mut key,
+        tr.and_then(|value| value.get("uplink_http_method")),
+    );
+    push_compact_value_field(
+        &mut key,
+        tr.and_then(|value| value.get("sc_max_each_post_bytes")),
+    );
     push_compact_value_field(&mut key, tr.and_then(|value| value.get("extra")));
     push_ascii_lowercase_field(&mut key, flow);
     push_field(&mut key, user);
