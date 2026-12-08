@@ -911,7 +911,7 @@ mod tests {
         let regex = CompiledRegex::new("(?:a|a|a)+b").expect("valid regex");
         let mut scratch = regex.new_scratch();
         for (text, expected) in [
-            ("b", true),
+            ("b", false),
             ("ab", true),
             ("aaab", true),
             ("aaaa", false),
