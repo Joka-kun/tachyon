@@ -596,3 +596,10 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - Clash normalization removes the second, unreachable `mieru` match arm because the early Mieru dispatch already returns through `normalize_clash_mieru_proxy`. Scalar reads used only for matching/parsing now borrow from the parsed field map; owned wrappers remain where output JSON must own a value.
 - URLTest member-tag collection uses a single let-chain condition rather than nested conditionals; this is a readability-only change.
 - Workflow #2972 failed only `cargo fmt --all --check` before Rust tests were reached. Formatting follow-up `ac32b036` fixed the community-list test formatting; #2973 then passed ShellCheck/Packager and Frontend but failed only formatting in the two URLTest blocks of `config_gen.rs`. Formatting follow-up `a9ddcfb2` addresses those diffs. Exact-source workflow #2974 on `a9ddcfb2` is now in progress; ShellCheck/Packager has passed and Frontend was running at last observation. The last fully green exact-source workflow remains #2967 on `cc45edcb`, including ARM64 package qualification. No measured throughput/RSS gain is claimed; benchmark before assigning a percentage.
+
+## Lazy standalone outbound deduplication — 2026-12-08
+
+- In `build_filtered_source_nodes_from_nodes`, the standalone outbound dedup-key set is now initialized through a local `OnceCell` only when a hidden URLTest member needs comparison against standalone nodes.
+- Visible members and hidden members already recognized as internal/reserve auxiliaries short-circuit before key generation. If a hidden duplicate comparison is required, the set is built once using the same eligibility rules as the former eager implementation: non-URLTest, non-hidden nodes with non-empty dedup keys.
+- Regression coverage verifies that a hidden URLTest member duplicating a standalone outbound is omitted while the standalone node remains.
+- This is a structural reduction in unnecessary key generation and temporary allocations for sources without applicable hidden members; no throughput or memory percentage is claimed. Exact-source CI for the formatted source is running as workflow #2974.
