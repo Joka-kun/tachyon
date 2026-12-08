@@ -11957,7 +11957,7 @@ struct OutboundFilterMeta {
 struct FilterCriteria<'a> {
     prefixes: &'a [String],
     outbounds_filter: &'a [String],
-    regexes: &'a [crate::simple_regex::CompiledRegex],
+    regexes: &'a mut [crate::simple_regex::ReusableRegex],
     regex_configured: bool,
     countries_upper: &'a [String],
     proxy_params_enabled: bool,
@@ -12252,7 +12252,7 @@ fn candidate_matches_criteria(
     tag_srcs: &[&OutboundSource],
     known_prefixes: &[String],
     ob_meta: Option<&OutboundFilterMeta>,
-    criteria: &FilterCriteria<'_>,
+    criteria: &mut FilterCriteria<'_>,
 ) -> bool {
     let prefix_matched = !criteria.prefixes.is_empty()
         && criteria
@@ -12266,7 +12266,7 @@ fn candidate_matches_criteria(
             .any(|flt| server_tag_matches(tag, flt, known_prefixes)))
         || criteria
             .regexes
-            .iter()
+            .iter_mut()
             .any(|regex| regex.is_match(tag) || regex.is_match(display_name));
     let country_matched =
         !country_upper.is_empty() && criteria.countries_upper.iter().any(|c| c == country_upper);
@@ -12363,15 +12363,18 @@ fn apply_server_filter_spec<O: std::borrow::Borrow<Value>>(
     let compile_regexes = |patterns: &[String]| {
         patterns
             .iter()
-            .filter_map(|pattern| crate::simple_regex::CompiledRegex::new(pattern.trim()))
+            .filter_map(|pattern| {
+                crate::simple_regex::CompiledRegex::new(pattern.trim())
+                    .map(crate::simple_regex::ReusableRegex::new)
+            })
             .collect::<Vec<_>>()
     };
-    let inc_regexes = compile_regexes(&spec.include_regex);
-    let exc_regexes = compile_regexes(&spec.exclude_regex);
+    let mut inc_regexes = compile_regexes(&spec.include_regex);
+    let mut exc_regexes = compile_regexes(&spec.exclude_regex);
     let inc_criteria = FilterCriteria {
         prefixes: &spec.include_prefixes,
         outbounds_filter: &spec.include_outbounds,
-        regexes: &inc_regexes,
+        regexes: &mut inc_regexes,
         regex_configured: spec
             .include_regex
             .iter()
@@ -12387,7 +12390,7 @@ fn apply_server_filter_spec<O: std::borrow::Borrow<Value>>(
     let exc_criteria = FilterCriteria {
         prefixes: &spec.exclude_prefixes,
         outbounds_filter: &spec.exclude_outbounds,
-        regexes: &exc_regexes,
+        regexes: &mut exc_regexes,
         regex_configured: spec
             .exclude_regex
             .iter()
@@ -12450,7 +12453,7 @@ fn apply_server_filter_spec<O: std::borrow::Borrow<Value>>(
                 tag_srcs,
                 &known_prefixes,
                 ob_meta,
-                &inc_criteria,
+                &mut inc_criteria,
             );
             let is_excluded = candidate_matches_criteria(
                 tag,
@@ -12459,7 +12462,7 @@ fn apply_server_filter_spec<O: std::borrow::Borrow<Value>>(
                 tag_srcs,
                 &known_prefixes,
                 ob_meta,
-                &exc_criteria,
+                &mut exc_criteria,
             );
 
             match eff_mode {

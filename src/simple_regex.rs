@@ -815,6 +815,22 @@ impl CompiledRegex {
     }
 }
 
+pub(crate) struct ReusableRegex {
+    regex: CompiledRegex,
+    scratch: RegexMatchScratch,
+}
+
+impl ReusableRegex {
+    pub(crate) fn new(regex: CompiledRegex) -> Self {
+        let scratch = regex.new_scratch();
+        Self { regex, scratch }
+    }
+
+    pub(crate) fn is_match(&mut self, text: &str) -> bool {
+        self.regex.is_match_with_scratch(text, &mut self.scratch)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{CompiledRegex, regex_is_match};
@@ -907,6 +923,22 @@ mod tests {
                 "{text}"
             );
             assert_eq!(regex.is_match(text), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn reusable_regex_keeps_scratch_across_filter_candidates() {
+        let compiled = CompiledRegex::new("(foo|bar)\\d+").expect("valid regex");
+        let mut matcher = ReusableRegex::new(compiled);
+        for (text, expected) in [
+            ("foo123", true),
+            ("unrelated", false),
+            ("bar7", true),
+            ("bar", false),
+            ("prefix-foo99-suffix", true),
+            ("", false),
+        ] {
+            assert_eq!(matcher.is_match(text), expected, "{text}");
         }
     }
 }

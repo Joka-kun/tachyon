@@ -5,7 +5,7 @@
 
 use super::*;
 
-use crate::simple_regex::{CompiledRegex, RegexMatchScratch};
+use crate::simple_regex::{CompiledRegex, ReusableRegex};
 
 fn normalize_telemetry_text(value: &str) -> String {
     let bytes = value.as_bytes();
@@ -591,22 +591,6 @@ pub fn server_filter_name_matches(tag: &str, filter: &str, known_prefixes: &[Str
     let tag_notype = strip_server_filter_type_suffix(tag_unp);
     let flt_notype = strip_server_filter_type_suffix(flt_unp);
     !tag_notype.is_empty() && !flt_notype.is_empty() && tag_notype == flt_notype
-}
-
-struct ReusableRegex {
-    regex: CompiledRegex,
-    scratch: RegexMatchScratch,
-}
-
-impl ReusableRegex {
-    fn new(regex: CompiledRegex) -> Self {
-        let scratch = regex.new_scratch();
-        Self { regex, scratch }
-    }
-
-    fn is_match(&mut self, text: &str) -> bool {
-        self.regex.is_match_with_scratch(text, &mut self.scratch)
-    }
 }
 
 struct CompiledTagFilter<'a> {
