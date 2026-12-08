@@ -299,96 +299,22 @@ fn resolve_parsed_device_targets(
     out
 }
 
-fn parse_device_targets(items: &[String]) -> (HashSet<[u8; 6]>, HashSet<String>) {
-    let mut macs = HashSet::new();
-    let mut cidrs = HashSet::with_capacity(items.len());
-    for raw in items {
-        let token = raw.trim();
-        if let Some(mac) = parse_mac_address(token) {
-            macs.insert(mac);
-        } else if let Some(cidr) = parse_valid_cidr_token(token) {
-            cidrs.insert(cidr);
-        }
-    }
-    (macs, cidrs)
-}
-
-fn finish_device_target_cidrs(cidrs: HashSet<String>) -> Vec<String> {
-    let mut out: Vec<String> = cidrs.into_iter().collect();
-    out.sort();
-    out
-}
-
-fn resolve_device_targets_from_tables(
-    macs: HashSet<[u8; 6]>,
-    mut cidrs: HashSet<String>,
-    arp_content: &str,
-    leases_content: &str,
-) -> Vec<String> {
-    if !macs.is_empty() {
-        let mut ips = HashSet::new();
-        for line in arp_content.lines().skip(1) {
-            let mut fields = line.split_whitespace();
-            let (Some(ip), Some(_hw_type), Some(flags), Some(mac)) =
-                (fields.next(), fields.next(), fields.next(), fields.next())
-            else {
-                continue;
-            };
-            if flags == "0x0" {
-                continue;
-            }
-            let Some(mac_key) = parse_mac_address(mac) else {
-                continue;
-            };
-            if mac_key == [0; 6] || !macs.contains(&mac_key) {
-                continue;
-            }
-            if let Ok(v4) = ip.parse::<std::net::Ipv4Addr>() {
-                ips.insert(v4);
-            }
-        }
-        for line in leases_content.lines() {
-            let mut fields = line.split_whitespace();
-            let (Some(_expires), Some(mac), Some(ip)) =
-                (fields.next(), fields.next(), fields.next())
-            else {
-                continue;
-            };
-            let Some(mac_key) = parse_mac_address(mac) else {
-                continue;
-            };
-            if !macs.contains(&mac_key) {
-                continue;
-            }
-            if let Ok(v4) = ip.parse::<std::net::Ipv4Addr>() {
-                ips.insert(v4);
-            }
-        }
-        cidrs.extend(ips.into_iter().map(|ip| format!("{ip}/32")));
-    }
-
-    finish_device_target_cidrs(cidrs)
-}
-
 pub(super) fn resolve_device_targets_with_tables(
     items: &[String],
     arp_content: &str,
     leases_content: &str,
 ) -> Vec<String> {
-    let (macs, cidrs) = parse_device_targets(items);
-    resolve_device_targets_from_tables(macs, cidrs, arp_content, leases_content)
+    resolve_parsed_device_targets(parse_device_targets(items), arp_content, leases_content)
 }
 
 pub(super) fn resolve_device_targets_to_cidrs(items: &[String]) -> Vec<String> {
-    // Parse once: the same normalized MAC/CIDR sets drive both the table-read decision
-    // and the final lookup, avoiding a preliminary scan followed by a full reparse.
-    let (macs, cidrs) = parse_device_targets(items);
-    if macs.is_empty() {
-        return finish_device_target_cidrs(cidrs);
+    let parsed = parse_device_targets(items);
+    if parsed.macs.is_empty() {
+        return resolve_parsed_device_targets(parsed, "", "");
     }
     let arp = std::fs::read_to_string("/proc/net/arp").unwrap_or_default();
     let leases = std::fs::read_to_string("/tmp/dhcp.leases").unwrap_or_default();
-    resolve_device_targets_from_tables(macs, cidrs, &arp, &leases)
+    resolve_parsed_device_targets(parsed, &arp, &leases)
 }
 
 #[cfg(test)]
@@ -441,26 +367,6 @@ mod tests {
         assert_eq!(parsed.cidrs.len(), 2);
         assert!(parsed.cidrs.contains("192.0.2.7/32"));
         assert!(parsed.cidrs.contains("2001:db8::1/128"));
-    }
-
-    #[test]
-    fn device_target_parser_deduplicates_mac_and_cidr_inputs() {
-        let items = [
-            " AA:BB:CC:DD:EE:FF ".to_string(),
-            "aa:bb:cc:dd:ee:ff".to_string(),
-            "192.0.2.2".to_string(),
-            "2001:db8::1".to_string(),
-            "invalid".to_string(),
-        ];
-        let (macs, cidrs) = parse_device_targets(&items);
-        assert_eq!(macs, HashSet::from([[0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff]]));
-        assert_eq!(
-            cidrs,
-            HashSet::from([
-                "192.0.2.2/32".to_string(),
-                "2001:db8::1/128".to_string()
-            ])
-        );
     }
 
     #[test]
