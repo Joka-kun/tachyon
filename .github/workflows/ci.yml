@@ -133,8 +133,7 @@ jobs:
       - name: Actualize locales and run frontend CI
         working-directory: fe-app-tachyon
         run: |
-          npm exec -- prettier --write src
-          git diff --no-ext-diff --unified=3 -- src/tachyon/studioDeck.ts src/tachyon/tabs/dashboard/tests/dashboardLayoutAndStudio.test.ts
+          npm exec -- prettier --check src
           npm run locales:actualize
           npm run ci
           npm run build:light

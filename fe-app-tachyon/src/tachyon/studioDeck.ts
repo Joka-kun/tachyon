@@ -1760,10 +1760,9 @@ function generateStudioUuidV4(): string {
     cryptoObj.getRandomValues(bytes);
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    const hex = Array.from(
-      bytes,
-      (b) => b.toString(16).padStart(2, '0'),
-    ).join('');
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join(
+      '',
+    );
     return [
       hex.slice(0, 8),
       hex.slice(8, 12),
@@ -2019,12 +2018,7 @@ function openStudioCreateModal(
             ['vless', 'vmess', 'tuic'].includes(serverProto) &&
             !uci.get(UCI_PACKAGE, uciId, 'server_uuid')
           ) {
-            uci.set(
-              UCI_PACKAGE,
-              uciId,
-              'server_uuid',
-              generateStudioUuidV4(),
-            );
+            uci.set(UCI_PACKAGE, uciId, 'server_uuid', generateStudioUuidV4());
           }
         }
         if (type === 'section' && selectedTemplate.id === 'cs2_faceit') {

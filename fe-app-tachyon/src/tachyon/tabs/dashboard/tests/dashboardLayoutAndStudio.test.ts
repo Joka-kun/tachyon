@@ -1780,5 +1780,4 @@ xiaomi.com`,
       (globalThis as any).window = prevWindow;
     }
   });
-
 });
