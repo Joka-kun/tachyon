@@ -688,4 +688,10 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - `extract_dns_domain_rule_sets` now matches String/Array directly instead of materializing an intermediate `Vec<&str>`. It allocates only retained domain tags and preserves order, duplicates, and the empty-result behavior.
 - Tests cover known IP-only community tags vs mixed community tags, inline IP-only vs mixed rulesets, custom-local source JSON, and DNS rule-set ordering/duplicates.
 - Follow-up `3ea088cc` restores the existing `#[allow(clippy::too_many_arguments)]` attribute on `collect_condition_aaaa_dns_rules`; this was preserved after review before exact-source qualification.
-- Exact-source CI #2994 on `3ea088cc` is pending behind older CI #2988. No performance percentage is claimed without same-device measurements.
+- Exact-source CI #2994 on `3ea088cc` failed only rustfmt. Exact-source CI #2995 on `46f5f2f2` is in progress: ShellCheck/Packager passed, Frontend was still running, and Rust/ARM64 qualification had not completed at the last observation. No performance percentage is claimed without same-device measurements.
+
+## Exact rustfmt correction for classifier extraction — 2026-12-08
+
+- CI #2994 found formatting-only differences in `network_lists.rs` and `config_gen.rs`; Clippy, tests and package jobs were skipped because formatting is the first Rust gate.
+- Commit `46f5f2f2` applies every reported rustfmt change, including the pre-existing single-pass resolver line wrapping, and preserves `#[allow(clippy::too_many_arguments)]` on `collect_condition_aaaa_dns_rules`.
+- Exact-source CI #2995 targets `46f5f2f2`; ShellCheck/Packager passed, Frontend was in progress at last observation, Rust and ARM64 qualification remain pending.
