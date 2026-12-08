@@ -76,8 +76,10 @@ fn json_bool_at(val: &Value, keys: &[&str]) -> bool {
         val.get(*k).is_some_and(|v| {
             v.as_bool() == Some(true)
                 || v.as_i64() == Some(1)
-                || v.as_str()
-                    .is_some_and(|s| matches!(s.trim().to_ascii_lowercase().as_str(), "1" | "true"))
+                || v.as_str().is_some_and(|s| {
+                    let s = s.trim();
+                    s == "1" || s.eq_ignore_ascii_case("true")
+                })
         })
     })
 }
@@ -91,12 +93,19 @@ fn json_opt_bool_at(val: &Value, keys: &[&str]) -> Option<bool> {
         if let Some(n) = v.as_i64() {
             return Some(n != 0);
         }
-        v.as_str()
-            .and_then(|s| match s.trim().to_ascii_lowercase().as_str() {
-                "1" | "true" | "yes" => Some(true),
-                "0" | "false" | "no" => Some(false),
-                _ => None,
-            })
+        v.as_str().and_then(|s| {
+            let s = s.trim();
+            if s == "1" || s.eq_ignore_ascii_case("true") || s.eq_ignore_ascii_case("yes") {
+                Some(true)
+            } else if s == "0"
+                || s.eq_ignore_ascii_case("false")
+                || s.eq_ignore_ascii_case("no")
+            {
+                Some(false)
+            } else {
+                None
+            }
+        })
     })
 }
 
@@ -124,18 +133,20 @@ fn parse_packet_size_range(val: &Value) -> Option<(u64, u64)> {
 }
 
 fn xray_tls_from_stream(stream: &Value, network: &str) -> Option<Value> {
-    let security = json_str_at(stream, &["security"])
-        .unwrap_or("")
-        .to_ascii_lowercase();
+    let security = json_str_at(stream, &["security"]).unwrap_or("");
+    let is_reality = security.eq_ignore_ascii_case("reality");
+    let has_tls_security = is_reality
+        || security.eq_ignore_ascii_case("tls")
+        || security.eq_ignore_ascii_case("xtls");
     let reality = stream.get("realitySettings").unwrap_or(&Value::Null);
     let tls_settings = stream.get("tlsSettings").unwrap_or(&Value::Null);
-    let settings = if security == "reality" {
+    let settings = if is_reality {
         reality
     } else {
         tls_settings
     };
     let has_settings = settings.as_object().is_some_and(|m| !m.is_empty());
-    if !matches!(security.as_str(), "tls" | "xtls" | "reality") && !has_settings {
+    if !has_tls_security && !has_settings {
         return None;
     }
 
@@ -164,14 +175,20 @@ fn xray_tls_from_stream(stream: &Value, network: &str) -> Option<Value> {
         _ => Vec::new(),
     };
     if alpn.is_empty() {
-        match network {
-            "xhttp" | "splithttp" => {
-                alpn.push("h2".to_string());
-                alpn.push("http/1.1".to_string());
-            }
-            "ws" | "httpupgrade" => alpn.push("http/1.1".to_string()),
-            "http" | "h2" | "grpc" => alpn.push("h2".to_string()),
-            _ => {}
+        if network.eq_ignore_ascii_case("xhttp")
+            || network.eq_ignore_ascii_case("splithttp")
+        {
+            alpn.push("h2".to_string());
+            alpn.push("http/1.1".to_string());
+        } else if network.eq_ignore_ascii_case("ws")
+            || network.eq_ignore_ascii_case("httpupgrade")
+        {
+            alpn.push("http/1.1".to_string());
+        } else if network.eq_ignore_ascii_case("http")
+            || network.eq_ignore_ascii_case("h2")
+            || network.eq_ignore_ascii_case("grpc")
+        {
+            alpn.push("h2".to_string());
         }
     }
     if !alpn.is_empty() {
@@ -190,7 +207,7 @@ fn xray_tls_from_stream(stream: &Value, network: &str) -> Option<Value> {
         tls.insert("certificate_sha256".into(), json!([pin]));
     }
     let has_reality = reality.as_object().is_some_and(|m| !m.is_empty());
-    if security == "reality" || has_reality {
+    if is_reality || has_reality {
         let mut r_obj = Map::new();
         r_obj.insert("enabled".into(), json!(true));
         if let Some(pk) = json_str_at(reality, &["publicKey", "public_key"])
@@ -252,12 +269,11 @@ fn xray_tls_from_stream(stream: &Value, network: &str) -> Option<Value> {
 }
 
 fn xray_transport_from_stream(stream: &Value) -> Option<Value> {
-    let network = json_str_at(stream, &["network"])
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    match network.as_str() {
-        "" | "tcp" => None,
-        "ws" => {
+    let network = json_str_at(stream, &["network"]).unwrap_or("");
+    match network {
+        "" => None,
+        n if n.eq_ignore_ascii_case("tcp") => None,
+        n if n.eq_ignore_ascii_case("ws") => {
             let s = stream.get("wsSettings").unwrap_or(&Value::Null);
             let mut tr = Map::new();
             tr.insert("type".into(), json!("ws"));
@@ -274,7 +290,7 @@ fn xray_transport_from_stream(stream: &Value) -> Option<Value> {
             }
             Some(Value::Object(tr))
         }
-        "grpc" => {
+        n if n.eq_ignore_ascii_case("grpc") => {
             let s = stream.get("grpcSettings").unwrap_or(&Value::Null);
             let mut tr = Map::new();
             tr.insert("type".into(), json!("grpc"));
@@ -283,7 +299,7 @@ fn xray_transport_from_stream(stream: &Value) -> Option<Value> {
             }
             Some(Value::Object(tr))
         }
-        "http" | "h2" => {
+        n if n.eq_ignore_ascii_case("http") || n.eq_ignore_ascii_case("h2") => {
             let s = stream.get("httpSettings").unwrap_or(&Value::Null);
             let mut tr = Map::new();
             tr.insert("type".into(), json!("http"));
@@ -311,7 +327,7 @@ fn xray_transport_from_stream(stream: &Value) -> Option<Value> {
             }
             Some(Value::Object(tr))
         }
-        "httpupgrade" => {
+        n if n.eq_ignore_ascii_case("httpupgrade") => {
             let s = stream.get("httpupgradeSettings").unwrap_or(&Value::Null);
             let mut tr = Map::new();
             tr.insert("type".into(), json!("httpupgrade"));
@@ -323,7 +339,7 @@ fn xray_transport_from_stream(stream: &Value) -> Option<Value> {
             }
             Some(Value::Object(tr))
         }
-        "xhttp" | "splithttp" => {
+        n if n.eq_ignore_ascii_case("xhttp") || n.eq_ignore_ascii_case("splithttp") => {
             let s = stream
                 .get("xhttpSettings")
                 .or_else(|| stream.get("splithttpSettings"))
@@ -337,18 +353,16 @@ fn xray_transport_from_stream(stream: &Value) -> Option<Value> {
 }
 
 fn convert_xray_outbound_to_singbox(outbound: &Value, tag: &str) -> Option<Value> {
-    let proto = json_str_at(outbound, &["protocol"])?.to_ascii_lowercase();
+    let proto = json_str_at(outbound, &["protocol"])?;
     let settings = outbound.get("settings").unwrap_or(&Value::Null);
     let stream = outbound.get("streamSettings").unwrap_or(&Value::Null);
-    let network = json_str_at(stream, &["network"])
-        .unwrap_or("")
-        .to_ascii_lowercase();
+    let network = json_str_at(stream, &["network"]).unwrap_or("");
 
     let mut obj = Map::new();
     obj.insert("tag".into(), json!(tag));
 
-    match proto.as_str() {
-        "vless" => {
+    match proto {
+        p if p.eq_ignore_ascii_case("vless") => {
             let vnext = settings
                 .get("vnext")
                 .and_then(Value::as_array)
@@ -388,7 +402,7 @@ fn convert_xray_outbound_to_singbox(outbound: &Value, tag: &str) -> Option<Value
                 obj.insert("transport".into(), tr);
             }
         }
-        "vmess" => {
+        p if p.eq_ignore_ascii_case("vmess") => {
             let vnext = settings
                 .get("vnext")
                 .and_then(Value::as_array)
@@ -429,7 +443,7 @@ fn convert_xray_outbound_to_singbox(outbound: &Value, tag: &str) -> Option<Value
                 obj.insert("transport".into(), tr);
             }
         }
-        "trojan" => {
+        p if p.eq_ignore_ascii_case("trojan") => {
             let srv = settings
                 .get("servers")
                 .and_then(Value::as_array)
@@ -458,7 +472,7 @@ fn convert_xray_outbound_to_singbox(outbound: &Value, tag: &str) -> Option<Value
                 obj.insert("transport".into(), tr);
             }
         }
-        "shadowsocks" | "ss" => {
+        p if p.eq_ignore_ascii_case("shadowsocks") || p.eq_ignore_ascii_case("ss") => {
             let srv = settings
                 .get("servers")
                 .and_then(Value::as_array)
@@ -485,7 +499,10 @@ fn convert_xray_outbound_to_singbox(outbound: &Value, tag: &str) -> Option<Value
             obj.insert("method".into(), json!(method));
             obj.insert("password".into(), json!(password));
         }
-        "socks" | "socks5" | "http" => {
+        p if p.eq_ignore_ascii_case("socks")
+            || p.eq_ignore_ascii_case("socks5")
+            || p.eq_ignore_ascii_case("http") =>
+        {
             let srv = settings
                 .get("servers")
                 .and_then(Value::as_array)
@@ -503,10 +520,10 @@ fn convert_xray_outbound_to_singbox(outbound: &Value, tag: &str) -> Option<Value
                 outbound.get("server_port"),
                 outbound.get("port"),
             ])?;
-            let mapped_proto = if proto == "socks5" {
-                "socks"
+            let mapped_proto = if proto.eq_ignore_ascii_case("http") {
+                "http"
             } else {
-                proto.as_str()
+                "socks"
             };
             obj.insert("type".into(), json!(mapped_proto));
             obj.insert("server".into(), json!(server));
@@ -517,19 +534,24 @@ fn convert_xray_outbound_to_singbox(outbound: &Value, tag: &str) -> Option<Value
             if let Some(pw) = json_str_at(user, &["pass", "password"]) {
                 obj.insert("password".into(), json!(pw));
             }
-            if proto == "http"
+            if proto.eq_ignore_ascii_case("http")
                 && let Some(tls) = xray_tls_from_stream(stream, &network)
             {
                 obj.insert("tls".into(), tls);
             }
         }
-        "hysteria" | "hysteria2" | "hy2" => {
+        p if p.eq_ignore_ascii_case("hysteria")
+            || p.eq_ignore_ascii_case("hysteria2")
+            || p.eq_ignore_ascii_case("hy2") =>
+        {
             let hy_set = stream.get("hysteriaSettings").unwrap_or(&Value::Null);
             let version = settings
                 .get("version")
                 .and_then(Value::as_u64)
                 .or_else(|| hy_set.get("version").and_then(Value::as_u64))
-                .unwrap_or(if matches!(proto.as_str(), "hysteria2" | "hy2") {
+                .unwrap_or(if proto.eq_ignore_ascii_case("hysteria2")
+                    || proto.eq_ignore_ascii_case("hy2")
+                {
                     2
                 } else {
                     0
@@ -579,12 +601,12 @@ fn convert_xray_outbound_to_singbox(outbound: &Value, tag: &str) -> Option<Value
             let mut min_ps = 0u64;
             let mut max_ps = 0u64;
             for entry in mask_entries {
-                let utype = json_str_at(entry, &["type"])
-                    .unwrap_or("salamander")
-                    .to_ascii_lowercase();
+                let utype = json_str_at(entry, &["type"]).unwrap_or("salamander");
                 let u_set = entry.get("settings").unwrap_or(&Value::Null);
-                if matches!(utype.as_str(), "salamander" | "gecko") {
-                    if utype == "gecko"
+                if utype.eq_ignore_ascii_case("salamander")
+                    || utype.eq_ignore_ascii_case("gecko")
+                {
+                    if utype.eq_ignore_ascii_case("gecko")
                         || json_str_at(u_set, &["mode"])
                             .or_else(|| json_str_at(entry, &["mode"]))
                             .is_some_and(|m| m.eq_ignore_ascii_case("gecko"))
@@ -710,27 +732,28 @@ pub(super) fn normalize_xray_json_configs(configs: &[Value]) -> Vec<ParsedProxyN
             let Some(proto) = json_str_at(ob, &["protocol"]) else {
                 continue;
             };
-            let proto_lc = proto.to_ascii_lowercase();
-            if !matches!(
-                proto_lc.as_str(),
-                "vless"
-                    | "vmess"
-                    | "trojan"
-                    | "shadowsocks"
-                    | "ss"
-                    | "socks"
-                    | "socks5"
-                    | "http"
-                    | "hysteria"
-                    | "hysteria2"
-                    | "hy2"
-                    | "wireguard"
-            ) {
+            if ![
+                "vless",
+                "vmess",
+                "trojan",
+                "shadowsocks",
+                "ss",
+                "socks",
+                "socks5",
+                "http",
+                "hysteria",
+                "hysteria2",
+                "hy2",
+                "wireguard",
+            ]
+            .iter()
+            .any(|supported| proto.eq_ignore_ascii_case(supported))
+            {
                 continue;
             }
             let orig_tag = json_str_at(ob, &["tag"])
                 .map(String::from)
-                .unwrap_or_else(|| format!("{proto_lc}-{}", i + 1));
+                .unwrap_or_else(|| format!("{}-{}", proto.to_ascii_lowercase(), i + 1));
             let unique_tag = make_unique_tag(&orig_tag, &mut taken);
             tag_map.insert(orig_tag.clone(), unique_tag.clone());
             let detour_orig = ob
@@ -989,4 +1012,101 @@ pub(super) fn normalize_xray_json_configs(configs: &[Value]) -> Vec<ParsedProxyN
         }
     }
     nodes
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn json_boolean_parsers_preserve_values_without_casefold_allocations() {
+        let value = json!({
+            "true": " TrUe ",
+            "yes": " YES ",
+            "false": " FaLsE ",
+            "no": " nO ",
+            "one": "1",
+            "zero": " 0 ",
+            "integer_one": 1,
+            "integer_two": 2
+        });
+
+        assert!(json_bool_at(&value, &["true"]));
+        assert!(json_bool_at(&value, &["one"]));
+        assert!(json_bool_at(&value, &["integer_one"]));
+        assert!(!json_bool_at(&value, &["yes"]));
+        assert!(!json_bool_at(&value, &["integer_two"]));
+
+        assert_eq!(json_opt_bool_at(&value, &["yes"]), Some(true));
+        assert_eq!(json_opt_bool_at(&value, &["false"]), Some(false));
+        assert_eq!(json_opt_bool_at(&value, &["no"]), Some(false));
+        assert_eq!(json_opt_bool_at(&value, &["zero"]), Some(false));
+        assert_eq!(json_opt_bool_at(&value, &["missing"]), None);
+    }
+
+    #[test]
+    fn xray_security_and_network_matching_remains_ascii_case_insensitive() {
+        let stream = json!({
+            "security": "ReAlItY",
+            "realitySettings": {
+                "publicKey": "test-public-key",
+                "shortId": "test-short-id"
+            },
+            "network": "Ws",
+            "wsSettings": {
+                "path": "/ws"
+            }
+        });
+
+        let tls = xray_tls_from_stream(&stream, "Ws").expect("Reality TLS should be built");
+        assert_eq!(
+            tls.get("reality")
+                .and_then(|value| value.get("enabled"))
+                .and_then(Value::as_bool),
+            Some(true)
+        );
+        assert_eq!(
+            tls.get("alpn")
+                .and_then(Value::as_array)
+                .and_then(|values| values.first())
+                .and_then(Value::as_str),
+            Some("http/1.1")
+        );
+
+        let transport = xray_transport_from_stream(&stream).expect("WebSocket transport");
+        assert_eq!(
+            transport.get("type").and_then(Value::as_str),
+            Some("ws")
+        );
+    }
+
+    #[test]
+    fn xray_protocol_matching_preserves_case_insensitive_imports() {
+        let config = json!({
+            "outbounds": [{
+                "protocol": "VLESS",
+                "settings": {
+                    "vnext": [{
+                        "address": "example.org",
+                        "port": 443,
+                        "users": [{
+                            "id": "00000000-0000-0000-0000-000000000000"
+                        }]
+                    }]
+                },
+                "streamSettings": {
+                    "network": "TCP",
+                    "security": "TLS",
+                    "tlsSettings": {}
+                }
+            }]
+        });
+
+        let nodes = normalize_xray_json_configs(std::slice::from_ref(&config));
+        assert_eq!(nodes.len(), 1);
+        assert_eq!(nodes[0].tag, "vless-1");
+        assert_eq!(nodes[0].protocol, "vless");
+    }
 }
