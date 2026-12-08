@@ -4778,10 +4778,7 @@ fn rule_matches_ip_criteria(
         };
         let matched = match rs_val {
             Value::String(tag) => is_ip_rule_set(tag),
-            Value::Array(tags) => tags
-                .iter()
-                .filter_map(Value::as_str)
-                .any(is_ip_rule_set),
+            Value::Array(tags) => tags.iter().filter_map(Value::as_str).any(is_ip_rule_set),
             _ => false,
         };
         if matched {
