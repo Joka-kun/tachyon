@@ -47,14 +47,14 @@ mod xray;
 pub(crate) use self::network_lists::is_low_ram_device;
 #[cfg(test)]
 use self::network_lists::resolve_device_targets_with_tables;
+use self::network_lists::{
+    IpOnlyRulesetCache, is_ip_only_ruleset_tag, parse_valid_cidr_token,
+    resolve_device_targets_to_cidrs,
+};
 pub use self::network_lists::{
     canonical_community_subnet_service, community_service_has_subnet_list, community_subnet_url,
     is_community_list_token, is_local_ruleset_path, is_remote_ruleset_url, parse_valid_cidr_list,
     resolve_tachyon_list_canonical_name,
-};
-use self::network_lists::{
-    IpOnlyRulesetCache, is_ip_only_ruleset_tag, parse_valid_cidr_token,
-    resolve_device_targets_to_cidrs,
 };
 use self::outbound_dedup::outbound_dedup_key;
 pub(crate) use self::outbound_dedup::outbound_dedup_key_pub;
@@ -9245,11 +9245,9 @@ fn collect_condition_aaaa_dns_rules(
                 r.insert(k.to_string(), v.clone());
             }
         }
-        if let Some(rs) = extract_dns_domain_rule_sets(
-            branch,
-            rule_sets,
-            local_ip_only_ruleset_cache,
-        ) {
+        if let Some(rs) =
+            extract_dns_domain_rule_sets(branch, rule_sets, local_ip_only_ruleset_cache)
+        {
             r.insert("rule_set".into(), json!(rs));
         }
         if r.is_empty() {
@@ -13925,11 +13923,8 @@ fn build_condition_rules(
 
     let mut out_rules = Vec::new();
     for branch in parts.branches {
-        let dns_rule_sets = extract_dns_domain_rule_sets(
-            &branch,
-            rule_sets,
-            local_ip_only_ruleset_cache,
-        );
+        let dns_rule_sets =
+            extract_dns_domain_rule_sets(&branch, rule_sets, local_ip_only_ruleset_cache);
         if pre_resolve_ip
             && (branch.contains_key("domain_suffix")
                 || branch.contains_key("domain")
