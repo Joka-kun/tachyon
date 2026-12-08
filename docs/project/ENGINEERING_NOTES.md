@@ -719,16 +719,8 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 
 ## Latest source/CI checkpoint — 2026-12-08
 
-- Current code source HEAD is `63caf465`; the branch may advance with documentation-only sync commits. CI concurrency policy is `3cbcdadf`. No branches or PRs were added.
-- Per-compilation ruleset cache is implemented with test/reborrow/format follow-ups: `2a9b8453`, `159c3f43`, `da47e677`, `7194bb8`, `c288402c`.
-- Outbound name matching now compiles include/exclude filters once per evaluation and lazily normalizes each candidate once, reusing it for include and exclude checks (`ec3c36a2`). Tests cover telemetry, numbered identity, protocol suffixes, fast paths and combined include/exclude results. No measured percentage is claimed.
-- The CI workflow cancels stale validations on the `product` branch when a newer push arrives; PR cancellation remains enabled, main-branch push behavior is unchanged.
-- CI #2995 on `46f5f2f2` passed static, unit and cross-compilation checks but its remaining ARM package jobs were cancelled after newer source superseded it. #3001 on `3cbcdadf` was cancelled when the server-filter source arrived. CI #3002 on `ec3c36a2` failed only formatting; its Rust tests and package steps were skipped. Exact rustfmt changes are in `e125556f`, `a4ad3d0d` and `63caf465`. Current exact-source CI #3005 on `63caf465` has ShellCheck/Packager passed, Frontend running, and Rust/Product ARM64 jobs pending. Do not claim current-source qualification until all #3005 jobs pass.
-- Latest recursive tree audit at `63caf465`: 660 tracked blobs, 29,114,787 bytes, zero duplicate blobs, zero empty files and no obvious temporary/backup/build-cache paths. The unreferenced `tmp_msg.txt` draft and duplicate root `build-out/` ignore entry were cleaned; no referenced source or generated frontend asset was removed.
-
-
-## Exact rustfmt recovery — 2026-12-08
-
-- CI #3002 on `ec3c36a2` failed only `cargo fmt --all --check`. The diff was formatting-only across `network_lists.rs`, `server_filter.rs` and `config_gen.rs`; Clippy, Full/Light tests, service-probe, Pure-Rust, MIPS32, musl and package qualification were skipped.
-- Applied the exact rustfmt output in three narrow style commits: `e125556f` (network lists), `a4ad3d0d` (server filter) and `63caf465` (config generator). These commits change no runtime logic.
-- Current exact-source CI #3005 validates `63caf465`. ShellCheck/Packager passed; Frontend is running; Rust and Product ARM64 qualification are pending. Keep the current source unqualified until all jobs pass.
+- Current code source HEAD is `63caf465`; the latest branch documentation commit is `60577130`. CI concurrency policy is `3cbcdadf`. No branches or PRs were added.
+- Per-compilation ruleset cache and compiled outbound-name matcher remain the current source changes: `2a9b8453`, `159c3f43`, `da47e677`, `7194bb8`, `c288402c`, `ec3c36a2`.
+- CI #3002 on `ec3c36a2` failed only at `cargo fmt --all --check`; Clippy and tests did not run. The eight reported formatting diffs were applied in `e125556f`, `a4ad3d0d`, and `63caf465`.
+- Exact-source CI #3005 on `63caf465`: ShellCheck/Packager passed; Frontend CI is still running locale actualization; Rust and Product ARM64 jobs are pending. Do not claim current-source qualification until #3005 passes all jobs.
+- Latest tree audit at `63caf465`: 660 tracked blobs, 29,112,949 bytes, zero duplicate blob groups and zero empty files. No obvious backup/temp/cache paths were found. Only the unreferenced `tmp_msg.txt` and duplicate `build-out/` ignore entry were cleaned; no referenced source or generated frontend asset was removed.
