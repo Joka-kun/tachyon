@@ -650,7 +650,7 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - A single `maybe_emit_ip_pre_resolve` helper now handles direct GeoIP exceptions, ordinary condition rules and synthetic section rules. It emits scoped resolve rules when FakeIP and the relevant pre-resolve/direct-catchall conditions require them, before the corresponding IP route. The previous repeated generation blocks are removed.
 - `rule_matches_ip_criteria` checks rule-set values directly instead of allocating an intermediate `Vec<&str>`; DNS domain rule-set extraction borrows input tags and only allocates retained domain tags. The per-branch DNS rule-set classification is computed once and excludes `ip_cidr` from resolve rules.
 - Regression test `test_fakeip_desync_ip_ruleset_vps_clouds_preresolve_order_issue_750` verifies that `trs-vps_clouds` is not emitted as a DNS resolve matcher and that the scoped resolve rule appears after the earlier proxy rule but before the Desync IP-only route.
-- Commits: `d3f50c98` (FakeIP/Desync resolve ordering and deduplicated helper) and `021221c8` (single-pass device target parsing). Exact-source CI #2990 for `d3f50c98` is pending; do not treat this source as qualified until all jobs pass.
+- Commits: `d3f50c98` (FakeIP/Desync resolve ordering and deduplicated helper) and `021221c8` (single-pass device target parsing). Exact-source CI #2990 for `d3f50c98` was cancelled by the subsequent source push. CI #2991 for `ba86f7f6` was also cancelled after static review found a duplicate `parse_device_targets` definition alongside the existing `ParsedDeviceTargets` implementation. Commit `19a50c6f` reverts that attempted rewrite; the existing single-pass resolver from `021221c8` remains. Exact-source CI #2992 for `19a50c6f` is pending behind #2988; do not treat the latest source as qualified until all jobs pass.
 
 ## Upstream beta.5 compatibility review — 2026-12-08
 
@@ -658,3 +658,9 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - Upstream old-kernel `/proc/meminfo` fallback (#751) remains a candidate: the fork currently treats missing `MemAvailable` as zero available memory in its host telemetry, which can report all RAM as used on Linux kernels that do not expose that field. Port only after reviewing all consumers of the memory fields and adding tests for modern, legacy and unknown data.
 - Soft-start/quarantine changes, Smart Detect Telegram event changes and WARP Auto UI/reset work are not bulk-imported. They have separate behavior and lifecycle implications; review independently. The `PortableAtomicU64` diagnostic job counter change is already represented in the fork.
 - Tachyon Core remains unchanged. No router deployment, release or package promotion is part of this source pass.
+
+## Single-pass resolver follow-up review — 2026-12-08
+
+- Commit `ba86f7f6` attempted to replace `ParsedDeviceTargets` with tuple-based helpers but left the original `parse_device_targets` definition in place, producing duplicate function definitions. Static review caught this before qualification.
+- Commit `19a50c6f` reverts the attempt. The branch retains the existing single-pass parser and resolver from `021221c8`; there is no duplicate definition in the current tree.
+- CI #2991 was cancelled; exact-source CI #2992 on `19a50c6f` is pending behind #2988. No runtime or packaging qualification is claimed for the latest source yet.
