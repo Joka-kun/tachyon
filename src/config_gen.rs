@@ -4758,8 +4758,11 @@ fn is_section_bypass_or_direct(sec: &RoutingSection) -> bool {
     )
 }
 
-fn rule_matches_ip_criteria(rule: &Value, rule_sets: &[Value],
-    local_ip_only_ruleset_cache: &mut IpOnlyRulesetCache) -> bool {
+fn rule_matches_ip_criteria(
+    rule: &Value,
+    rule_sets: &[Value],
+    local_ip_only_ruleset_cache: &mut IpOnlyRulesetCache,
+) -> bool {
     let Some(obj) = rule.as_object() else {
         return false;
     };
