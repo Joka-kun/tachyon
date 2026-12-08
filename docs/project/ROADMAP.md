@@ -231,3 +231,9 @@ Last updated: 2026-12-08
 
 - [ ] After #2977 exact-source qualification, consider moving the cohesive section/server-filter specification and evaluation helpers from the large `src/config_gen.rs` into the existing `src/config_gen/server_filter.rs` module. Keep the public behavior unchanged, avoid a new module if the existing boundary suffices, and add tests before claiming the extraction complete.
 - [ ] Measure the inactive-filter optimization with identical source lists/configs on the same OpenWrt hardware; report CPU time, peak RSS and generated config equivalence. No percentage is claimed before measurement.
+
+## CI recovery checkpoint — 2026-12-08
+
+- CI [#2974](https://github.com/Joka-kun/tachyon/actions/runs/48063594186) on `a9ddcfb2`: all four jobs passed, including ARM64 package qualification. This supersedes the older qualification status above.
+- CI [#2977](https://github.com/Joka-kun/tachyon/actions/runs/48065882173) on `2927bdf6`: frontend and shell/packager passed; Rust stopped at formatting; ARM64 was skipped. No runtime regression or test success can be inferred from that failure.
+- Existing commit `40de670425ba28986a03c72676bb85e7c7247de3` fixes all nine formatting hunks; verified against the actual CI log and resulting file, including the final newline. New [CI #2979](https://github.com/Joka-kun/tachyon/actions/runs/48110379351) was pending at observation. Do not duplicate the fix or create another branch; gate the next runtime refactor on this exact-source run. No measured performance gain or router deployment is claimed.
