@@ -57,8 +57,7 @@ use self::outbound_dedup::outbound_dedup_key;
 pub(crate) use self::outbound_dedup::outbound_dedup_key_pub;
 pub(crate) use self::server_filter::subscription_keyword_passes;
 use self::server_filter::{
-    CompiledSourceFilter, apply_server_filter_spec, push_unique_trimmed, server_tag_matches,
-    strip_node_tag_prefix,
+    CompiledSourceFilter, apply_server_filter_spec, push_unique_trimmed,
 };
 #[cfg(test)]
 use self::server_filter::{
