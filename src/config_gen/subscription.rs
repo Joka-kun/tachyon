@@ -373,10 +373,7 @@ fn parse_yaml_value_items(raw: &str) -> Vec<String> {
     }
 }
 
-fn clash_first_scalar_ref<'a>(
-    fields: &'a HashMap<String, Vec<String>>,
-    keys: &[&str],
-) -> &'a str {
+fn clash_first_scalar_ref<'a>(fields: &'a HashMap<String, Vec<String>>, keys: &[&str]) -> &'a str {
     for k in keys {
         if let Some(vals) = fields.get(*k)
             && let Some(first) = vals.iter().find(|v| !v.trim().is_empty())
@@ -1475,7 +1472,10 @@ mod tests {
     #[test]
     fn clash_first_scalar_ref_returns_first_nonempty_trimmed_alias() {
         let fields = std::collections::HashMap::from([
-            ("primary".to_string(), vec!["  ".to_string(), " value ".to_string()]),
+            (
+                "primary".to_string(),
+                vec!["  ".to_string(), " value ".to_string()],
+            ),
             ("fallback".to_string(), vec!["other".to_string()]),
         ]);
         assert_eq!(
