@@ -756,3 +756,19 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - The intended contract in this file was not reflected in `.github/workflows/ci.yml`: the previous expression cancelled active product runs on every push. This caused #3008 to be cancelled when #3009 started.
 - Product pushes now preserve the active run; pull-request runs may still cancel stale runs. A newer pending product run replaces only an older pending run in the same concurrency group.
 - Verify the corrected behavior with the current #3009 run and the workflow run created by this correction.
+
+
+## Beta.6 compatibility pass and validation — 2026-12-08
+
+- Source commit `22b26418` selectively ports upstream `8bb476cc` behavior without a package version bump or bulk merge. The shared password-user builder serves Mieru, FPTN, TrustTunnel, Snell and MASQUE; it reuses the already-filtered active-client snapshot, preserves order, applies per-client/server-password fallback, and omits invalid empty-password users.
+- Studio quick-create now fills missing server credentials for the relevant templates only; existing explicit values are preserved. User-Agent selection reuses the previously preferred value in auto mode and normalizes the manual value in explicit mode.
+- Rust and frontend regression coverage was added. Frontend test file `dashboardLayoutAndStudio.test.ts` passed with 29 tests; full frontend suite reported 180 files / 1,722 tests passing in run #3012. The Light build produced 3,551,491 bytes.
+- Run #3012 used a temporary Prettier write-mode diagnostic to obtain exact formatting output. Frontend tests passed, but the workflow correctly rejected source-file changes outside its generated-asset allowlist. The exact formatter changes are committed in `32f22c90`, and the workflow was restored to strict `prettier --check`.
+- Exact-source CI #3013 on `32f22c90`: Frontend and ShellCheck/Packager passed; rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust dependency audit and MIPS32 atomic checks passed. musl cross-compilation is running; ARMv6/ARMv7 and Product ARM64 packaging remain pending. Do not claim qualification until every job passes.
+- No performance percentage is claimed. This change is compatibility/correctness work; the next performance pass must use repeatable benchmarks and identical hardware.
+
+## Product CI concurrency correction — 2026-12-08
+
+- Commit `d731ea03` changes the workflow concurrency expression so only pull-request runs are cancellable. Product pushes no longer cancel an active product qualification; GitHub retains the active run and keeps the newest pending run in the group.
+- The previous expression cancelled #3008 when #3009 was pushed. #3013 is active under the corrected policy; the roadmap commit is being pushed during that run to verify that the next product run queues rather than cancelling it.
+- No force-push, merge, release or router deployment was performed.
