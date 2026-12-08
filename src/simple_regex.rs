@@ -833,7 +833,7 @@ impl ReusableRegex {
 
 #[cfg(test)]
 mod tests {
-    use super::{CompiledRegex, regex_is_match};
+    use super::{CompiledRegex, ReusableRegex, regex_is_match};
 
     #[test]
     fn test_basic_literals_alternation_and_unicode() {

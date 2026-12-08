@@ -12371,7 +12371,7 @@ fn apply_server_filter_spec<O: std::borrow::Borrow<Value>>(
     };
     let mut inc_regexes = compile_regexes(&spec.include_regex);
     let mut exc_regexes = compile_regexes(&spec.exclude_regex);
-    let inc_criteria = FilterCriteria {
+    let mut inc_criteria = FilterCriteria {
         prefixes: &spec.include_prefixes,
         outbounds_filter: &spec.include_outbounds,
         regexes: &mut inc_regexes,
@@ -12387,7 +12387,7 @@ fn apply_server_filter_spec<O: std::borrow::Borrow<Value>>(
         securities: &spec.include_securities,
         ports: &spec.include_ports,
     };
-    let exc_criteria = FilterCriteria {
+    let mut exc_criteria = FilterCriteria {
         prefixes: &spec.exclude_prefixes,
         outbounds_filter: &spec.exclude_outbounds,
         regexes: &mut exc_regexes,
