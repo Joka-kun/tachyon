@@ -5648,6 +5648,7 @@ fn is_usable_external_sub_host_bare(bare: &str) -> bool {
     true
 }
 
+#[cfg(test)]
 pub(crate) fn is_usable_external_sub_host(raw: &str) -> bool {
     is_usable_external_sub_host_bare(extract_host_only_ref(raw))
 }
