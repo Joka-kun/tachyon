@@ -485,7 +485,7 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - Full Store snapshots in API, UBUS, CoreManager, Smart Detect and diagnostics are mutation candidates or rollback baselines. Preserve complete fields and existing revision/transaction checks; reducing these copies by weakening the candidate contract would reintroduce lost-update risk.
 - The remaining read-only full Store clone found in runtime paths is `ubus_bridge::build_show_config_payload`. It snapshots under the read guard, then performs JSON serialization, redaction and pretty-printing after releasing the lock. Replacing the clone with serialization under the guard would trade allocation/RSS for a longer Store read-lock hold; leave it unchanged until same-device lock wait/hold, peak RSS and allocation measurements demonstrate a net benefit.
 - Config-plan endpoints already use `startup_projection()` with planner/Core JSON/nftables parity tests. Do not regress them to full Store clones.
-- Exact `product` tree audit at `f9687b36`: 659 tracked blobs, zero duplicate blob groups, zero suspicious temporary/backup/old/scratch paths and zero tracked build-output directories. No safe file deletion candidate was established.
+- Exact `product` tree audit at `91d55868`: 659 tracked blobs, zero duplicate blob groups, zero suspicious temporary/backup/old/scratch paths and zero tracked build-output directories. No safe file deletion candidate was established.
 - No throughput, CPU, RSS or latency percentage is claimed without comparable same-router measurements. Tachyon Core and the live router remain unchanged.
 
 ## NFA transition-seed deduplication — 2026-12-08
@@ -517,7 +517,15 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 
 ## Current qualification state — 2026-12-08
 
-- Integrated source commit: `f9687b36`; exact-source workflow #2941 (`48034367817`) is pending.
+- Integrated source commit: `91d55868`; exact-source workflow #2944 (`48035094554`) is pending.
 - The previous exact-source workflow #2936 on `05c50c97` passed Full/Light tests, Clippy, musl/MIPS checks and ARM package qualification. It does not qualify the Xray module extraction or later source changes.
 - The regex seed-dedup optimization is in `0580cad5`; the repeated-alternation test's negative case was corrected in `1d49825e` (`b` does not match `(?:a|a|a)+b`). Do not claim the newer source is green until #2941 finishes.
-- The section-pool filter UI restoration passed the Frontend CI job in #2939; exact integrated source qualification remains pending.
+- The section-pool filter UI restoration passed the Frontend CI job in #2939; exact integrated source qualification remains pending in #2944.
+
+## Outbound-group tag deduplication — 2026-12-08
+
+- Collect explicit group source references as borrowed `&str` values in a pre-sized vector, preserving primary/backup/source order and the enabled-source fallback without cloning source IDs.
+- Deduplicate outbound tags with a borrowed `HashSet<&str>` while appending the owned result vector in first-seen order. This replaces repeated linear `Vec::contains` scans for tag membership.
+- Add `apply_server_filter_spec_owned`: when mode is disabled/all or the filter has no rules, return the existing owned tag vector directly instead of cloning it through the borrowed filtering API. Active filters still use the existing filter implementation.
+- Regression coverage verifies duplicate references/tags, first-seen order, enabled-source fallback and missing-source behavior. Expected O(n) membership; no runtime percentage is claimed.
+- Keep the Clippy `too_many_arguments` allowance on `resolve_section_outbound` itself, not on its neighboring test module; keep the function documentation adjacent to the function.
