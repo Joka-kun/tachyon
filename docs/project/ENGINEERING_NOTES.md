@@ -461,5 +461,28 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 ## Test-only one-shot matcher wrappers — 2026-12-08
 
 - Production subscription filtering uses a compiled per-source plan and reusable NFA scratch. The legacy \`passes_source_filters\` and \`regex_is_match\` wrappers are \`#[cfg(test)]\` only.
-- \`CompiledRegex::is_match\` remains a production convenience for the separate FilterCriteria path in \`config_gen.rs\`; it creates an ephemeral scratch per call. The high-volume source-filter path uses the reusable scratch owned by its compiled tag filter.
-- Do not gate \`CompiledRegex::is_match\` to tests while FilterCriteria still calls it. A future, separately qualified optimization candidate is to reuse scratch in that criteria path too.
+- Follow-up: `FilterCriteria` now compiles include/exclude expressions into `ReusableRegex` and reuses NFA scratch across candidate tags. `CompiledRegex::is_match` is `#[cfg(test)]` only; production matching paths use reusable scratch. This supersedes the earlier note that FilterCriteria required the one-shot method.
+- Regression tests alternate matches and misses to catch stale scratch state and preserve include/exclude semantics. No runtime percentage is claimed without same-device benchmarks.
+
+## Network-list and CIDR module extraction — 2026-12-08
+
+- Moved community subnet service normalization, ruleset token classification, low-RAM detection and device-target parsing into `src/config_gen/network_lists.rs`. The parent module keeps its existing re-export/call surface.
+- Replaced temporary lowercase strings in ruleset/service classification with borrowed ASCII-insensitive comparisons.
+- ARP/DHCP rows are parsed with iterators instead of allocating a temporary `Vec<&str>` per line. MAC-to-address mappings and final IPv4 targets use HashSets; `/32` strings are created after deduplication and output is sorted deterministically.
+- The test helper is imported only under `cfg(test)`; the production table-aware path calls the module's `pub(super)` helper explicitly. No new dependencies were added.
+
+## Subscription host and prefix matching — 2026-12-08
+
+- `extract_host_only_ref` returns a borrowed host slice for internal checks; the existing owned `extract_host_only` wrapper remains available.
+- Subscription stub/host checks use ASCII-insensitive suffix and equality comparisons without allocating lowercase copies.
+- Server-prefix matching uses borrowed normalized prefixes and boundary checks rather than lowercasing each tag or allocating `format!` prefixes.
+- Regression tests cover case variants, URL/userinfo forms, IPv6 literals, invalid/local hosts and prefix boundaries. These are source-level allocation reductions, not measured router speedups.
+
+## Full-Store snapshot audit — 2026-12-08
+
+- Re-audited runtime Store snapshot call sites across REST API, UBUS, CoreManager, diagnostics, Smart Detect, updater, Telegram and network-stack modules.
+- Full Store snapshots in API, UBUS, CoreManager, Smart Detect and diagnostics are mutation candidates or rollback baselines. Preserve complete fields and existing revision/transaction checks; reducing these copies by weakening the candidate contract would reintroduce lost-update risk.
+- The remaining read-only full Store clone found in runtime paths is `ubus_bridge::build_show_config_payload`. It snapshots under the read guard, then performs JSON serialization, redaction and pretty-printing after releasing the lock. Replacing the clone with serialization under the guard would trade allocation/RSS for a longer Store read-lock hold; leave it unchanged until same-device lock wait/hold, peak RSS and allocation measurements demonstrate a net benefit.
+- Config-plan endpoints already use `startup_projection()` with planner/Core JSON/nftables parity tests. Do not regress them to full Store clones.
+- Exact `product` tree audit at `9d39ddac`: 657 tracked blobs / 28,991,018 bytes, zero duplicate blob groups, zero suspicious temporary/backup/old/scratch paths and zero tracked build-output directories. No safe file deletion candidate was established.
+- No throughput, CPU, RSS or latency percentage is claimed without comparable same-router measurements. Tachyon Core and the live router remain unchanged.
