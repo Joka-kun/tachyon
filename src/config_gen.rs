@@ -10971,9 +10971,8 @@ fn apply_server_filter_spec<O: std::borrow::Borrow<Value>>(
     let use_flag_only = detect_mode.eq_ignore_ascii_case("flag_emoji");
     let needs_country = has_country_filter && !disable_country_detect;
 
-    let needs_display_name = include_regex_configured
-        || exclude_regex_configured
-        || (needs_country && use_flag_only);
+    let needs_display_name =
+        include_regex_configured || exclude_regex_configured || (needs_country && use_flag_only);
     let needs_prefix_match = (evaluate_include && !spec.include_prefixes.is_empty())
         || (evaluate_exclude && !spec.exclude_prefixes.is_empty());
     let needs_outbound_name_match = (evaluate_include && !spec.include_outbounds.is_empty())
@@ -11055,15 +11054,13 @@ fn apply_server_filter_spec<O: std::borrow::Borrow<Value>>(
         ports: &spec.exclude_ports,
     };
 
-    let has_proxy_parameters = |protocols: &[String],
-                                transports: &[String],
-                                securities: &[String],
-                                ports: &[String]| {
-        !(protocols.is_empty()
-            && transports.is_empty()
-            && securities.is_empty()
-            && ports.is_empty())
-    };
+    let has_proxy_parameters =
+        |protocols: &[String], transports: &[String], securities: &[String], ports: &[String]| {
+            !(protocols.is_empty()
+                && transports.is_empty()
+                && securities.is_empty()
+                && ports.is_empty())
+        };
     let needs_outbound_meta = (evaluate_include
         && spec.include_proxy_parameters
         && has_proxy_parameters(
@@ -29271,24 +29268,13 @@ mod server_filter_evaluation_tests {
         let source_tag_map: HashMap<String, Vec<String>> = HashMap::new();
         let outbounds: Vec<Value> = Vec::new();
 
-        apply_server_filter_spec(
-            &owned_tags,
-            &spec,
-            &sources,
-            &source_tag_map,
-            &outbounds,
-        )
+        apply_server_filter_spec(&owned_tags, &spec, &sources, &source_tag_map, &outbounds)
     }
 
     #[test]
     fn include_mode_ignores_exclude_criteria() {
         assert_eq!(
-            run_prefix_filter(
-                "include",
-                &["EU"],
-                &["EU"],
-                &["EU node", "US node"]
-            ),
+            run_prefix_filter("include", &["EU"], &["EU"], &["EU node", "US node"]),
             vec!["EU node".to_string()]
         );
     }
@@ -29309,12 +29295,7 @@ mod server_filter_evaluation_tests {
     #[test]
     fn mixed_mode_without_include_rules_applies_only_exclusions() {
         assert_eq!(
-            run_prefix_filter(
-                "mixed",
-                &[],
-                &["US"],
-                &["EU node", "US node", "Other"]
-            ),
+            run_prefix_filter("mixed", &[], &["US"], &["EU node", "US node", "Other"]),
             vec!["EU node".to_string(), "Other".to_string()]
         );
     }
@@ -29334,13 +29315,7 @@ mod server_filter_evaluation_tests {
 
     #[test]
     fn include_mode_without_include_rules_keeps_existing_empty_result() {
-        assert!(run_prefix_filter(
-            "include",
-            &[],
-            &["US"],
-            &["EU node", "US node"]
-        )
-        .is_empty());
+        assert!(run_prefix_filter("include", &[], &["US"], &["EU node", "US node"]).is_empty());
     }
 
     #[test]
@@ -29366,25 +29341,12 @@ mod server_filter_evaluation_tests {
         ];
 
         assert_eq!(
-            apply_server_filter_spec(
-                &tags,
-                &include_spec,
-                &sources,
-                &source_tag_map,
-                &outbounds,
-            ),
+            apply_server_filter_spec(&tags, &include_spec, &sources, &source_tag_map, &outbounds,),
             vec!["node-vless".to_string()]
         );
         assert_eq!(
-            apply_server_filter_spec(
-                &tags,
-                &exclude_spec,
-                &sources,
-                &source_tag_map,
-                &outbounds,
-            ),
+            apply_server_filter_spec(&tags, &exclude_spec, &sources, &source_tag_map, &outbounds,),
             vec!["node-vmess".to_string()]
         );
     }
 }
-
