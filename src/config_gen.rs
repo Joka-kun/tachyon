@@ -10702,11 +10702,11 @@ struct ServerFilterSpec {
     exclude_ports: Vec<String>,
 }
 
-#[derive(Debug, Clone, Default)]
-struct OutboundFilterMeta {
-    protocol: String,
-    transport: String,
-    security: String,
+#[derive(Debug, Clone, Copy, Default)]
+struct OutboundFilterMeta<'a> {
+    protocol: &'a str,
+    transport: &'a str,
+    security: &'a str,
     port: u16,
 }
 
@@ -10715,7 +10715,7 @@ struct FilterCriteria<'a> {
     outbounds_filter: &'a [String],
     regexes: &'a mut [crate::simple_regex::ReusableRegex],
     regex_configured: bool,
-    countries_upper: &'a [String],
+    countries: &'a [String],
     proxy_params_enabled: bool,
     proxy_operator_or: bool,
     protocols: &'a [String],
@@ -10883,9 +10883,9 @@ fn port_matches_filter_condition(port: u16, cond: &str) -> bool {
     clean.parse::<u16>().is_ok_and(|exact| exact == port)
 }
 
-fn build_outbound_filter_meta_map<O: std::borrow::Borrow<Value>>(
-    outbounds: &[O],
-) -> HashMap<&str, OutboundFilterMeta> {
+fn build_outbound_filter_meta_map<'a, O: std::borrow::Borrow<Value>>(
+    outbounds: &'a [O],
+) -> HashMap<&'a str, OutboundFilterMeta<'a>> {
     let mut map = HashMap::with_capacity(outbounds.len());
     for ob_ref in outbounds {
         let ob = ob_ref.borrow();
@@ -10895,43 +10895,43 @@ fn build_outbound_filter_meta_map<O: std::borrow::Borrow<Value>>(
         let protocol = ob
             .get("type")
             .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim()
-            .to_ascii_lowercase();
+            .map(str::trim)
+            .unwrap_or("");
         let transport = ob
             .pointer("/transport/type")
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .map(str::to_ascii_lowercase)
             .unwrap_or_else(|| {
-                if matches!(protocol.as_str(), "hysteria2" | "tuic") {
-                    "quic".to_string()
-                } else if !protocol.is_empty()
-                    && !matches!(
-                        protocol.as_str(),
-                        "urltest" | "selector" | "direct" | "block"
-                    )
+                if protocol.eq_ignore_ascii_case("hysteria2")
+                    || protocol.eq_ignore_ascii_case("tuic")
                 {
-                    "tcp".to_string()
+                    "quic"
+                } else if !protocol.is_empty()
+                    && !protocol.eq_ignore_ascii_case("urltest")
+                    && !protocol.eq_ignore_ascii_case("selector")
+                    && !protocol.eq_ignore_ascii_case("direct")
+                    && !protocol.eq_ignore_ascii_case("block")
+                {
+                    "tcp"
                 } else {
-                    String::new()
+                    ""
                 }
             });
         let security = if ob.pointer("/tls/reality/enabled").and_then(Value::as_bool) == Some(true)
         {
-            "reality".to_string()
+            "reality"
         } else if ob.pointer("/tls/enabled").and_then(Value::as_bool) == Some(true)
             || ob
                 .get("tls")
                 .and_then(Value::as_object)
                 .is_some_and(|t| t.get("enabled").and_then(Value::as_bool) != Some(false))
         {
-            "tls".to_string()
+            "tls"
         } else if !protocol.is_empty() {
-            "none".to_string()
+            "none"
         } else {
-            String::new()
+            ""
         };
         let port = ob
             .get("server_port")
@@ -11030,12 +11030,15 @@ fn candidate_matches_criteria(
             .regexes
             .iter_mut()
             .any(|regex| regex.is_match(tag) || regex.is_match(display_name));
-    let country_matched =
-        !country_upper.is_empty() && criteria.countries_upper.iter().any(|c| c == country_upper);
+    let country_matched = !country_upper.is_empty()
+        && criteria
+            .countries
+            .iter()
+            .any(|country| country.trim().eq_ignore_ascii_case(country_upper));
     let base_configured = !criteria.prefixes.is_empty()
         || !criteria.outbounds_filter.is_empty()
         || criteria.regex_configured
-        || !criteria.countries_upper.is_empty();
+        || criteria.countries.iter().any(|country| !country.trim().is_empty());
     let base_matches = prefix_matched || name_matched || country_matched;
 
     if !criteria.proxy_params_enabled {
@@ -11085,8 +11088,11 @@ fn apply_server_filter_spec<O: std::borrow::Borrow<Value>>(
     source_tag_map: &HashMap<String, Vec<String>>,
     outbounds: &[O],
 ) -> Vec<String> {
-    let mode = spec.filter_mode.trim().to_ascii_lowercase();
-    if matches!(mode.as_str(), "disabled" | "all") || !spec.has_any_rule() {
+    let mode = spec.filter_mode.trim();
+    if mode.eq_ignore_ascii_case("disabled")
+        || mode.eq_ignore_ascii_case("all")
+        || !spec.has_any_rule()
+    {
         return tags.to_vec();
     }
 
@@ -11109,18 +11115,11 @@ fn apply_server_filter_spec<O: std::borrow::Borrow<Value>>(
         }
     }
 
-    let inc_countries_upper: Vec<String> = spec
+    let has_country_filter = spec
         .include_countries
         .iter()
-        .map(|c| c.trim().to_ascii_uppercase())
-        .filter(|c| !c.is_empty())
-        .collect();
-    let exc_countries_upper: Vec<String> = spec
-        .exclude_countries
-        .iter()
-        .map(|c| c.trim().to_ascii_uppercase())
-        .filter(|c| !c.is_empty())
-        .collect();
+        .chain(spec.exclude_countries.iter())
+        .any(|country| !country.trim().is_empty());
 
     let compile_regexes = |patterns: &[String]| {
         patterns
@@ -11141,7 +11140,7 @@ fn apply_server_filter_spec<O: std::borrow::Borrow<Value>>(
             .include_regex
             .iter()
             .any(|pattern| !pattern.trim().is_empty()),
-        countries_upper: &inc_countries_upper,
+        countries: &spec.include_countries,
         proxy_params_enabled: spec.include_proxy_parameters,
         proxy_operator_or: false,
         protocols: &spec.include_protocols,
@@ -11157,7 +11156,7 @@ fn apply_server_filter_spec<O: std::borrow::Borrow<Value>>(
             .exclude_regex
             .iter()
             .any(|pattern| !pattern.trim().is_empty()),
-        countries_upper: &exc_countries_upper,
+        countries: &spec.exclude_countries,
         proxy_params_enabled: spec.exclude_proxy_parameters,
         proxy_operator_or: true,
         protocols: &spec.exclude_protocols,
@@ -11174,19 +11173,17 @@ fn apply_server_filter_spec<O: std::borrow::Borrow<Value>>(
                 && criteria.ports.is_empty())
     });
     let outbound_meta = needs_outbound_meta.then(|| build_outbound_filter_meta_map(outbounds));
-    let needs_country = !inc_countries_upper.is_empty() || !exc_countries_upper.is_empty();
+    let needs_country = has_country_filter;
     let has_inc = spec.has_include_rules();
-    let detect_mode_lc = spec.detect_server_country.trim().to_ascii_lowercase();
-    let disable_country_detect = matches!(
-        detect_mode_lc.as_str(),
-        "none" | "0" | "false" | "off" | "disabled"
-    );
-    let use_flag_only = detect_mode_lc == "flag_emoji";
-    let eff_mode = if mode.is_empty() {
-        "mixed"
-    } else {
-        mode.as_str()
-    };
+    let detect_mode = spec.detect_server_country.trim();
+    let disable_country_detect = detect_mode.eq_ignore_ascii_case("none")
+        || detect_mode == "0"
+        || detect_mode.eq_ignore_ascii_case("false")
+        || detect_mode.eq_ignore_ascii_case("off")
+        || detect_mode.eq_ignore_ascii_case("disabled");
+    let use_flag_only = detect_mode.eq_ignore_ascii_case("flag_emoji");
+    let include_mode = mode.eq_ignore_ascii_case("include");
+    let exclude_mode = mode.eq_ignore_ascii_case("exclude");
 
     tags.iter()
         .filter(|tag| {
@@ -11227,10 +11224,12 @@ fn apply_server_filter_spec<O: std::borrow::Borrow<Value>>(
                 &mut exc_criteria,
             );
 
-            match eff_mode {
-                "include" => is_included,
-                "exclude" => !is_excluded,
-                _ => (!has_inc || is_included) && !is_excluded,
+            if include_mode {
+                is_included
+            } else if exclude_mode {
+                !is_excluded
+            } else {
+                (!has_inc || is_included) && !is_excluded
             }
         })
         .cloned()
@@ -11745,6 +11744,7 @@ fn build_outbound_group_map_with_outbounds<O: std::borrow::Borrow<Value>>(
         let mut refs: Vec<&str> = Vec::with_capacity(
             grp.primary_refs.len() + grp.backup_refs.len() + grp.source_refs.len(),
         );
+        let mut seen_refs = HashSet::with_capacity(refs.capacity());
         for source_id in grp
             .primary_refs
             .iter()
@@ -11752,7 +11752,7 @@ fn build_outbound_group_map_with_outbounds<O: std::borrow::Borrow<Value>>(
             .chain(grp.source_refs.iter())
         {
             let source_id = source_id.as_str();
-            if !refs.contains(&source_id) {
+            if seen_refs.insert(source_id) {
                 refs.push(source_id);
             }
         }
@@ -11831,6 +11831,44 @@ fn build_outbound_group_map_with_outbounds<O: std::borrow::Borrow<Value>>(
         map.insert(grp.id.clone(), tags);
     }
     map
+}
+
+#[cfg(test)]
+mod outbound_filter_meta_tests {
+    use super::*;
+
+    #[test]
+    fn outbound_filter_metadata_borrows_values_and_preserves_default_transport_rules() {
+        let outbounds = vec![
+            json!({"tag": "hy2", "type": "Hysteria2", "server_port": 443}),
+            json!({
+                "tag": "ws",
+                "type": "VLESS",
+                "transport": {"type": "WebSocket"},
+                "tls": {"enabled": true},
+                "server_port": 8443
+            }),
+            json!({"tag": "direct", "type": "direct"}),
+        ];
+
+        let metadata = build_outbound_filter_meta_map(&outbounds);
+
+        let hy2 = metadata.get("hy2").expect("Hysteria2 metadata");
+        assert_eq!(hy2.protocol, "Hysteria2");
+        assert_eq!(hy2.transport, "quic");
+        assert_eq!(hy2.security, "none");
+        assert_eq!(hy2.port, 443);
+
+        let ws = metadata.get("ws").expect("WebSocket metadata");
+        assert_eq!(ws.protocol, "VLESS");
+        assert_eq!(ws.transport, "WebSocket");
+        assert_eq!(ws.security, "tls");
+        assert_eq!(ws.port, 8443);
+
+        let direct = metadata.get("direct").expect("direct metadata");
+        assert_eq!(direct.transport, "");
+        assert_eq!(direct.security, "none");
+    }
 }
 
 #[cfg(test)]
