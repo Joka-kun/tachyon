@@ -97,10 +97,7 @@ fn json_opt_bool_at(val: &Value, keys: &[&str]) -> Option<bool> {
             let s = s.trim();
             if s == "1" || s.eq_ignore_ascii_case("true") || s.eq_ignore_ascii_case("yes") {
                 Some(true)
-            } else if s == "0"
-                || s.eq_ignore_ascii_case("false")
-                || s.eq_ignore_ascii_case("no")
-            {
+            } else if s == "0" || s.eq_ignore_ascii_case("false") || s.eq_ignore_ascii_case("no") {
                 Some(false)
             } else {
                 None
@@ -135,16 +132,11 @@ fn parse_packet_size_range(val: &Value) -> Option<(u64, u64)> {
 fn xray_tls_from_stream(stream: &Value, network: &str) -> Option<Value> {
     let security = json_str_at(stream, &["security"]).unwrap_or("");
     let is_reality = security.eq_ignore_ascii_case("reality");
-    let has_tls_security = is_reality
-        || security.eq_ignore_ascii_case("tls")
-        || security.eq_ignore_ascii_case("xtls");
+    let has_tls_security =
+        is_reality || security.eq_ignore_ascii_case("tls") || security.eq_ignore_ascii_case("xtls");
     let reality = stream.get("realitySettings").unwrap_or(&Value::Null);
     let tls_settings = stream.get("tlsSettings").unwrap_or(&Value::Null);
-    let settings = if is_reality {
-        reality
-    } else {
-        tls_settings
-    };
+    let settings = if is_reality { reality } else { tls_settings };
     let has_settings = settings.as_object().is_some_and(|m| !m.is_empty());
     if !has_tls_security && !has_settings {
         return None;
@@ -175,13 +167,10 @@ fn xray_tls_from_stream(stream: &Value, network: &str) -> Option<Value> {
         _ => Vec::new(),
     };
     if alpn.is_empty() {
-        if network.eq_ignore_ascii_case("xhttp")
-            || network.eq_ignore_ascii_case("splithttp")
-        {
+        if network.eq_ignore_ascii_case("xhttp") || network.eq_ignore_ascii_case("splithttp") {
             alpn.push("h2".to_string());
             alpn.push("http/1.1".to_string());
-        } else if network.eq_ignore_ascii_case("ws")
-            || network.eq_ignore_ascii_case("httpupgrade")
+        } else if network.eq_ignore_ascii_case("ws") || network.eq_ignore_ascii_case("httpupgrade")
         {
             alpn.push("http/1.1".to_string());
         } else if network.eq_ignore_ascii_case("http")
@@ -548,13 +537,14 @@ fn convert_xray_outbound_to_singbox(outbound: &Value, tag: &str) -> Option<Value
                 .get("version")
                 .and_then(Value::as_u64)
                 .or_else(|| hy_set.get("version").and_then(Value::as_u64))
-                .unwrap_or(if proto.eq_ignore_ascii_case("hysteria2")
-                    || proto.eq_ignore_ascii_case("hy2")
-                {
-                    2
-                } else {
-                    0
-                });
+                .unwrap_or(
+                    if proto.eq_ignore_ascii_case("hysteria2") || proto.eq_ignore_ascii_case("hy2")
+                    {
+                        2
+                    } else {
+                        0
+                    },
+                );
             if version != 2 {
                 return None;
             }
@@ -602,9 +592,7 @@ fn convert_xray_outbound_to_singbox(outbound: &Value, tag: &str) -> Option<Value
             for entry in mask_entries {
                 let utype = json_str_at(entry, &["type"]).unwrap_or("salamander");
                 let u_set = entry.get("settings").unwrap_or(&Value::Null);
-                if utype.eq_ignore_ascii_case("salamander")
-                    || utype.eq_ignore_ascii_case("gecko")
-                {
+                if utype.eq_ignore_ascii_case("salamander") || utype.eq_ignore_ascii_case("gecko") {
                     if utype.eq_ignore_ascii_case("gecko")
                         || json_str_at(u_set, &["mode"])
                             .or_else(|| json_str_at(entry, &["mode"]))
@@ -1013,7 +1001,6 @@ pub(super) fn normalize_xray_json_configs(configs: &[Value]) -> Vec<ParsedProxyN
     nodes
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1074,10 +1061,7 @@ mod tests {
         );
 
         let transport = xray_transport_from_stream(&stream).expect("WebSocket transport");
-        assert_eq!(
-            transport.get("type").and_then(Value::as_str),
-            Some("ws")
-        );
+        assert_eq!(transport.get("type").and_then(Value::as_str), Some("ws"));
     }
 
     #[test]
