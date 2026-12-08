@@ -10761,12 +10761,43 @@ fn json_string_list(obj: &Map<String, Value>, key: &str) -> Vec<String> {
 fn json_flag_enabled(obj: &Map<String, Value>, key: &str) -> bool {
     match obj.get(key) {
         Some(Value::Bool(b)) => *b,
-        Some(Value::String(s)) => matches!(
-            s.trim().to_ascii_lowercase().as_str(),
-            "1" | "true" | "yes" | "on"
-        ),
+        Some(Value::String(s)) => {
+            let value = s.trim();
+            value == "1"
+                || value.eq_ignore_ascii_case("true")
+                || value.eq_ignore_ascii_case("yes")
+                || value.eq_ignore_ascii_case("on")
+        }
         Some(Value::Number(n)) => n.as_i64() == Some(1),
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod json_flag_tests {
+    use super::*;
+
+    #[test]
+    fn parses_boolean_strings_without_temporary_casefold_strings() {
+        let values = json!({
+            "one": "1",
+            "true": "TrUe",
+            "yes": "YES",
+            "on": "On",
+            "false": "OfF",
+            "empty": "  ",
+            "numeric_one": 1,
+            "numeric_two": 2,
+            "boolean": true
+        });
+        let values = values.as_object().expect("JSON object");
+
+        for key in ["one", "true", "yes", "on", "numeric_one", "boolean"] {
+            assert!(json_flag_enabled(values, key), "{key} should be enabled");
+        }
+        for key in ["false", "empty", "numeric_two", "missing"] {
+            assert!(!json_flag_enabled(values, key), "{key} should be disabled");
+        }
     }
 }
 
