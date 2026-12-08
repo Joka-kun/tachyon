@@ -152,11 +152,7 @@ fn extract_host_only_ref(raw: &str) -> &str {
     if authority.matches(':').count() >= 2 {
         return authority;
     }
-    authority
-        .split(':')
-        .next()
-        .unwrap_or(authority)
-        .trim()
+    authority.split(':').next().unwrap_or(authority).trim()
 }
 
 pub(crate) fn extract_host_only(raw: &str) -> String {
