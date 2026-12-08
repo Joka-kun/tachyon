@@ -2365,11 +2365,11 @@ fn build_filtered_source_nodes_from_nodes(
     for n in &nodes {
         let is_ut = n.protocol == "urltest"
             || n.outbound_json.get("type").and_then(Value::as_str) == Some("urltest");
-        if is_ut {
-            if let Some(arr) = n.outbound_json.get("outbounds").and_then(Value::as_array) {
-                for m in arr.iter().filter_map(Value::as_str) {
-                    urltest_member_tags.insert(m);
-                }
+        if is_ut
+            && let Some(arr) = n.outbound_json.get("outbounds").and_then(Value::as_array)
+        {
+            for m in arr.iter().filter_map(Value::as_str) {
+                urltest_member_tags.insert(m);
             }
         }
     }
