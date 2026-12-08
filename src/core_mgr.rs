@@ -4222,6 +4222,18 @@ impl CoreManager {
         }
     }
 
+    pub(crate) fn resolve_subscription_user_agent(
+        src: &crate::store::OutboundSource,
+    ) -> Option<String> {
+        let raw = if !src.auto_user_agent {
+            &src.user_agent
+        } else {
+            &src.sub_preferred_user_agent
+        };
+        let normalized = Self::normalize_subscription_user_agent(raw);
+        (!normalized.is_empty()).then_some(normalized)
+    }
+
     pub(crate) fn resolve_subscription_hwid_args(
         src: &crate::store::OutboundSource,
     ) -> (bool, Option<String>) {
@@ -5987,12 +5999,7 @@ impl CoreManager {
                 .collect();
             let (send_hwid, src_hwid_val) = Self::resolve_subscription_hwid_args(&src);
             let allow_insecure_tls = src.subscription_insecure;
-            let ua_opt = if !src.auto_user_agent {
-                let explicit_ua = Self::normalize_subscription_user_agent(&src.user_agent);
-                (!explicit_ua.is_empty()).then_some(explicit_ua)
-            } else {
-                None
-            };
+            let ua_opt = Self::resolve_subscription_user_agent(&src);
 
             let mut final_src = Box::new(src.as_ref().clone());
             let mut nodes: Vec<ParsedProxyNode> = Vec::new();
@@ -14017,5 +14024,50 @@ mod subscription_lkg_guard_tests {
         assert!(empty_plan.updates[0].keep_lkg);
         assert!(!empty_plan.persist_needed);
         assert!(!empty_plan.core_reload_needed);
+    }
+}
+
+#[cfg(test)]
+mod subscription_user_agent_tests {
+    use super::CoreManager;
+    use crate::store::OutboundSource;
+
+    #[test]
+    fn explicit_user_agent_is_normalized_when_auto_mode_is_disabled() {
+        let source = OutboundSource {
+            auto_user_agent: false,
+            user_agent: "happ".to_string(),
+            sub_preferred_user_agent: "IgnoredAgent/1.0".to_string(),
+            ..Default::default()
+        };
+        assert_eq!(
+            CoreManager::resolve_subscription_user_agent(&source).as_deref(),
+            Some("Happ/4.6.2")
+        );
+    }
+
+    #[test]
+    fn auto_mode_reuses_the_previously_preferred_user_agent() {
+        let source = OutboundSource {
+            auto_user_agent: true,
+            user_agent: "IgnoredManual/1.0".to_string(),
+            sub_preferred_user_agent: "Happ/4.6.2".to_string(),
+            ..Default::default()
+        };
+        assert_eq!(
+            CoreManager::resolve_subscription_user_agent(&source).as_deref(),
+            Some("Happ/4.6.2")
+        );
+    }
+
+    #[test]
+    fn auto_mode_without_a_preferred_user_agent_uses_core_default() {
+        let source = OutboundSource {
+            auto_user_agent: true,
+            user_agent: String::new(),
+            sub_preferred_user_agent: String::new(),
+            ..Default::default()
+        };
+        assert_eq!(CoreManager::resolve_subscription_user_agent(&source), None);
     }
 }

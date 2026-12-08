@@ -1684,4 +1684,99 @@ xiaomi.com`,
       (globalThis as any).uci = prevUci;
     }
   });
+
+  it('creates a Mieru inbound server with generated credentials from Studio', async () => {
+    const uciStore: Record<string, Record<string, any>> = {};
+    let modalContent: any[] = [];
+    const uiMock = {
+      showModal: vi.fn((_title: string, nodes: any[]) => {
+        modalContent = nodes;
+      }),
+      hideModal: vi.fn(),
+      addNotification: vi.fn(),
+      changes: {
+        init: vi.fn(async () => null),
+        apply: vi.fn(async () => null),
+      },
+    };
+    const uciMock = {
+      sections: vi.fn((_pkg: string, type: string) =>
+        Object.values(uciStore).filter((s) => s['.type'] === type),
+      ),
+      get: vi.fn((_pkg: string, sid: string, opt?: string) => {
+        const entry = uciStore[sid];
+        if (!entry) return opt ? undefined : null;
+        return opt ? entry[opt] : entry;
+      }),
+      set: vi.fn((_pkg: string, sid: string, opt: string, val: any) => {
+        uciStore[sid] = uciStore[sid] || { '.name': sid };
+        uciStore[sid][opt] = val;
+      }),
+      add: vi.fn((_pkg: string, stype: string, sid: string) => {
+        uciStore[sid] = { '.name': sid, '.type': stype };
+      }),
+      unset: vi.fn((_pkg: string, sid: string, opt: string) => {
+        if (uciStore[sid]) delete uciStore[sid][opt];
+      }),
+      save: vi.fn(async () => undefined),
+    };
+    const prevUci = (globalThis as any).uci;
+    const prevUi = (globalThis as any).ui;
+    const prevWindow = (globalThis as any).window;
+    (globalThis as any).uci = uciMock;
+    (globalThis as any).ui = uiMock;
+    (globalThis as any).window = globalThis;
+
+    try {
+      const containerEl = createDummyElement('div');
+      const mockRef = {
+        sectiontype: 'server',
+        map: { data: uciMock, save: vi.fn(() => Promise.resolve()) },
+        renderMoreOptionsModal: vi.fn(),
+      };
+      studioDeckMod.mountTachyonStudioDeck({
+        type: 'server',
+        sectionRef: mockRef,
+        containerEl,
+      });
+
+      const addBtn = containerEl.querySelectorAll(
+        '.tachyon-studio-btn--primary',
+      )[0];
+      expect(addBtn).toBeTruthy();
+      addBtn.click();
+      expect(uiMock.showModal).toHaveBeenCalledTimes(1);
+
+      const modalRoot = modalContent[0];
+      const mieruCard = modalRoot
+        .querySelectorAll('.tachyon-studio-create__tpl-card')
+        .find((card: any) =>
+          String(card.textContent || '').includes('Mieru (TCP / UDP Multi-Port)'),
+        );
+      expect(mieruCard).toBeTruthy();
+      mieruCard.click();
+
+      const nameInput = modalRoot.querySelectorAll(
+        '.tachyon-studio-create__input',
+      )[0];
+      nameInput.value = 'Mieru Home';
+      const confirmBtn = modalRoot.querySelectorAll('.cbi-button-apply')[0];
+      expect(confirmBtn).toBeTruthy();
+      confirmBtn.click();
+
+      await new Promise((resolve) => setTimeout(resolve, 60));
+
+      expect(uciStore['mieru_home']).toBeTruthy();
+      expect(uciStore['mieru_home'].protocol).toBe('mieru');
+      expect(uciStore['mieru_home'].server_username).toBe('Mieru Home');
+      expect(uciStore['mieru_home'].server_password).toMatch(
+        /^[a-zA-Z0-9]{20}$/,
+      );
+    } finally {
+      (globalThis as any).uci = prevUci;
+      (globalThis as any).ui = prevUi;
+      (globalThis as any).window = prevWindow;
+    }
+  });
+
 });

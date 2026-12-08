@@ -34,6 +34,57 @@ fn active_inbound_clients(srv: &InboundServer) -> Vec<&InboundClient> {
 }
 
 #[cfg(feature = "server-inbounds")]
+fn build_password_inbound_users(
+    srv: &InboundServer,
+    active_clients: &[&InboundClient],
+    user_field: &str,
+) -> Vec<Value> {
+    let default_name = [
+        srv.server_username.as_str(),
+        srv.label.as_str(),
+        srv.id.as_str(),
+    ]
+    .into_iter()
+    .map(str::trim)
+    .find(|s| !s.is_empty())
+    .unwrap_or("user");
+
+    if !active_clients.is_empty() {
+        return active_clients
+            .iter()
+            .filter_map(|c| {
+                let pass = if c.password.trim().is_empty() {
+                    srv.password.trim()
+                } else {
+                    c.password.trim()
+                };
+                if pass.is_empty() {
+                    return None;
+                }
+                let name = [c.name.as_str(), c.id.as_str()]
+                    .into_iter()
+                    .map(str::trim)
+                    .find(|s| !s.is_empty())
+                    .unwrap_or(default_name);
+                Some(json!({
+                    user_field: name,
+                    "password": pass,
+                }))
+            })
+            .collect();
+    }
+
+    let pass = srv.password.trim();
+    if pass.is_empty() {
+        return Vec::new();
+    }
+    vec![json!({
+        user_field: default_name,
+        "password": pass,
+    })]
+}
+
+#[cfg(feature = "server-inbounds")]
 fn build_inbound_transport(srv: &InboundServer) -> Option<Value> {
     let net = srv.transport.trim();
     if net.is_empty() || net == "tcp" {
@@ -687,32 +738,36 @@ pub(crate) fn build_inbound_servers(srv: &InboundServer) -> Vec<Value> {
             }
             vec![obj]
         }
-        "mieru" => vec![json!({
-            "type": "mieru",
-            "tag": tag,
-            "listen": srv.listen,
-            "listen_port": srv.listen_port,
-            "users": [{
-                "name": if srv.server_username.is_empty() { &srv.label } else { &srv.server_username },
-                "password": srv.password
-            }],
-            "transport": if srv.mieru_transport.is_empty() { "TCP" } else { &srv.mieru_transport },
-            "listen_ports": [if srv.listen_port_range.is_empty() {
-                format!("{}-{}", srv.listen_port, srv.listen_port.saturating_add(10))
-            } else {
-                srv.listen_port_range.clone()
-            }]
-        })],
+        "mieru" => {
+            let users = build_password_inbound_users(srv, &active_clients, "name");
+            if users.is_empty() {
+                return Vec::new();
+            }
+            vec![json!({
+                "type": "mieru",
+                "tag": tag,
+                "listen": srv.listen,
+                "listen_port": srv.listen_port,
+                "users": users,
+                "transport": if srv.mieru_transport.is_empty() { "TCP" } else { &srv.mieru_transport },
+                "listen_ports": [if srv.listen_port_range.is_empty() {
+                    format!("{}-{}", srv.listen_port, srv.listen_port.saturating_add(10))
+                } else {
+                    srv.listen_port_range.clone()
+                }]
+            })]
+        }
         "fptn" | "trusttunnel" | "snell" => {
+            let users = build_password_inbound_users(srv, &active_clients, "username");
+            if users.is_empty() {
+                return Vec::new();
+            }
             let mut obj = json!({
                 "type": srv.protocol,
                 "tag": tag,
                 "listen": srv.listen,
                 "listen_port": srv.listen_port,
-                "users": [{
-                    "username": if srv.server_username.is_empty() { &srv.label } else { &srv.server_username },
-                    "password": srv.password
-                }],
+                "users": users,
             });
             if srv.protocol == "trusttunnel" && srv.trusttunnel_quic {
                 obj["quic"] = json!(true);
@@ -723,15 +778,16 @@ pub(crate) fn build_inbound_servers(srv: &InboundServer) -> Vec<Value> {
             vec![obj]
         }
         "masque" => {
+            let users = build_password_inbound_users(srv, &active_clients, "username");
+            if users.is_empty() {
+                return Vec::new();
+            }
             let mut obj = json!({
                 "type": "masque",
                 "tag": tag,
                 "listen": srv.listen,
                 "listen_port": srv.listen_port,
-                "users": [{
-                    "username": if srv.server_username.is_empty() { &srv.label } else { &srv.server_username },
-                    "password": srv.password
-                }],
+                "users": users,
                 "ipv4_pool": [if srv.masque_ipv4_pool.is_empty() { "172.16.0.0/24" } else { &srv.masque_ipv4_pool }],
                 "mtu": srv.masque_mtu.max(1400),
             });
@@ -807,5 +863,85 @@ pub(crate) fn build_inbound_servers(srv: &InboundServer) -> Vec<Value> {
             vec![obj]
         }
         _ => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::build_inbound_servers;
+    use crate::store::{InboundClient, InboundServer};
+    use serde_json::json;
+
+    #[test]
+    fn mieru_inbound_uses_active_clients_and_rejects_empty_passwords() {
+        let empty = InboundServer {
+            id: "mieru_empty".to_string(),
+            enabled: true,
+            protocol: "mieru".to_string(),
+            listen: "127.0.0.1".to_string(),
+            listen_port: 2012,
+            listen_port_range: "2012-2022".to_string(),
+            ..Default::default()
+        };
+        assert!(build_inbound_servers(&empty).is_empty());
+
+        let single = InboundServer {
+            id: "mieru_single".to_string(),
+            enabled: true,
+            protocol: "mieru".to_string(),
+            label: "Mieru Single".to_string(),
+            listen: "127.0.0.1".to_string(),
+            listen_port: 2012,
+            password: "secret-password".to_string(),
+            ..Default::default()
+        };
+        let single_out = build_inbound_servers(&single);
+        assert_eq!(
+            single_out[0]["users"],
+            json!([{ "name": "Mieru Single", "password": "secret-password" }])
+        );
+
+        let multi = InboundServer {
+            id: "mieru_clients".to_string(),
+            enabled: true,
+            protocol: "mieru".to_string(),
+            label: "Mieru Multi".to_string(),
+            listen: "127.0.0.1".to_string(),
+            listen_port: 2024,
+            server_username: "fallback-user".to_string(),
+            password: "fallback-password".to_string(),
+            clients: vec![
+                InboundClient {
+                    id: "c1".to_string(),
+                    name: "alice".to_string(),
+                    enabled: true,
+                    password: "alice-password".to_string(),
+                    ..Default::default()
+                },
+                InboundClient {
+                    id: "c2".to_string(),
+                    name: "bob".to_string(),
+                    enabled: true,
+                    password: String::new(),
+                    ..Default::default()
+                },
+                InboundClient {
+                    id: "c3".to_string(),
+                    name: "disabled".to_string(),
+                    enabled: false,
+                    password: "disabled-password".to_string(),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let multi_out = build_inbound_servers(&multi);
+        assert_eq!(
+            multi_out[0]["users"],
+            json!([
+                { "name": "alice", "password": "alice-password" },
+                { "name": "bob", "password": "fallback-password" }
+            ])
+        );
     }
 }
