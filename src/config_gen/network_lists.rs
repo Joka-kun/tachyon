@@ -1,6 +1,6 @@
 //! Community-list normalization, ruleset token classification and device CIDR resolution.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 pub(crate) fn is_low_ram_device() -> bool {
     #[cfg(target_os = "linux")]
@@ -217,9 +217,24 @@ pub(super) fn resolve_device_targets_with_tables(
     arp_content: &str,
     leases_content: &str,
 ) -> Vec<String> {
-    let has_mac = items.iter().any(|s| crate::store::is_mac_address(s));
-    let mut mac_to_ips: HashMap<String, HashSet<std::net::Ipv4Addr>> = HashMap::new();
-    if has_mac {
+    let mut macs = HashSet::new();
+    let mut out = HashSet::with_capacity(items.len());
+    for raw in items {
+        let tok = raw.trim();
+        if crate::store::is_mac_address(tok) {
+            macs.insert(tok.to_ascii_lowercase());
+        } else if let Some(cidr) = parse_valid_cidr_token(tok) {
+            out.insert(cidr);
+        }
+    }
+
+    if !macs.is_empty() {
+        let is_target_mac = |mac: &str| {
+            macs.contains(mac)
+                || (mac.bytes().any(|b| b.is_ascii_uppercase())
+                    && macs.contains(&mac.to_ascii_lowercase()))
+        };
+        let mut ips = HashSet::new();
         for line in arp_content.lines().skip(1) {
             let mut fields = line.split_whitespace();
             let (Some(ip), Some(_hw_type), Some(flags), Some(mac)) =
@@ -227,14 +242,14 @@ pub(super) fn resolve_device_targets_with_tables(
             else {
                 continue;
             };
-            if flags == "0x0" || !crate::store::is_mac_address(mac) || mac == "00:00:00:00:00:00" {
+            if flags == "0x0" || mac == "00:00:00:00:00:00" {
+                continue;
+            }
+            if !is_target_mac(mac) {
                 continue;
             }
             if let Ok(v4) = ip.parse::<std::net::Ipv4Addr>() {
-                mac_to_ips
-                    .entry(mac.to_ascii_lowercase())
-                    .or_default()
-                    .insert(v4);
+                ips.insert(v4);
             }
         }
         for line in leases_content.lines() {
@@ -244,28 +259,16 @@ pub(super) fn resolve_device_targets_with_tables(
             else {
                 continue;
             };
-            if crate::store::is_mac_address(mac)
-                && let Ok(v4) = ip.parse::<std::net::Ipv4Addr>()
-            {
-                mac_to_ips
-                    .entry(mac.to_ascii_lowercase())
-                    .or_default()
-                    .insert(v4);
+            if !is_target_mac(mac) {
+                continue;
+            }
+            if let Ok(v4) = ip.parse::<std::net::Ipv4Addr>() {
+                ips.insert(v4);
             }
         }
+        out.extend(ips.into_iter().map(|ip| format!("{ip}/32")));
     }
 
-    let mut out = HashSet::with_capacity(items.len());
-    for raw in items {
-        let tok = raw.trim();
-        if crate::store::is_mac_address(tok) {
-            if let Some(ips) = mac_to_ips.get(&tok.to_ascii_lowercase()) {
-                out.extend(ips.iter().map(|ip| format!("{ip}/32")));
-            }
-        } else if let Some(cidr) = parse_valid_cidr_token(tok) {
-            out.insert(cidr);
-        }
-    }
     let mut out: Vec<String> = out.into_iter().collect();
     out.sort();
     out
@@ -284,6 +287,34 @@ pub(super) fn resolve_device_targets_to_cidrs(items: &[String]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn device_targets_collect_only_requested_macs_and_unique_addresses() {
+        let items = [
+            " AA:BB:CC:DD:EE:FF ".to_string(),
+            "aa:bb:cc:dd:ee:ff".to_string(),
+            "11:22:33:44:55:66".to_string(),
+            "192.0.2.2".to_string(),
+            "2001:db8::1".to_string(),
+        ];
+        let arp = concat!(
+            "IP address HW type Flags HW address Mask Device\n",
+            "192.0.2.2 0x1 0x2 aa:bb:cc:dd:ee:ff * br-lan\n",
+            "192.0.2.3 0x1 0x0 aa:bb:cc:dd:ee:ff * br-lan\n",
+            "192.0.2.4 0x1 0x2 00:11:22:33:44:55 * br-lan\n",
+            "192.0.2.2 0x1 0x2 11:22:33:44:55:66 * br-lan\n",
+        );
+        let leases = concat!(
+            "0 AA:BB:CC:DD:EE:FF 192.0.2.5 host *\n",
+            "0 aa:bb:cc:dd:ee:ff 192.0.2.2 host *\n",
+            "0 00:11:22:33:44:55 192.0.2.6 host *\n",
+            "0 aa:bb:cc:dd:ee:ff invalid host *\n",
+        );
+        assert_eq!(
+            resolve_device_targets_with_tables(&items, arp, leases),
+            vec!["192.0.2.2/32", "192.0.2.5/32", "2001:db8::1/128"]
+        );
+    }
 
     #[test]
     fn community_list_name_accepts_only_the_existing_ascii_alphabet() {
