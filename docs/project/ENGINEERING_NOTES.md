@@ -523,10 +523,10 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 
 ## Current qualification state — 2026-12-08
 
-- Integrated source commit: `ea353b76`; exact-source workflow #2953 is queued for the Clippy fix. Workflow #2950 on `aef18b82` failed Clippy on a needless borrow in the second Xray conversion path; fixed in `ea353b76`. Workflow #2952 on pre-fix `4073b0da` is still running and cannot qualify the current source. Workflows #2948/#2949 exposed the stale Amnezia import after Xray extraction; fixed in `aef18b82`. Run #2945 failed rustfmt; both formatting diffs were corrected in `82a8df98`. No canceled or superseded run is counted as a pass.
-- The previous exact-source workflow #2936 on `05c50c97` passed Full/Light tests, Clippy, musl/MIPS checks and ARM package qualification. It does not qualify the Xray module extraction or later source changes.
-- The regex seed-dedup optimization is in `0580cad5`; the repeated-alternation test's negative case was corrected in `1d49825e` (`b` does not match `(?:a|a|a)+b`). Do not claim the newer source is green until #2953 finishes.
-- The section-pool filter UI restoration passed the Frontend CI job in #2939; exact integrated source qualification remains queued in #2953.
+- Exact-source workflow #2955 on `8173837f` is fully green, including ARM64 package qualification, but does not qualify later code.
+- Workflow #2965 on `9e25bcb2` has passed Frontend, ShellCheck/Packager, rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust dependency audit, MIPS32 compatibility and musl cross-compilation. ARMv6/ARMv7 package generation is still running.
+- The latest source commit `fc89cbbb` adds precomputed country-filter configuration and allocation-free protocol-suffix matching. Exact-source workflow #2966 is queued for this source; no pass is claimed until it finishes.
+- Canceled/superseded workflows and green results on older source commits are not counted as qualification for `fc89cbbb`.
 
 ## ARM64 package source identity gate — 2026-12-08
 
@@ -574,4 +574,6 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - JSON boolean parsing and Clash scalar reads also avoid temporary lowercase/owned strings where the caller only reads the value. The owned scalar wrapper remains at call sites that need to construct output; YAML parsing continues to borrow its input and has BOM/CRLF coverage.
 - Outbound deduplication was extracted to `src/config_gen/outbound_dedup.rs`. It appends normalized fields to one pre-sized key buffer, uses incremental `fmt::Write` for numbers, and performs ASCII lowercase while writing rather than allocating intermediate normalized strings. Existing tests cover relay, PQ Reality, Hysteria2, WireGuard, Shadowsocks, exact duplicates, casefolding and empty-host behavior.
 - FPTN token parsing now checks prefixes with borrowed ASCII-insensitive comparisons instead of lowercasing the full URI, and deduplicates decoded hosts with borrowed `(&str, u16)` keys while the decoded JSON remains alive (`463f82f`).
-- These are structural allocation reductions, not measured throughput/RAM percentages. Exact-source CI #2963 on `9e25bcb2` is in progress: Frontend, ShellCheck/Packager, rustfmt and Clippy have passed; unit tests are running and ARM64 qualification has not yet completed. The earlier green #2955 does not qualify this newer source.
+- `FilterCriteria.countries_configured` is computed once for each include/exclude filter; the per-candidate path uses the flag instead of rescanning country lists just to determine whether base criteria are configured. Country matching only scans a configured list when the candidate has a country code. Empty and matching/non-matching country cases have regression coverage.
+- `strip_server_filter_type_suffix` checks a static protocol-suffix list with borrowed `eq_ignore_ascii_case`, removing a temporary lowercase allocation from server-filter name matching.
+- These are structural allocation/complexity reductions, not measured throughput/RAM percentages. Workflow #2965 on `9e25bcb2` has passed Frontend, ShellCheck/Packager, rustfmt, Clippy, unit tests, service-probe, Pure-Rust, MIPS32 and musl checks; ARMv6/ARMv7 package generation is still running. Exact-source workflow #2966 is queued for `fc89cbbb`; the earlier green #2955 does not qualify the newer source.
