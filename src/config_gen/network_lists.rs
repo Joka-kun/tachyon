@@ -1,8 +1,10 @@
 //! Community-list normalization, ruleset token classification and device CIDR resolution.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
+
+pub(super) type IpOnlyRulesetCache = HashMap<String, bool>;
 
 pub(crate) fn is_low_ram_device() -> bool {
     #[cfg(target_os = "linux")]
@@ -99,7 +101,7 @@ pub fn community_service_has_subnet_list(service: &str) -> bool {
         .any(|known| canonical.eq_ignore_ascii_case(known))
 }
 
-fn local_json_ruleset_is_ip_only(path: &str) -> bool {
+fn read_local_json_ruleset_is_ip_only(path: &str) -> bool {
     let Ok(raw) = std::fs::read_to_string(path) else {
         return false;
     };
@@ -132,6 +134,15 @@ fn local_json_ruleset_is_ip_only(path: &str) -> bool {
     has_ip && !has_domain
 }
 
+fn local_json_ruleset_is_ip_only(path: &str, cache: &mut IpOnlyRulesetCache) -> bool {
+    if let Some(&cached) = cache.get(path) {
+        return cached;
+    }
+    let result = read_local_json_ruleset_is_ip_only(path);
+    cache.insert(path.to_string(), result);
+    result
+}
+
 fn is_known_ip_only_community_ruleset_tag(tag: &str) -> bool {
     let Some(service) = tag.strip_prefix("trs-") else {
         return false;
@@ -148,7 +159,11 @@ fn is_known_ip_only_community_ruleset_tag(tag: &str) -> bool {
     .any(|known| service.eq_ignore_ascii_case(known))
 }
 
-pub(super) fn is_ip_only_ruleset_tag(tag: &str, rule_sets: &[Value]) -> bool {
+pub(super) fn is_ip_only_ruleset_tag(
+    tag: &str,
+    rule_sets: &[Value],
+    local_json_cache: &mut IpOnlyRulesetCache,
+) -> bool {
     if tag.starts_with("geoip-")
         || tag.starts_with("trs-geoip_")
         || tag.ends_with("-subnets-ruleset")
@@ -164,7 +179,7 @@ pub(super) fn is_ip_only_ruleset_tag(tag: &str, rule_sets: &[Value]) -> bool {
         && let Some(entry) = entry
         && entry.get("format").and_then(Value::as_str) == Some("source")
         && let Some(path) = entry.get("path").and_then(Value::as_str)
-        && local_json_ruleset_is_ip_only(path)
+        && local_json_ruleset_is_ip_only(path, local_json_cache)
     {
         return true;
     }
@@ -502,11 +517,12 @@ mod tests {
 
     #[test]
     fn ip_only_ruleset_classifier_distinguishes_known_and_mixed_community_lists() {
-        assert!(is_ip_only_ruleset_tag("geoip-nl", &[]));
-        assert!(is_ip_only_ruleset_tag("trs-vps_clouds", &[]));
-        assert!(is_ip_only_ruleset_tag("custom-subnets-ruleset", &[]));
-        assert!(!is_ip_only_ruleset_tag("trs-discord", &[]));
-        assert!(!is_ip_only_ruleset_tag("trs-telegram", &[]));
+        let mut cache = IpOnlyRulesetCache::default();
+        assert!(is_ip_only_ruleset_tag("geoip-nl", &[], &mut cache));
+        assert!(is_ip_only_ruleset_tag("trs-vps_clouds", &[], &mut cache));
+        assert!(is_ip_only_ruleset_tag("custom-subnets-ruleset", &[], &mut cache));
+        assert!(!is_ip_only_ruleset_tag("trs-discord", &[], &mut cache));
+        assert!(!is_ip_only_ruleset_tag("trs-telegram", &[], &mut cache));
     }
 
     #[test]
@@ -527,8 +543,9 @@ mod tests {
             }),
         ];
 
-        assert!(is_ip_only_ruleset_tag("inline-ip", &rulesets));
-        assert!(!is_ip_only_ruleset_tag("inline-mixed", &rulesets));
+        let mut cache = IpOnlyRulesetCache::default();
+        assert!(is_ip_only_ruleset_tag("inline-ip", &rulesets, &mut cache));
+        assert!(!is_ip_only_ruleset_tag("inline-mixed", &rulesets, &mut cache));
     }
 
     #[test]
@@ -545,9 +562,15 @@ mod tests {
             "path": path.to_string_lossy()
         })];
 
-        let is_ip_only = is_ip_only_ruleset_tag("custom-local-ip-only", &rulesets);
+        let mut cache = IpOnlyRulesetCache::default();
+        let is_ip_only = is_ip_only_ruleset_tag("custom-local-ip-only", &rulesets, &mut cache);
+        std::fs::write(&path, r#"{"rules":[{"domain_suffix":["example.com"]}]}"#)
+            .expect("replace local ruleset fixture");
+        let cached_result = is_ip_only_ruleset_tag("custom-local-ip-only", &rulesets, &mut cache);
         let _ = std::fs::remove_file(&path);
         assert!(is_ip_only);
+        assert!(cached_result, "classification is stable within one compilation");
+        assert_eq!(cache.len(), 1, "same source path is read only once");
     }
 
     #[test]

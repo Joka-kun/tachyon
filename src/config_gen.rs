@@ -53,7 +53,8 @@ pub use self::network_lists::{
     resolve_tachyon_list_canonical_name,
 };
 use self::network_lists::{
-    is_ip_only_ruleset_tag, parse_valid_cidr_token, resolve_device_targets_to_cidrs,
+    IpOnlyRulesetCache, is_ip_only_ruleset_tag, parse_valid_cidr_token,
+    resolve_device_targets_to_cidrs,
 };
 use self::outbound_dedup::outbound_dedup_key;
 pub(crate) use self::outbound_dedup::outbound_dedup_key_pub;
@@ -3497,6 +3498,7 @@ fn build_fail_closed_dns_exclusion_subrules(
     cond_map: &HashMap<&str, &TrafficCondition>,
     rule_sets: &mut Vec<Value>,
     seen_rule_sets: &mut HashMap<String, bool>,
+    local_ip_only_ruleset_cache: &mut IpOnlyRulesetCache,
     ipv6_active: bool,
     resolve_dns_server: &str,
     outbounds: &mut [Value],
@@ -3538,6 +3540,7 @@ fn build_fail_closed_dns_exclusion_subrules(
                     &store.settings.github_mirror,
                     rule_sets,
                     seen_rule_sets,
+                    &mut local_ip_only_ruleset_cache,
                     ipv6_active,
                     false,
                     resolve_dns_server,
@@ -3579,6 +3582,7 @@ fn build_fail_closed_dns_exclusion_subrules(
             &store.settings.github_mirror,
             rule_sets,
             seen_rule_sets,
+            &mut local_ip_only_ruleset_cache,
             ipv6_active,
             false,
             resolve_dns_server,
@@ -4754,7 +4758,8 @@ fn is_section_bypass_or_direct(sec: &RoutingSection) -> bool {
     )
 }
 
-fn rule_matches_ip_criteria(rule: &Value, rule_sets: &[Value]) -> bool {
+fn rule_matches_ip_criteria(rule: &Value, rule_sets: &[Value],
+    local_ip_only_ruleset_cache: &mut IpOnlyRulesetCache) -> bool {
     let Some(obj) = rule.as_object() else {
         return false;
     };
@@ -4762,24 +4767,28 @@ fn rule_matches_ip_criteria(rule: &Value, rule_sets: &[Value]) -> bool {
         return true;
     }
     if let Some(rs_val) = obj.get("rule_set") {
-        let is_ip_rule_set = |tag: &str| {
-            is_ip_only_ruleset_tag(tag, rule_sets)
+        let mut is_ip_rule_set = |tag: &str| {
+            is_ip_only_ruleset_tag(tag, rule_sets, local_ip_only_ruleset_cache)
                 || tag
                     .strip_prefix("trs-")
                     .is_some_and(community_service_has_subnet_list)
         };
-        match rs_val {
-            Value::String(tag) if is_ip_rule_set(tag) => return true,
-            Value::Array(tags) if tags.iter().filter_map(Value::as_str).any(is_ip_rule_set) => {
-                return true;
-            }
-            _ => {}
+        let matched = match rs_val {
+            Value::String(tag) => is_ip_rule_set(tag),
+            Value::Array(tags) => tags
+                .iter()
+                .filter_map(Value::as_str)
+                .any(|tag| is_ip_rule_set(tag)),
+            _ => false,
+        };
+        if matched {
+            return true;
         }
     }
     if let Some(subs) = obj.get("rules").and_then(Value::as_array) {
         return subs
             .iter()
-            .any(|sub| rule_matches_ip_criteria(sub, rule_sets));
+            .any(|sub| rule_matches_ip_criteria(sub, rule_sets, local_ip_only_ruleset_cache));
     }
     false
 }
@@ -4789,6 +4798,7 @@ fn maybe_emit_ip_pre_resolve(
     rules: &mut Vec<Value>,
     wrapped: &Value,
     rule_sets: &[Value],
+    local_ip_only_ruleset_cache: &mut IpOnlyRulesetCache,
     fakeip_enabled: bool,
     pre_resolve_ip: bool,
     target_outbound_tag: &str,
@@ -4799,7 +4809,7 @@ fn maybe_emit_ip_pre_resolve(
     if fakeip_enabled
         && wrapped.get("action").and_then(Value::as_str) != Some("resolve")
         && (pre_resolve_ip || (target_outbound_tag == "direct" && has_following_catchall))
-        && rule_matches_ip_criteria(wrapped, rule_sets)
+        && rule_matches_ip_criteria(wrapped, rule_sets, local_ip_only_ruleset_cache)
     {
         let src_scope = extract_rule_source_ip_cidr(wrapped);
         let key = format!(
@@ -4861,6 +4871,8 @@ fn compile_core_config_with_rt_dir(
     let mut rules: Vec<Value> = Vec::new();
     let mut rule_sets: Vec<Value> = Vec::new();
     let mut seen_rule_sets: HashMap<String, bool> = HashMap::new();
+    // Per-compilation cache: file edits become visible on the next config reload.
+    let mut local_ip_only_ruleset_cache = IpOnlyRulesetCache::default();
     let mut seen_outbound_tags: HashMap<String, bool> = HashMap::new();
 
     // 1. Primary router interception inbound (`tproxy` :1602 or `tun` tun0)
@@ -5682,6 +5694,7 @@ fn compile_core_config_with_rt_dir(
                             &cond_map,
                             &mut rule_sets,
                             &mut seen_rule_sets,
+                            &mut local_ip_only_ruleset_cache,
                             ipv6_active,
                             "dns-remote",
                             &mut outbounds,
@@ -6057,6 +6070,7 @@ fn compile_core_config_with_rt_dir(
                             &mut rules,
                             &wrapped,
                             &rule_sets,
+                            &mut local_ip_only_ruleset_cache,
                             store.settings.fakeip_enabled,
                             pre_resolve_ip,
                             &target_outbound_tag,
@@ -6101,6 +6115,7 @@ fn compile_core_config_with_rt_dir(
                     &store.settings.github_mirror,
                     &mut rule_sets,
                     &mut seen_rule_sets,
+                    &mut local_ip_only_ruleset_cache,
                     ipv6_active,
                     false,
                     resolve_dns_server,
@@ -6167,6 +6182,7 @@ fn compile_core_config_with_rt_dir(
                     &store.settings.github_mirror,
                     &mut rule_sets,
                     &mut seen_rule_sets,
+                    &mut local_ip_only_ruleset_cache,
                     ipv6_active,
                     pre_resolve_ip,
                     resolve_dns_server,
@@ -6185,6 +6201,7 @@ fn compile_core_config_with_rt_dir(
                                 &mut rules,
                                 &wrapped,
                                 &rule_sets,
+                                &mut local_ip_only_ruleset_cache,
                                 store.settings.fakeip_enabled,
                                 pre_resolve_ip,
                                 &target_outbound_tag,
@@ -6380,6 +6397,7 @@ fn compile_core_config_with_rt_dir(
                 &store.settings.github_mirror,
                 &mut rule_sets,
                 &mut seen_rule_sets,
+                &mut local_ip_only_ruleset_cache,
                 ipv6_active,
                 pre_resolve_ip,
                 resolve_dns_server,
@@ -6398,6 +6416,7 @@ fn compile_core_config_with_rt_dir(
                             &mut rules,
                             &wrapped,
                             &rule_sets,
+                            &mut local_ip_only_ruleset_cache,
                             store.settings.fakeip_enabled,
                             pre_resolve_ip,
                             &target_outbound_tag,
@@ -6477,6 +6496,7 @@ fn compile_core_config_with_rt_dir(
                 &store.settings.github_mirror,
                 &mut rule_sets,
                 &mut seen_rule_sets,
+                &mut local_ip_only_ruleset_cache,
                 ipv6_active,
                 section_matched_any,
                 &mut per_sec_aaaa_dns_rules,
@@ -7747,6 +7767,7 @@ fn compile_core_config_with_rt_dir(
                         &store.settings.github_mirror,
                         &mut rule_sets,
                         &mut seen_rule_sets,
+                        &mut local_ip_only_ruleset_cache,
                         ipv6_active,
                         false,
                         expand_v4_mapped,
@@ -7766,6 +7787,7 @@ fn compile_core_config_with_rt_dir(
                         &store.settings.github_mirror,
                         &mut rule_sets,
                         &mut seen_rule_sets,
+                        &mut local_ip_only_ruleset_cache,
                         ipv6_active,
                         *section_matched_any,
                         expand_v4_mapped,
@@ -7828,6 +7850,7 @@ fn compile_core_config_with_rt_dir(
                         &store.settings.github_mirror,
                         &mut rule_sets,
                         &mut seen_rule_sets,
+                        &mut local_ip_only_ruleset_cache,
                         ipv6_active,
                         *section_matched_any,
                         expand_v4_mapped,
@@ -8031,6 +8054,7 @@ fn compile_core_config_with_rt_dir(
                     &store.settings.github_mirror,
                     &mut rule_sets,
                     &mut seen_rule_sets,
+                    &mut local_ip_only_ruleset_cache,
                     ipv6_active,
                     true,
                     expand_v4_mapped,
@@ -9072,18 +9096,19 @@ pub fn section_ipv6_supported(sec: &RoutingSection) -> bool {
 fn extract_dns_domain_rule_sets(
     branch: &Map<String, Value>,
     rule_sets: &[Value],
+    local_ip_only_ruleset_cache: &mut IpOnlyRulesetCache,
 ) -> Option<Vec<String>> {
     let val = branch.get("rule_set")?;
     let mut domain_only = Vec::new();
     match val {
         Value::String(tag) => {
-            if !is_ip_only_ruleset_tag(tag, rule_sets) {
+            if !is_ip_only_ruleset_tag(tag, rule_sets, local_ip_only_ruleset_cache) {
                 domain_only.push(tag.clone());
             }
         }
         Value::Array(tags) => {
             for tag in tags.iter().filter_map(Value::as_str) {
-                if !is_ip_only_ruleset_tag(tag, rule_sets) {
+                if !is_ip_only_ruleset_tag(tag, rule_sets, local_ip_only_ruleset_cache) {
                     domain_only.push(tag.to_string());
                 }
             }
@@ -9101,6 +9126,7 @@ fn collect_condition_aaaa_dns_rules(
     github_mirror: &str,
     rule_sets: &mut Vec<Value>,
     seen_rule_sets: &mut HashMap<String, bool>,
+    local_ip_only_ruleset_cache: &mut IpOnlyRulesetCache,
     enable_ipv6: bool,
     inject_ru_domains: bool,
     depth: usize,
@@ -9121,6 +9147,7 @@ fn collect_condition_aaaa_dns_rules(
                     github_mirror,
                     rule_sets,
                     seen_rule_sets,
+                    &mut local_ip_only_ruleset_cache,
                     enable_ipv6,
                     inject_ru_domains,
                     depth + 1,
@@ -9215,7 +9242,11 @@ fn collect_condition_aaaa_dns_rules(
                 r.insert(k.to_string(), v.clone());
             }
         }
-        if let Some(rs) = extract_dns_domain_rule_sets(branch, rule_sets) {
+        if let Some(rs) = extract_dns_domain_rule_sets(
+            branch,
+            rule_sets,
+            local_ip_only_ruleset_cache,
+        ) {
             r.insert("rule_set".into(), json!(rs));
         }
         if r.is_empty() {
@@ -9280,6 +9311,7 @@ fn collect_section_aaaa_noerror_dns_rules(
     github_mirror: &str,
     rule_sets: &mut Vec<Value>,
     seen_rule_sets: &mut HashMap<String, bool>,
+    local_ip_only_ruleset_cache: &mut IpOnlyRulesetCache,
     enable_ipv6: bool,
     _section_matched_any: bool,
     out: &mut Vec<Value>,
@@ -9309,6 +9341,7 @@ fn collect_section_aaaa_noerror_dns_rules(
                 github_mirror,
                 rule_sets,
                 seen_rule_sets,
+                &mut local_ip_only_ruleset_cache,
                 enable_ipv6,
                 inject_ru_domains,
                 0,
@@ -9364,6 +9397,7 @@ fn collect_section_aaaa_noerror_dns_rules(
             github_mirror,
             rule_sets,
             seen_rule_sets,
+            &mut local_ip_only_ruleset_cache,
             enable_ipv6,
             inject_ru_domains,
             0,
@@ -10257,6 +10291,7 @@ fn collect_custom_dns_section_rules(
     github_mirror: &str,
     rule_sets: &mut Vec<Value>,
     seen_rule_sets: &mut HashMap<String, bool>,
+    local_ip_only_ruleset_cache: &mut IpOnlyRulesetCache,
     enable_ipv6: bool,
     _section_matched_any: bool,
     expand_v4_mapped: bool,
@@ -10270,6 +10305,7 @@ fn collect_custom_dns_section_rules(
         github_mirror,
         rule_sets,
         seen_rule_sets,
+        &mut local_ip_only_ruleset_cache,
         enable_ipv6,
         true,
         &mut tmp,
@@ -13818,6 +13854,7 @@ fn build_condition_rules(
     github_mirror: &str,
     rule_sets: &mut Vec<Value>,
     seen_rule_sets: &mut HashMap<String, bool>,
+    local_ip_only_ruleset_cache: &mut IpOnlyRulesetCache,
     enable_ipv6: bool,
     pre_resolve_ip: bool,
     resolve_dns_server: &str,
@@ -13885,7 +13922,11 @@ fn build_condition_rules(
 
     let mut out_rules = Vec::new();
     for branch in parts.branches {
-        let dns_rule_sets = extract_dns_domain_rule_sets(&branch, rule_sets);
+        let dns_rule_sets = extract_dns_domain_rule_sets(
+            &branch,
+            rule_sets,
+            local_ip_only_ruleset_cache,
+        );
         if pre_resolve_ip
             && (branch.contains_key("domain_suffix")
                 || branch.contains_key("domain")
@@ -17984,6 +18025,7 @@ config timeserver 'ntp'
             "",
             &mut rule_sets,
             &mut seen_rs,
+            &mut local_ip_only_ruleset_cache,
             false,
             false,
             "dns-remote",
@@ -24543,6 +24585,7 @@ proxies:
             "",
             &mut rule_sets,
             &mut seen,
+            &mut local_ip_only_ruleset_cache,
             false,
             false,
             0,
