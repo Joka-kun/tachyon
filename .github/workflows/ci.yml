@@ -288,7 +288,7 @@ jobs:
             # land while CI is running. Permit only docs and generated frontend paths.
             git merge-base --is-ancestor "$GITHUB_SHA" "$EXPECTED_SOURCE_SHA"
             unexpected_paths="$(git diff --name-only "$GITHUB_SHA" "$EXPECTED_SOURCE_SHA" \
-              | grep -Ev '^(docs/|fe-app-tachyon/locales/tachyon\.(pot|ru\.po)$|fe-app-tachyon/src/contracts/generated/|luci-app-tachyon/htdocs/luci-static/resources/view/tachyon/)' || true)"
+              | grep -Ev '^(docs/|fe-app-tachyon/locales/tachyon\.(pot|ru\.po)$|fe-app-tachyon/src/contracts/generated/|luci-app-tachyon/htdocs/luci-static/resources/view/tachyon/|luci-app-tachyon-light/htdocs/luci-static/resources/view/tachyon/)' || true)"
             if [[ -n "$unexpected_paths" ]]; then
               echo "Package source includes changes beyond the tested source and generated frontend assets:" >&2
               printf '%s\n' "$unexpected_paths" >&2
