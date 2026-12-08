@@ -622,3 +622,12 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - Keep `ServerFilterSpec` as the compiler-facing data structure in the parent module. Its parsing and rule-presence methods are implemented beside the evaluator; the parent continues resolving section/balancer inputs and consumes the module's evaluator. This avoids a new module and preserves existing call sites.
 - The change is an architecture-only extraction, not a runtime optimization claim. Static inventory across the two affected files remained at 200 `#[test]` attributes with identical test function names.
 - Commit: `15b6d779`. CI #2984 failed only formatting; all reported rustfmt corrections are in `da31b249`. Exact-source CI #2985 is in progress; ShellCheck/Packager passed, Frontend was running, and Rust/ARM64 qualification had not completed at the last observation.
+
+
+## Upstream compatibility checkpoint — 2026-12-08
+
+- Upstream main is at `c8ea3753` (commit message: `2.0.2-beta.4`); latest published release API entry is `v2.0.2-beta.3`. Fork `product` compares as 1,288 commits ahead / 118 behind with merge base `0d3109340aad4ccbbce6602b6c9bac3f1a555e13`. Do not interpret ancestry counts as feature parity or merge the upstream branch wholesale.
+- The beta.4 delta includes KCP/mKCP and QUIC, Shadowsocks SIP003 plugin options, Hysteria2 URI parameters, AI Doctor endpoint/async handling, LuCI behavior, offline device host hints, uplink-route cache/reconciliation and init hardening. Existing fork code already parses Shadowsocks `plugin` and `plugin_opts` in `src/config_gen/proxy_uri.rs`, and already supports QUIC.
+- KCP/mKCP is excluded while Tachyon Core remains unchanged: the current upstream Core tree has `tests/golden/invalid/unknown-transport-type.json` containing `transport.type = "mkcp"`. Do not expose a transport in the fork's parser/UI that the pinned Core rejects. Revisit only if the original Core adds validated support without requiring a forked Core.
+- `src/uplink_route_cache.rs` is absent from the fork. The upstream addition is a separate stateful feature with watchdog integration; do not add it without a demonstrated WAN-failover requirement and a testable lifecycle/rollback contract.
+- The source-module extraction is behavior-preserving and architectural only. CI #2985 reached Clippy after rustfmt passed but stopped on two stale imports; `0b6b3984` removes them. Exact-source CI #2986 is the qualification gate; no runtime percentage or router deployment is claimed.
