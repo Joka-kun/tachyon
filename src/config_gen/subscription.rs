@@ -563,8 +563,8 @@ fn build_clash_tls(
 }
 
 fn build_clash_transport(fields: &HashMap<String, Vec<String>>) -> Option<Value> {
-    let net = clash_first_scalar(fields, &["network", "transport"]);
-    match net.as_str() {
+    let net = clash_first_scalar_ref(fields, &["network", "transport"]);
+    match net {
         n if n.eq_ignore_ascii_case("ws") => {
             let path = {
                 let p = clash_first_scalar(fields, &["ws-opts.path", "path"]);
@@ -687,12 +687,12 @@ fn normalize_clash_proxy(
     fields: &HashMap<String, Vec<String>>,
     idx: usize,
 ) -> Option<ParsedProxyNode> {
-    let ptype = clash_first_scalar(fields, &["type"]).to_ascii_lowercase();
+    let ptype = clash_first_scalar_ref(fields, &["type"]).to_ascii_lowercase();
     if ptype == "mieru" {
         return normalize_clash_mieru_proxy(fields);
     }
     let host = clash_first_scalar(fields, &["server", "host"]);
-    let port = clash_first_scalar(fields, &["port", "server_port"])
+    let port = clash_first_scalar_ref(fields, &["port", "server_port"])
         .parse::<u16>()
         .ok()
         .filter(|&p| p >= 1)?;
@@ -751,7 +751,7 @@ fn normalize_clash_proxy(
                 "security".into(),
                 json!(if cipher.is_empty() { "auto" } else { &cipher }),
             );
-            if let Some(aid) = clash_first_scalar(fields, &["alterid", "alter_id"])
+            if let Some(aid) = clash_first_scalar_ref(fields, &["alterid", "alter_id"])
                 .parse::<u64>()
                 .ok()
                 .filter(|&a| a > 0)
@@ -899,7 +899,7 @@ fn normalize_clash_proxy(
                 addrs.push("10.0.0.2/32".to_string());
             }
             obj.insert("local_address".into(), json!(addrs));
-            if let Some(mtu) = clash_first_scalar(fields, &["mtu"])
+            if let Some(mtu) = clash_first_scalar_ref(fields, &["mtu"])
                 .parse::<u16>()
                 .ok()
                 .filter(|&m| m >= 576)
@@ -972,13 +972,13 @@ fn normalize_clash_proxy(
             if !obfs.is_empty() && obfs != "none" {
                 obj.insert("obfs".into(), json!(obfs));
             }
-            let up = clash_first_scalar(fields, &["up", "up-mbps", "up_mbps"])
+            let up = clash_first_scalar_ref(fields, &["up", "up-mbps", "up_mbps"])
                 .trim_end_matches(|c: char| !c.is_ascii_digit())
                 .parse::<u64>()
                 .ok()
                 .filter(|&n| n > 0)
                 .unwrap_or(100);
-            let down = clash_first_scalar(fields, &["down", "down-mbps", "down_mbps"])
+            let down = clash_first_scalar_ref(fields, &["down", "down-mbps", "down_mbps"])
                 .trim_end_matches(|c: char| !c.is_ascii_digit())
                 .parse::<u64>()
                 .ok()
@@ -996,7 +996,7 @@ fn normalize_clash_proxy(
             if psk.is_empty() {
                 return None;
             }
-            let raw_version = clash_first_scalar(fields, &["version"]);
+            let raw_version = clash_first_scalar_ref(fields, &["version"]);
             let version = if raw_version.is_empty() {
                 5
             } else {
@@ -1123,7 +1123,7 @@ fn normalize_clash_proxy(
             if pw.is_empty() {
                 return None;
             }
-            let ver = clash_first_scalar(fields, &["version"])
+            let ver = clash_first_scalar_ref(fields, &["version"])
                 .parse::<u64>()
                 .ok()
                 .unwrap_or(3);
@@ -1138,30 +1138,6 @@ fn normalize_clash_proxy(
                 obj.insert("tls".into(), tls);
             }
             ("shadowtls".to_string(), Value::Object(obj))
-        }
-        "mieru" => {
-            let username = clash_first_scalar(fields, &["username", "user"]);
-            let password = clash_first_scalar(fields, &["password", "pass"]);
-            if username.is_empty() || password.is_empty() {
-                return None;
-            }
-            let tr = clash_first_scalar(fields, &["transport"]);
-            let mut obj = Map::new();
-            obj.insert("type".into(), json!("mieru"));
-            obj.insert("tag".into(), json!(tag));
-            obj.insert("server".into(), json!(host));
-            obj.insert("server_port".into(), json!(port));
-            obj.insert("username".into(), json!(username));
-            obj.insert("password".into(), json!(password));
-            obj.insert(
-                "transport".into(),
-                json!(if tr.is_empty() { "TCP" } else { tr.as_str() }),
-            );
-            let mux = clash_first_scalar(fields, &["multiplexing"]);
-            if !mux.is_empty() {
-                obj.insert("multiplexing".into(), json!(mux));
-            }
-            ("mieru".to_string(), Value::Object(obj))
         }
         "tg" | "mtproto" | "telegram" => {
             let secret = clash_first_scalar(fields, &["secret"]);
