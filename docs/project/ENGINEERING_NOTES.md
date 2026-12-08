@@ -637,8 +637,8 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 
 - CI #2987 on `68303cbe` passed all four jobs: Frontend, ShellCheck/Packager, Rust Check/Test/Pure-Rust Audit, and Product ARM64 package qualification. This qualifies the server-filter module extraction and preceding source changes at that exact commit.
 - Commit `cfdce218` removes the per-tag `.to_ascii_uppercase()` after country detection. `detect_country_code` returns uppercase ISO codes on every branch (country aliases, standalone ISO tokens, and flag extraction); the downstream matcher uses `eq_ignore_ascii_case`. The lowercase `nl` regression case verifies case-insensitive matching. No output semantics change is intended; no numeric performance claim is made.
-- Exact-source CI #2988 on `cfdce218` is in progress. At the last observation ShellCheck/Packager passed, Frontend was running, and Rust/ARM64 jobs had not yet completed.
-- Next candidate: `resolve_device_targets_to_cidrs` currently pre-scans the target list with `parse_mac_address` to decide whether to read ARP/DHCP tables, then calls `resolve_device_targets_with_tables`, which parses MAC/CIDR targets again. This duplicates parsing on both MAC and non-MAC paths and the wrapper has 12 call sites in `config_gen.rs`. Refactor to produce the parsed MAC and CIDR sets once, then conditionally load tables and resolve matches. Preserve validation parity with `store::is_mac_address`, rejection of all-zero ARP MACs, incomplete-ARP behavior, unique IPs and sorted CIDRs. Add regression tests and verify exact-source Full/Light/ARM64 CI.
+- Exact-source CI #2988 on `cfdce218` has passed Frontend, ShellCheck/Packager, Rust formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust/MIPS checks, musl cross-compilation and the ARMv6/ARMv7 package build. The separate Product ARM64 package qualification is still running; #2988 is an older source than current HEAD.
+- Implemented in `021221c8`: `resolve_device_targets_to_cidrs` now parses configured MAC/CIDR targets once into `ParsedDeviceTargets`, uses the parsed MAC set to decide whether to read ARP/DHCP, and resolves without rescanning the original input. Regression tests cover normalization, deduplication, requested-MAC matching, invalid records and sorted unique CIDRs. Exact-source qualification is included in #2994.
 - The tree audit at `cfdce218` found 660 tracked blobs, no duplicate blob groups and no obvious temporary/backup/build-cache paths by name scan. No file removal is justified; deletion requires proof across source, generated assets, scripts, packaging, CI, tests and downstream consumers.
 - Do not modify Tachyon Core, deploy to the router, add alternative proxy engines, create branches or open PRs. No runtime percentage is claimed without comparable same-device measurements.
 
@@ -663,7 +663,7 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 
 - Commit `ba86f7f6` attempted to replace `ParsedDeviceTargets` with tuple-based helpers but left the original `parse_device_targets` definition in place, producing duplicate function definitions. Static review caught this before qualification.
 - Commit `19a50c6f` reverts the attempt. The branch retains the existing single-pass parser and resolver from `021221c8`; there is no duplicate definition in the current tree.
-- CI #2991 was cancelled; exact-source CI #2992 on `19a50c6f` is pending behind #2988. No runtime or packaging qualification is claimed for the latest source yet.
+- CI #2991, #2992 and #2993 were cancelled by later pushes; exact-source CI #2994 on `3ea088cc` is pending behind #2988. No runtime or packaging qualification is claimed for the latest source yet.
 
 
 ## Upstream beta.5 memory fallback compatibility review — 2026-12-08
