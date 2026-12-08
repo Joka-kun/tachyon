@@ -11038,7 +11038,10 @@ fn candidate_matches_criteria(
     let base_configured = !criteria.prefixes.is_empty()
         || !criteria.outbounds_filter.is_empty()
         || criteria.regex_configured
-        || criteria.countries.iter().any(|country| !country.trim().is_empty());
+        || criteria
+            .countries
+            .iter()
+            .any(|country| !country.trim().is_empty());
     let base_matches = prefix_matched || name_matched || country_matched;
 
     if !criteria.proxy_params_enabled {
