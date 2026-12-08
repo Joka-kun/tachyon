@@ -10511,6 +10511,7 @@ struct FilterCriteria<'a> {
     regexes: &'a mut [crate::simple_regex::ReusableRegex],
     regex_configured: bool,
     countries: &'a [String],
+    countries_configured: bool,
     proxy_params_enabled: bool,
     proxy_operator_or: bool,
     protocols: &'a [String],
@@ -10857,6 +10858,7 @@ fn candidate_matches_criteria(
             .iter_mut()
             .any(|regex| regex.is_match(tag) || regex.is_match(display_name));
     let country_matched = !country_upper.is_empty()
+        && criteria.countries_configured
         && criteria
             .countries
             .iter()
@@ -10864,10 +10866,7 @@ fn candidate_matches_criteria(
     let base_configured = !criteria.prefixes.is_empty()
         || !criteria.outbounds_filter.is_empty()
         || criteria.regex_configured
-        || criteria
-            .countries
-            .iter()
-            .any(|country| !country.trim().is_empty());
+        || criteria.countries_configured;
     let base_matches = prefix_matched || name_matched || country_matched;
 
     if !criteria.proxy_params_enabled {
@@ -10944,11 +10943,16 @@ fn apply_server_filter_spec<O: std::borrow::Borrow<Value>>(
         }
     }
 
-    let has_country_filter = spec
+    let include_countries_configured = spec
         .include_countries
         .iter()
-        .chain(spec.exclude_countries.iter())
         .any(|country| !country.trim().is_empty());
+    let exclude_countries_configured = spec
+        .exclude_countries
+        .iter()
+        .any(|country| !country.trim().is_empty());
+    let has_country_filter =
+        include_countries_configured || exclude_countries_configured;
 
     let compile_regexes = |patterns: &[String]| {
         patterns
@@ -10970,6 +10974,7 @@ fn apply_server_filter_spec<O: std::borrow::Borrow<Value>>(
             .iter()
             .any(|pattern| !pattern.trim().is_empty()),
         countries: &spec.include_countries,
+        countries_configured: include_countries_configured,
         proxy_params_enabled: spec.include_proxy_parameters,
         proxy_operator_or: false,
         protocols: &spec.include_protocols,
@@ -10986,6 +10991,7 @@ fn apply_server_filter_spec<O: std::borrow::Borrow<Value>>(
             .iter()
             .any(|pattern| !pattern.trim().is_empty()),
         countries: &spec.exclude_countries,
+        countries_configured: exclude_countries_configured,
         proxy_params_enabled: spec.exclude_proxy_parameters,
         proxy_operator_or: true,
         protocols: &spec.exclude_protocols,
@@ -29059,5 +29065,62 @@ mod awg_version_gating_tests {
                 "v2.0 share URI must not emit {forbidden}"
             );
         }
+    }
+}
+
+
+#[cfg(test)]
+mod filter_country_criteria_tests {
+    use super::*;
+
+    #[test]
+    fn empty_country_entries_do_not_enable_proxy_parameter_base_filter() {
+        let countries = vec!["  ".to_string()];
+        let mut regexes = Vec::new();
+        let mut criteria = FilterCriteria {
+            prefixes: &[],
+            outbounds_filter: &[],
+            regexes: &mut regexes,
+            regex_configured: false,
+            countries: &countries,
+            countries_configured: false,
+            proxy_params_enabled: true,
+            proxy_operator_or: false,
+            protocols: &[],
+            transports: &[],
+            securities: &[],
+            ports: &[],
+        };
+
+        assert!(candidate_matches_criteria(
+            "node", "node", "", &[], &[], None, &mut criteria
+        ));
+    }
+
+    #[test]
+    fn configured_country_filter_requires_a_country_match() {
+        let countries = vec!["NL".to_string()];
+        let mut regexes = Vec::new();
+        let mut criteria = FilterCriteria {
+            prefixes: &[],
+            outbounds_filter: &[],
+            regexes: &mut regexes,
+            regex_configured: false,
+            countries: &countries,
+            countries_configured: true,
+            proxy_params_enabled: true,
+            proxy_operator_or: false,
+            protocols: &[],
+            transports: &[],
+            securities: &[],
+            ports: &[],
+        };
+
+        assert!(!candidate_matches_criteria(
+            "node", "node", "DE", &[], &[], None, &mut criteria
+        ));
+        assert!(candidate_matches_criteria(
+            "node", "node", "NL", &[], &[], None, &mut criteria
+        ));
     }
 }

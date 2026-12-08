@@ -512,6 +512,39 @@ pub fn strip_dynamic_server_telemetry(name: &str) -> String {
     }
 }
 
+const SERVER_FILTER_PROTOCOL_SUFFIXES: &[&str] = &[
+    "vless",
+    "vmess",
+    "trojan",
+    "ss",
+    "shadowsocks",
+    "hy2",
+    "hysteria2",
+    "hysteria",
+    "tuic",
+    "wg",
+    "wireguard",
+    "awg",
+    "warp",
+    "anytls",
+    "naive",
+    "mieru",
+    "snell",
+    "sudoku",
+    "masque",
+    "trusttunnel",
+    "tewfai",
+    "shadowtls",
+    "openconnect",
+    "openvpn",
+    "fptn",
+    "tor",
+    "tailscale",
+    "socks",
+    "http",
+    "ssh",
+];
+
 fn strip_server_filter_type_suffix(raw: &str) -> &str {
     let trimmed = raw.trim();
     for (open, close) in [('(', ')'), ('[', ']')] {
@@ -519,39 +552,9 @@ fn strip_server_filter_type_suffix(raw: &str) -> &str {
             && let Some(idx) = after.rfind(open)
         {
             let suffix = after[idx + 1..].trim();
-            let looks_like_proto = matches!(
-                suffix.to_ascii_lowercase().as_str(),
-                "vless"
-                    | "vmess"
-                    | "trojan"
-                    | "ss"
-                    | "shadowsocks"
-                    | "hy2"
-                    | "hysteria2"
-                    | "hysteria"
-                    | "tuic"
-                    | "wg"
-                    | "wireguard"
-                    | "awg"
-                    | "warp"
-                    | "anytls"
-                    | "naive"
-                    | "mieru"
-                    | "snell"
-                    | "sudoku"
-                    | "masque"
-                    | "trusttunnel"
-                    | "tewfai"
-                    | "shadowtls"
-                    | "openconnect"
-                    | "openvpn"
-                    | "fptn"
-                    | "tor"
-                    | "tailscale"
-                    | "socks"
-                    | "http"
-                    | "ssh"
-            );
+            let looks_like_proto = SERVER_FILTER_PROTOCOL_SUFFIXES
+                .iter()
+                .any(|known| suffix.eq_ignore_ascii_case(known));
             if looks_like_proto {
                 return after[..idx].trim();
             }
