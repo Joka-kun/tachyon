@@ -9,9 +9,10 @@ use serde_json::{Map, Value, json};
 use crate::deflate::{inflate_zlib_bounded, looks_like_zlib_or_qt};
 use crate::store::ParsedProxyNode;
 
+use super::xray::normalize_xray_json_configs;
 use super::{
     decode_b64_flex, detect_country_code, format_uri_host_only, normalize_singbox_json_outbounds,
-    normalize_xray_json_configs, split_host_port, strip_ipv6_brackets, url_decode,
+    split_host_port, strip_ipv6_brackets, url_decode,
 };
 
 pub(super) const AMNEZIA_VPN_MAX_PAYLOAD_BYTES: usize = 65536;
