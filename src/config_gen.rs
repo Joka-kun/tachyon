@@ -56,9 +56,7 @@ use self::network_lists::{parse_valid_cidr_token, resolve_device_targets_to_cidr
 use self::outbound_dedup::outbound_dedup_key;
 pub(crate) use self::outbound_dedup::outbound_dedup_key_pub;
 pub(crate) use self::server_filter::subscription_keyword_passes;
-use self::server_filter::{
-    CompiledSourceFilter, apply_server_filter_spec, push_unique_trimmed,
-};
+use self::server_filter::{CompiledSourceFilter, apply_server_filter_spec, push_unique_trimmed};
 #[cfg(test)]
 use self::server_filter::{
     is_dynamic_telemetry_segment, matches_iso_or_eu_telemetry_date, passes_source_filters,
