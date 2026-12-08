@@ -1224,7 +1224,7 @@ fn display_name_for_filter<'a>(
 fn candidate_matches_criteria(
     tag: &str,
     display_name: &str,
-    country_upper: &str,
+    country_code: &str,
     tag_srcs: &[&OutboundSource],
     known_prefixes: &[String],
     ob_meta: Option<&OutboundFilterMeta>,
@@ -1244,12 +1244,12 @@ fn candidate_matches_criteria(
             .regexes
             .iter_mut()
             .any(|regex| regex.is_match(tag) || regex.is_match(display_name));
-    let country_matched = !country_upper.is_empty()
+    let country_matched = !country_code.is_empty()
         && criteria.countries_configured
         && criteria
             .countries
             .iter()
-            .any(|country| country.trim().eq_ignore_ascii_case(country_upper));
+            .any(|country| country.trim().eq_ignore_ascii_case(country_code));
     let base_configured = !criteria.prefixes.is_empty()
         || !criteria.outbounds_filter.is_empty()
         || criteria.regex_configured
@@ -1474,15 +1474,14 @@ pub(super) fn apply_server_filter_spec<O: std::borrow::Borrow<Value>>(
             } else {
                 tag.as_str()
             };
-            let cc = if !needs_country {
+            let country_code = if !needs_country {
                 String::new()
             } else if use_flag_only {
                 extract_flag_emoji_country_code(display_name)
                     .if_empty_then(|| extract_flag_emoji_country_code(tag))
             } else {
                 detect_country_code(tag)
-            }
-            .to_ascii_uppercase();
+            };
             let ob_meta = outbound_meta
                 .as_ref()
                 .and_then(|meta| meta.get(tag.as_str()));
@@ -1491,7 +1490,7 @@ pub(super) fn apply_server_filter_spec<O: std::borrow::Borrow<Value>>(
                 || candidate_matches_criteria(
                     tag,
                     display_name,
-                    &cc,
+                    &country_code,
                     tag_srcs,
                     &known_prefixes,
                     ob_meta,
@@ -1501,7 +1500,7 @@ pub(super) fn apply_server_filter_spec<O: std::borrow::Borrow<Value>>(
                 && candidate_matches_criteria(
                     tag,
                     display_name,
-                    &cc,
+                    &country_code,
                     tag_srcs,
                     &known_prefixes,
                     ob_meta,
@@ -1633,6 +1632,15 @@ mod filter_country_criteria_tests {
             "node",
             "node",
             "NL",
+            &[],
+            &[],
+            None,
+            &mut criteria
+        ));
+        assert!(candidate_matches_criteria(
+            "node",
+            "node",
+            "nl",
             &[],
             &[],
             None,
