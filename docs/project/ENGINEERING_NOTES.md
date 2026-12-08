@@ -739,3 +739,20 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - CI #3007 on 354599c2 failed only cargo fmt --all --check: rustfmt compacted the array iterator chain in the IP-only matcher closure.
 - Applied that exact one-line formatting change in 3c10f75e; no runtime behavior changed.
 - Current exact-source CI #3008 validates 3c10f75e. ShellCheck/Packager passed; Frontend is running; Rust and Product ARM64 jobs are pending. Keep qualification open until every job passes.
+
+
+## Upstream beta.6 inbound and subscription behavior — 2026-12-08
+
+- Upstream commit `8bb476cc` was reviewed selectively; the fork package version remains `2.0.0` and no upstream release was bulk-merged.
+- `build_password_inbound_users` is shared by Mieru, FPTN, TrustTunnel, Snell and MASQUE. It borrows the active-client snapshot, preserves client order, uses a client password when present, falls back to the server password when a client password is blank, and emits no user without a usable password. The caller omits the inbound if no usable users remain.
+- Mieru emits `name`; FPTN/TrustTunnel/Snell/MASQUE emit `username`. The builder derives a stable fallback name from server username, label, then id. It does not duplicate active-client filtering or change the original Core schema.
+- Studio quick-create now fills missing credentials for server templates only. Existing explicit values are preserved. Password and UUID generation prefer Web Crypto APIs; fallback behavior is used only when those APIs are unavailable. The regular server editor already had protocol defaults.
+- `CoreManager::resolve_subscription_user_agent` selects the normalized manual value when auto mode is off and the previously preferred User-Agent when auto mode is on. Empty auto preference returns `None`, leaving the original Core default intact.
+- Regression tests cover empty-password rejection, single-user fallback, multiple active users, disabled-client exclusion, preferred-UA reuse and Studio-created Mieru credentials.
+- Exact-source CI #3009 targets `22b26418`; it is in progress. Do not call this source qualified until all Rust, frontend, packaging and cross-target checks pass. No runtime performance percentage is claimed.
+
+## CI concurrency contract correction — 2026-12-08
+
+- The intended contract in this file was not reflected in `.github/workflows/ci.yml`: the previous expression cancelled active product runs on every push. This caused #3008 to be cancelled when #3009 started.
+- Product pushes now preserve the active run; pull-request runs may still cancel stale runs. A newer pending product run replaces only an older pending run in the same concurrency group.
+- Verify the corrected behavior with the current #3009 run and the workflow run created by this correction.

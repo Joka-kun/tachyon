@@ -16,8 +16,8 @@ permissions:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  # Keep only the newest product-branch validation; stale push builds do not qualify current HEAD.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/product' }}
+  # Preserve active product qualification; newer pushes wait for the current run.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   rust:
