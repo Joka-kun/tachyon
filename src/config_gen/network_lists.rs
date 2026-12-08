@@ -326,7 +326,10 @@ mod tests {
                 resolve_tachyon_list_canonical_name(alias, false),
                 "ru_blocked_all"
             );
-            assert_eq!(resolve_tachyon_list_canonical_name(alias, true), "ru_blocked");
+            assert_eq!(
+                resolve_tachyon_list_canonical_name(alias, true),
+                "ru_blocked"
+            );
         }
     }
 }
