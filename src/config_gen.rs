@@ -11716,6 +11716,24 @@ fn build_outbound_group_map(
     build_outbound_group_map_with_outbounds(groups, sources, source_tag_map, &([] as [Value; 0]))
 }
 
+fn apply_server_filter_spec_owned<O: std::borrow::Borrow<Value>>(
+    tags: Vec<String>,
+    spec: &ServerFilterSpec,
+    sources: &[OutboundSource],
+    source_tag_map: &HashMap<String, Vec<String>>,
+    outbounds: &[O],
+) -> Vec<String> {
+    let mode = spec.filter_mode.trim();
+    if mode.eq_ignore_ascii_case("disabled")
+        || mode.eq_ignore_ascii_case("all")
+        || !spec.has_any_rule()
+    {
+        return tags;
+    }
+
+    apply_server_filter_spec(&tags, spec, sources, source_tag_map, outbounds)
+}
+
 fn build_outbound_group_map_with_outbounds<O: std::borrow::Borrow<Value>>(
     groups: &[OutboundGroup],
     sources: &[OutboundSource],
@@ -11724,30 +11742,36 @@ fn build_outbound_group_map_with_outbounds<O: std::borrow::Borrow<Value>>(
 ) -> HashMap<String, Vec<String>> {
     let mut map = HashMap::new();
     for grp in groups.iter().filter(|g| g.enabled) {
-        let mut refs = Vec::new();
-        for r in grp
+        let mut refs: Vec<&str> = Vec::with_capacity(
+            grp.primary_refs.len() + grp.backup_refs.len() + grp.source_refs.len(),
+        );
+        for source_id in grp
             .primary_refs
             .iter()
             .chain(grp.backup_refs.iter())
             .chain(grp.source_refs.iter())
         {
-            if !refs.contains(r) {
-                refs.push(r.clone());
+            let source_id = source_id.as_str();
+            if !refs.contains(&source_id) {
+                refs.push(source_id);
             }
         }
         if refs.is_empty() {
-            refs = sources
-                .iter()
-                .filter(|s| s.enabled)
-                .map(|s| s.id.clone())
-                .collect();
+            refs.extend(
+                sources
+                    .iter()
+                    .filter(|source| source.enabled)
+                    .map(|source| source.id.as_str()),
+            );
         }
+
+        let mut seen_tags = HashSet::new();
         let mut tags = Vec::new();
-        for sref in &refs {
-            if let Some(stags) = source_tag_map.get(sref) {
-                for t in stags {
-                    if !tags.contains(t) {
-                        tags.push(t.clone());
+        for source_id in refs {
+            if let Some(source_tags) = source_tag_map.get(source_id) {
+                for tag in source_tags {
+                    if seen_tags.insert(tag.as_str()) {
+                        tags.push(tag.clone());
                     }
                 }
             }
@@ -11803,7 +11827,8 @@ fn build_outbound_group_map_with_outbounds<O: std::borrow::Borrow<Value>>(
             exclude_securities: grp.exclude_security_types.clone(),
             exclude_ports: grp.exclude_ports.clone(),
         };
-        tags = apply_server_filter_spec(&tags, &spec, sources, source_tag_map, outbounds);
+        let tags =
+            apply_server_filter_spec_owned(tags, &spec, sources, source_tag_map, outbounds);
         map.insert(grp.id.clone(), tags);
     }
     map
@@ -11814,6 +11839,71 @@ fn build_outbound_group_map_with_outbounds<O: std::borrow::Borrow<Value>>(
 /// `sec.outbound_group_ref(s)`, or nested `sec.section_refs`, while `sec.balancer_refs` provides
 /// the selection policy across all 14 balancer modes.
 #[allow(clippy::too_many_arguments)]
+#[cfg(test)]
+mod outbound_group_map_tests {
+    use super::*;
+
+    #[test]
+    fn group_map_deduplicates_borrowed_refs_and_tags_preserving_order_and_fallback() {
+        let sources = vec![
+            OutboundSource {
+                id: "source-a".into(),
+                enabled: true,
+                ..Default::default()
+            },
+            OutboundSource {
+                id: "source-b".into(),
+                enabled: false,
+                ..Default::default()
+            },
+            OutboundSource {
+                id: "source-c".into(),
+                enabled: true,
+                ..Default::default()
+            },
+        ];
+        let groups = vec![
+            OutboundGroup {
+                id: "explicit".into(),
+                enabled: true,
+                primary_refs: vec!["source-a".into(), "source-a".into()],
+                backup_refs: vec!["source-c".into()],
+                source_refs: vec!["source-a".into()],
+                ..Default::default()
+            },
+            OutboundGroup {
+                id: "fallback".into(),
+                enabled: true,
+                ..Default::default()
+            },
+            OutboundGroup {
+                id: "missing".into(),
+                enabled: true,
+                primary_refs: vec!["not-present".into()],
+                ..Default::default()
+            },
+        ];
+        let source_tag_map = HashMap::from([
+            (
+                "source-a".to_string(),
+                vec!["A1".to_string(), "shared".to_string()],
+            ),
+            ("source-b".to_string(), vec!["disabled-only".to_string()]),
+            (
+                "source-c".to_string(),
+                vec!["shared".to_string(), "C1".to_string()],
+            ),
+        ]);
+
+        let result = build_outbound_group_map(&groups, &sources, &source_tag_map);
+        let expected = vec!["A1".to_string(), "shared".to_string(), "C1".to_string()];
+
+        assert_eq!(result.get("explicit"), Some(&expected));
+        assert_eq!(result.get("fallback"), Some(&expected));
+        assert!(result.get("missing").is_some_and(Vec::is_empty));
+    }
+}
+
 fn resolve_section_outbound(
     sec: &RoutingSection,
     sources: &[OutboundSource],
