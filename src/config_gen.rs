@@ -43,7 +43,9 @@ mod wdtt;
 mod xhttp;
 
 pub(crate) use self::server_filter::subscription_keyword_passes;
-use self::network_lists::{parse_valid_cidr_token, resolve_device_targets_to_cidrs, resolve_device_targets_with_tables};
+use self::network_lists::{
+    parse_valid_cidr_token, resolve_device_targets_to_cidrs, resolve_device_targets_with_tables,
+};
 use self::server_filter::{CompiledSourceFilter, server_tag_matches, strip_node_tag_prefix};
 pub(crate) use self::network_lists::is_low_ram_device;
 pub use self::network_lists::{
