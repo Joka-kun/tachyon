@@ -216,3 +216,9 @@ Last updated: 2026-12-08
 5. Exact-head CI and ARM package qualification pass on the final integrated source tree.
 6. Runtime performance claims are backed by same-device measurements.
 7. Tachyon Core and the live router remain unchanged until separately approved.
+
+## Qualification and cleanup checkpoint — 2026-12-08
+
+- Reviewed source/tree snapshot `f29b9a40`: 660 tracked blobs, 29047136 bytes, recursive tree complete, 0 duplicate blob groups and 0 obvious temporary/backup/build-cache path candidates under the audit patterns. No file removal justified by this audit.
+- CI #2965 fully passed on `9e25bcb2`. #2966 stopped at rustfmt; `cc45edcb` incorporates its exact correction. Latest observed CI: #2972 (001495dd): pending; #2971 (c4b018ff): cancelled; #2970 (5d9612b4): cancelled; #2969 (f77307ef): cancelled. Qualify the integrated source before adding more runtime edits; canceled runs do not establish correctness.
+- [ ] Next bounded optimization: avoid evaluating inactive include/exclude criteria in `apply_server_filter_spec`, then gate regex preparation, country detection and outbound metadata on the actually evaluated side. Exhaustive abstract decision-table comparison (24 combinations) produced zero mismatches; this is not a Rust regression test or benchmark. Add integration fixtures covering explicit modes, absent include rules, combined filters and original tag order. Benchmark before/after on the same hardware.
