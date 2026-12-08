@@ -680,3 +680,12 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - Review point: `is_ip_only_ruleset_tag` calls `local_json_ruleset_is_ip_only` for `custom-local-*` source rulesets. That helper reads and parses the local JSON file. The classifier is reached from both pre-resolve rule matching and DNS domain rule-set extraction, so repeated references to the same custom-local tag can repeat file I/O and JSON parsing during one config compilation.
 - Before adding a cache, measure/confirm call frequency and choose a per-compilation cache (not an unbounded process-global cache) so changes to local rulesets are visible on the next generation. Also consider eliminating the intermediate `Vec<&str>` in `extract_dns_domain_rule_sets`; preserve tag order and the current omission of IP-only tags.
 - The `ba86f7f6` resolver rewrite briefly introduced a second `parse_device_targets` definition. It was reverted by `19a50c6f`; current tree has exactly one parser and retains `ParsedDeviceTargets`. Do not repeat this rewrite.
+
+## IP-only ruleset classifier module extraction — 2026-12-08
+
+- Move `local_json_ruleset_is_ip_only`, `is_known_ip_only_community_ruleset_tag` and `is_ip_only_ruleset_tag` from `config_gen.rs` into the existing `config_gen/network_lists.rs` module (`9a9f3f2c`). The network-lists module now owns community tag classification, custom-local source inspection and device CIDR resolution.
+- `is_ip_only_ruleset_tag` finds the matching ruleset entry once and reuses it for custom-local and inline classification. The local JSON source is still read and parsed on classification; no cache was added because reload visibility must be preserved and call frequency has not yet been measured.
+- `extract_dns_domain_rule_sets` now matches String/Array directly instead of materializing an intermediate `Vec<&str>`. It allocates only retained domain tags and preserves order, duplicates, and the empty-result behavior.
+- Tests cover known IP-only community tags vs mixed community tags, inline IP-only vs mixed rulesets, custom-local source JSON, and DNS rule-set ordering/duplicates.
+- Follow-up `3ea088cc` restores the existing `#[allow(clippy::too_many_arguments)]` attribute on `collect_condition_aaaa_dns_rules`; this was preserved after review before exact-source qualification.
+- Exact-source CI #2994 on `3ea088cc` is pending behind older CI #2988. No performance percentage is claimed without same-device measurements.
