@@ -168,10 +168,10 @@ fn parse_json_subscription_value(val: &Value, depth: usize) -> Option<Vec<Parsed
                 }
             }
             if let Some(ty) = m.get("type").and_then(Value::as_str)
-                && !matches!(
-                    ty.to_ascii_lowercase().as_str(),
-                    "" | "direct" | "block" | "dns" | "selector"
-                )
+                && !ty.is_empty()
+                && !["direct", "block", "dns", "selector"]
+                    .iter()
+                    .any(|known| ty.eq_ignore_ascii_case(known))
             {
                 let sb_nodes = normalize_singbox_json_outbounds(std::slice::from_ref(val));
                 if !sb_nodes.is_empty() {
@@ -461,10 +461,18 @@ fn clash_bool(fields: &HashMap<String, Vec<String>>, keys: &[&str]) -> Option<bo
     if val.is_empty() {
         return None;
     }
-    match val.to_ascii_lowercase().as_str() {
-        "true" | "1" | "yes" | "on" => Some(true),
-        "false" | "0" | "no" | "off" => Some(false),
-        _ => None,
+    if ["true", "1", "yes", "on"]
+        .iter()
+        .any(|known| val.eq_ignore_ascii_case(known))
+    {
+        Some(true)
+    } else if ["false", "0", "no", "off"]
+        .iter()
+        .any(|known| val.eq_ignore_ascii_case(known))
+    {
+        Some(false)
+    } else {
+        None
     }
 }
 
@@ -551,9 +559,9 @@ fn build_clash_tls(
 }
 
 fn build_clash_transport(fields: &HashMap<String, Vec<String>>) -> Option<Value> {
-    let net = clash_first_scalar(fields, &["network", "transport"]).to_ascii_lowercase();
+    let net = clash_first_scalar(fields, &["network", "transport"]);
     match net.as_str() {
-        "ws" => {
+        n if n.eq_ignore_ascii_case("ws") => {
             let path = {
                 let p = clash_first_scalar(fields, &["ws-opts.path", "path"]);
                 if p.is_empty() { "/".to_string() } else { p }
@@ -568,7 +576,7 @@ fn build_clash_transport(fields: &HashMap<String, Vec<String>>) -> Option<Value>
             }
             Some(Value::Object(tr))
         }
-        "grpc" => {
+        n if n.eq_ignore_ascii_case("grpc") => {
             let svc = clash_first_scalar(
                 fields,
                 &[
@@ -583,7 +591,7 @@ fn build_clash_transport(fields: &HashMap<String, Vec<String>>) -> Option<Value>
                 "service_name": svc
             }))
         }
-        "h2" | "http" => {
+        n if n.eq_ignore_ascii_case("h2") || n.eq_ignore_ascii_case("http") => {
             let path = {
                 let p = clash_first_scalar(fields, &["h2-opts.path", "http-opts.path", "path"]);
                 if p.is_empty() { "/".to_string() } else { p }
@@ -600,7 +608,7 @@ fn build_clash_transport(fields: &HashMap<String, Vec<String>>) -> Option<Value>
             }
             Some(Value::Object(tr))
         }
-        "httpupgrade" => {
+        n if n.eq_ignore_ascii_case("httpupgrade") => {
             let path = {
                 let p =
                     clash_first_scalar(fields, &["httpupgrade-opts.path", "ws-opts.path", "path"]);
@@ -623,7 +631,7 @@ fn build_clash_transport(fields: &HashMap<String, Vec<String>>) -> Option<Value>
             }
             Some(Value::Object(tr))
         }
-        "xhttp" | "splithttp" => {
+        n if n.eq_ignore_ascii_case("xhttp") || n.eq_ignore_ascii_case("splithttp") => {
             let mut primary = Map::new();
             let path = clash_first_scalar(fields, &["xhttp-opts.path", "path"]);
             primary.insert(
@@ -1001,14 +1009,23 @@ fn normalize_clash_proxy(
             obj.insert("psk".into(), json!(psk));
             obj.insert("version".into(), json!(version));
             let obfs_mode = clash_first_scalar(fields, &["obfs-opts.mode", "obfs"]);
-            if version != 6 && matches!(obfs_mode.to_ascii_lowercase().as_str(), "http" | "tls") {
-                let mut om = Map::new();
-                om.insert("mode".into(), json!(obfs_mode.to_ascii_lowercase()));
-                let oh = clash_first_scalar(fields, &["obfs-opts.host", "host"]);
-                if !oh.is_empty() {
-                    om.insert("host".into(), json!(oh));
+            if version != 6 {
+                let normalized_mode = if obfs_mode.eq_ignore_ascii_case("http") {
+                    Some("http")
+                } else if obfs_mode.eq_ignore_ascii_case("tls") {
+                    Some("tls")
+                } else {
+                    None
+                };
+                if let Some(mode) = normalized_mode {
+                    let mut om = Map::new();
+                    om.insert("mode".into(), json!(mode));
+                    let oh = clash_first_scalar(fields, &["obfs-opts.host", "host"]);
+                    if !oh.is_empty() {
+                        om.insert("host".into(), json!(oh));
+                    }
+                    obj.insert("obfs".into(), Value::Object(om));
                 }
-                obj.insert("obfs".into(), Value::Object(om));
             }
             ("snell".to_string(), Value::Object(obj))
         }
@@ -1262,8 +1279,18 @@ fn insert_clash_yaml_kv(
     }
 }
 
+fn is_clash_proxy_header(line: &str) -> bool {
+    let Some((key, rest)) = line.split_once(':') else {
+        return false;
+    };
+    ["proxies", "proxy"].iter().any(|known| {
+        key.eq_ignore_ascii_case(known)
+            && (rest.is_empty() || rest.starts_with(' ') || rest.starts_with('#'))
+    })
+}
+
 pub(crate) fn parse_clash_yaml_subscription_payload(decoded: &str) -> Option<Vec<ParsedProxyNode>> {
-    let text = decoded.trim_start_matches('\u{feff}').replace("\r\n", "\n");
+    let text = decoded.trim_start_matches('\u{feff}');
     let mut in_proxies = false;
     let mut item_indent: Option<usize> = None;
     let mut base_key_indent: Option<usize> = None;
@@ -1285,15 +1312,7 @@ pub(crate) fn parse_clash_yaml_subscription_payload(decoded: &str) -> Option<Vec
             .count();
 
         if !in_proxies {
-            let trimmed_lc = trimmed.to_ascii_lowercase();
-            if indent == 0
-                && (trimmed_lc == "proxies:"
-                    || trimmed_lc.starts_with("proxies: ")
-                    || trimmed_lc.starts_with("proxies:#")
-                    || trimmed_lc == "proxy:"
-                    || trimmed_lc.starts_with("proxy: ")
-                    || trimmed_lc.starts_with("proxy:#"))
-            {
+            if indent == 0 && is_clash_proxy_header(trimmed) {
                 in_proxies = true;
             }
             continue;
@@ -1425,5 +1444,55 @@ mod tests {
         assert_eq!(nodes[2].country, "NL");
         assert_eq!(nodes[2].server, "second.example");
         assert_eq!(nodes[2].server_port, 51820);
+    }
+
+    #[test]
+    fn clash_yaml_parser_handles_bom_crlf_and_case_insensitive_headers() {
+        let yaml = "\u{feff}Proxies:\n  - name: Example\n    type: VLESS\n    server: example.org\n    port: 443\n    uuid: 00000000-0000-0000-0000-000000000000\n    network: Ws\n    ws-opts:\n      path: /ws\n";
+        let lf_nodes = super::parse_clash_yaml_subscription_payload(yaml)
+            .expect("LF Clash YAML should parse");
+        let crlf = yaml.replace('\n', "\r\n");
+        let crlf_nodes = super::parse_clash_yaml_subscription_payload(&crlf)
+            .expect("CRLF Clash YAML should parse");
+
+        assert_eq!(lf_nodes.len(), 1);
+        assert_eq!(crlf_nodes.len(), 1);
+        assert_eq!(lf_nodes[0].tag, "Example");
+        assert_eq!(crlf_nodes[0].tag, "Example");
+        assert_eq!(lf_nodes[0].protocol, "vless");
+        assert_eq!(crlf_nodes[0].protocol, "vless");
+        assert_eq!(crlf_nodes[0].outbound_json["transport"]["type"], "ws");
+        assert_eq!(crlf_nodes[0].outbound_json["transport"]["path"], "/ws");
+    }
+
+    #[test]
+    fn clash_boolean_and_snell_obfuscation_parsing_ignore_ascii_case() {
+        let true_fields = std::collections::HashMap::from([(
+            "tls".to_string(),
+            vec!["TrUe".to_string()],
+        )]);
+        let false_fields = std::collections::HashMap::from([(
+            "tls".to_string(),
+            vec!["OfF".to_string()],
+        )]);
+        assert_eq!(super::clash_bool(&true_fields, &["tls"]), Some(true));
+        assert_eq!(super::clash_bool(&false_fields, &["tls"]), Some(false));
+
+        let snell_fields = std::collections::HashMap::from([
+            ("type".to_string(), vec!["snell".to_string()]),
+            ("server".to_string(), vec!["example.org".to_string()]),
+            ("port".to_string(), vec!["443".to_string()]),
+            ("psk".to_string(), vec!["test-secret".to_string()]),
+            ("obfs".to_string(), vec!["HTTP".to_string()]),
+        ]);
+        let node = super::normalize_clash_proxy(&snell_fields, 0)
+            .expect("Snell proxy with HTTP obfuscation");
+        assert_eq!(node.outbound_json["obfs"]["mode"], "http");
+    }
+
+    #[test]
+    fn singbox_reserved_types_are_skipped_case_insensitively() {
+        let payload = r#"{"type":"DIRECT","tag":"direct","server":"example.org","server_port":443}"#;
+        assert!(super::parse_json_subscription_payload(payload).is_none());
     }
 }
