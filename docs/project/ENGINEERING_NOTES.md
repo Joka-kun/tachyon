@@ -485,7 +485,7 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - Full Store snapshots in API, UBUS, CoreManager, Smart Detect and diagnostics are mutation candidates or rollback baselines. Preserve complete fields and existing revision/transaction checks; reducing these copies by weakening the candidate contract would reintroduce lost-update risk.
 - The remaining read-only full Store clone found in runtime paths is `ubus_bridge::build_show_config_payload`. It snapshots under the read guard, then performs JSON serialization, redaction and pretty-printing after releasing the lock. Replacing the clone with serialization under the guard would trade allocation/RSS for a longer Store read-lock hold; leave it unchanged until same-device lock wait/hold, peak RSS and allocation measurements demonstrate a net benefit.
 - Config-plan endpoints already use `startup_projection()` with planner/Core JSON/nftables parity tests. Do not regress them to full Store clones.
-- Exact `product` tree audit at `503c8201`: 659 tracked blobs / 29,017,445 bytes, zero duplicate blob groups, zero suspicious temporary/backup/old/scratch paths and zero tracked build-output directories. No safe file deletion candidate was established.
+- Exact `product` tree audit at `0f8e68ad`: 659 tracked blobs / 29,024,243 bytes, zero duplicate blob groups, zero suspicious temporary/backup/old/scratch paths and zero tracked build-output directories. No safe file deletion candidate was established.
 - No throughput, CPU, RSS or latency percentage is claimed without comparable same-router measurements. Tachyon Core and the live router remain unchanged.
 
 ## NFA transition-seed deduplication — 2026-12-08
@@ -494,19 +494,19 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - Remove the linear `next_states.contains(out)` scan for every matching transition. Duplicate destinations are retained in the seed vector and discarded once by the next epsilon closure, where deduplication is already required for correctness.
 - Add a repeated-alternation regression case covering duplicate transition paths, positive/negative matches, unanchored matching and scratch reuse.
 - This changes source-level matching work from repeated linear membership scans to the existing indexed visited check. It is not a measured throughput claim; benchmark on the same OpenWrt device before reporting runtime gains.
-- The change is in `1d49825e`; its corrected regression case is included in current source `82a8df98`. Run #2945 exposed only formatting diffs; current workflow #2949 will qualify the corrected tree. The previous fully green qualification remains #2936 on `05c50c97`.
+- The change is in `1d49825e`; its corrected regression case is included in current source `0f8e68ad`. Runs #2952/#2953 exposed seven Xray rustfmt diff groups; all were corrected in `0f8e68ad`, and #2954 is the exact-source gate. The previous fully green qualification remains #2936 on `05c50c97`.
 
 ## Section pool filter visibility and legacy UCI compatibility — 2026-12-08
 
 - Restore the section filter mode control for both connection and FPTN section actions, and stop hiding it in simple UI mode.
 - Bind include/exclude prefix, country and regex controls to their primary `section_*` UCI keys while merging values from legacy `include_prefixes`, `exclude_prefixes`, country and `node_filter_allow/deny` keys for display.
 - Parse legacy regex values as pipe-delimited lists, de-duplicate merged values in first-seen order, and unset legacy keys after a successful write/remove so stale values cannot reappear.
-- Add focused Vitest coverage for visibility, legacy-value merge and save/remove behavior. Frontend CI passed in #2939; current integrated source qualification #2949 is pending. Preserve generated frontend artifacts from CI rather than hand-editing them.
+- Add focused Vitest coverage for visibility, legacy-value merge and save/remove behavior. Frontend CI passed in #2939; current integrated source qualification #2954 is in progress. Preserve generated frontend artifacts from CI rather than hand-editing them.
 
 ## Xray JSON normalization module — 2026-12-08
 
 - Extracted Xray duration parsing, probe-interval clamping, JSON boolean/port helpers, packet-size range parsing, TLS/transport conversion, protocol outbound conversion and the Xray config normalizer into `src/config_gen/xray.rs`.
-- Kept the shared `json_str_at` and uTLS fingerprint normalization in the parent because other config-generation paths use them. The subscription sibling imports `normalize_xray_json_configs` through the new module's narrow `pub(super)` boundary; the existing probe-interval regression test calls the module helper explicitly.
+- Kept the shared `json_str_at` and uTLS fingerprint normalization in the parent because other config-generation paths use them. The subscription and Amnezia siblings import `normalize_xray_json_configs` through the new module's narrow `pub(super)` boundary; the existing probe-interval regression test calls the module helper explicitly.
 - The extraction moves 985 source lines into a 993-line module (including module header/spacing) and reduces `src/config_gen.rs` from 30,013 to 29,025 lines. No dependencies or runtime behavior were intentionally changed.
 
 ## XHTTP input borrowing — 2026-12-08
@@ -519,7 +519,7 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 
 - The ARM64 package job checks out the exact `package_source_sha`, fetches full Git history, and verifies that any post-push rebase is a descendant of the tested commit.
 - The allowlist is limited to documentation, generated locale files, generated contracts, and generated Full/Light LuCI view assets. Application source outside those paths is rejected before packaging.
-- The Light LuCI output path is included because the frontend job builds both editions. The corrected gate is in `.github/workflows/ci.yml` at `503c8201`; the next exact-source run is #2949.
+- The Light LuCI output path is included because the frontend job builds both editions. The corrected gate is in `.github/workflows/ci.yml` at `503c8201`; the current exact-source run is #2954.
 
 ## Current qualification state — 2026-12-08
 
@@ -539,7 +539,7 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - Collect explicit group source references as borrowed `&str` values in a pre-sized vector, preserving primary/backup/source order and the enabled-source fallback without cloning source IDs.
 - Deduplicate outbound tags with a borrowed `HashSet<&str>` while appending the owned result vector in first-seen order. This replaces repeated linear `Vec::contains` scans for tag membership.
 - Add `apply_server_filter_spec_owned`: when mode is disabled/all or the filter has no rules, return the existing owned tag vector directly instead of cloning it through the borrowed filtering API. Active filters still use the existing filter implementation.
-- Regression coverage verifies duplicate references/tags, first-seen order, enabled-source fallback and missing-source behavior. Expected O(n) tag membership; no runtime percentage is claimed. Exact-source CI #2949 is pending.
+- Regression coverage verifies duplicate references/tags, first-seen order, enabled-source fallback and missing-source behavior. Expected O(n) tag membership; no runtime percentage is claimed. Exact-source CI #2954 is in progress.
 - Keep the Clippy `too_many_arguments` allowance on `resolve_section_outbound` itself, not on its neighboring test module; keep the function documentation adjacent to the function.
 
 ## Xray source JSON borrowing — 2026-12-08
@@ -548,3 +548,13 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - The routing balancer array is also borrowed as a slice instead of cloned into a new `Vec<Value>`.
 - The normalized output remains owned; only the source-side planning inputs are borrowed. Tag maps and emitted `ParsedProxyNode` values retain their existing ownership and ordering semantics.
 - This complements the XHTTP settings/extra borrowing in the same module. It is a source-level reduction in deep clones, not a measured runtime percentage.
+
+## Xray rustfmt qualification — 2026-12-08
+
+- Workflows #2952 and #2953 stopped at `cargo fmt --check` in `src/config_gen/xray.rs`. Rustfmt requested compact boolean guards, TLS/settings expressions, ALPN conditions, the Hysteria version fallback, obfuscation type matching, removal of an extra blank line and a compact WebSocket assertion.
+- Applied all seven formatting groups in `0f8e68ad` without semantic changes. Workflow #2954 is the exact-source validation for this formatted tree.
+
+## Xray module sibling imports — 2026-12-08
+
+- The Xray normalizer now lives in `src/config_gen/xray.rs`. Both `subscription.rs` and `amnezia.rs` import it through `super::xray::normalize_xray_json_configs`.
+- Clippy in #2948 exposed the stale Amnezia import; it was corrected in `aef18b82`. The later needless outbound borrow was removed in `ea353b76`.
