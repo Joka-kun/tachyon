@@ -338,29 +338,26 @@ pub fn is_dynamic_telemetry_segment(seg: &str) -> bool {
         return true;
     }
 
-    let spaced: String = norm
-        .chars()
-        .map(|c| {
-            if matches!(
-                c,
-                '/' | '|' | ':' | ';' | '+' | '(' | ')' | '[' | ']' | ',' | '-'
-            ) {
-                ' '
-            } else {
-                c
-            }
+    let mut tokens = norm
+        .split(|c: char| {
+            c.is_whitespace()
+                || matches!(
+                    c,
+                    '/' | '|' | ':' | ';' | '+' | '(' | ')' | '[' | ']' | ',' | '-'
+                )
         })
-        .collect();
-    let tokens: Vec<&str> = spaced.split_whitespace().collect();
-    if tokens.is_empty() {
+        .filter(|token| !token.is_empty())
+        .peekable();
+    let Some(first) = tokens.next() else {
         return false;
-    }
+    };
+    let single_token = tokens.peek().is_none();
 
     let mut has_value_unit = false;
     let mut has_telemetry_word = false;
     let mut has_percent = false;
     let mut prev_was_number = false;
-    for &tok in &tokens {
+    for tok in std::iter::once(first).chain(tokens) {
         if PROTECTED_TOKENS.contains(&tok) {
             return false;
         }
@@ -382,7 +379,7 @@ pub fn is_dynamic_telemetry_segment(seg: &str) -> bool {
             if !BYTE_UNITS.contains(&unit) && !DURATION_UNITS.contains(&unit) {
                 return false;
             }
-            if tokens.len() == 1 && (tok == "2d" || tok == "3d") {
+            if single_token && (tok == "2d" || tok == "3d") {
                 return false;
             }
             has_value_unit = true;
@@ -828,4 +825,20 @@ pub(super) fn strip_node_tag_prefix<'a>(tag: &'a str, known_prefixes: &[String])
 
 pub(super) fn server_tag_matches(tag: &str, filter: &str, known_prefixes: &[String]) -> bool {
     server_filter_name_matches(tag, filter, known_prefixes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_dynamic_telemetry_segment;
+
+    #[test]
+    fn telemetry_tokenization_preserves_delimiters_and_single_token_labels() {
+        for value in ["2D", "3d", " - 2d | ", " | : ; "] {
+            assert!(!is_dynamic_telemetry_segment(value), "{value:?}");
+        }
+        for value in ["2d / left", "12,5 GB | remaining", "5гб", "2d + 3h"] {
+            assert!(is_dynamic_telemetry_segment(value), "{value:?}");
+        }
+        assert!(!is_dynamic_telemetry_segment("12 GB | vless"));
+    }
 }
