@@ -2365,9 +2365,7 @@ fn build_filtered_source_nodes_from_nodes(
     for n in &nodes {
         let is_ut = n.protocol == "urltest"
             || n.outbound_json.get("type").and_then(Value::as_str) == Some("urltest");
-        if is_ut
-            && let Some(arr) = n.outbound_json.get("outbounds").and_then(Value::as_array)
-        {
+        if is_ut && let Some(arr) = n.outbound_json.get("outbounds").and_then(Value::as_array) {
             for m in arr.iter().filter_map(Value::as_str) {
                 urltest_member_tags.insert(m);
             }
@@ -2401,15 +2399,13 @@ fn build_filtered_source_nodes_from_nodes(
                     continue;
                 };
                 let is_aux = m_obj.raw_uri.starts_with("json:hidden")
-                    && (is_bal_internal_tag(m_tag)
-                        || is_reserve_like_tag(m_tag)
-                        || {
-                            let dkey = outbound_dedup_key(m_obj);
-                            !dkey.is_empty()
-                                && survivor_keys
-                                    .get_or_init(build_survivor_keys)
-                                    .contains(&dkey)
-                        });
+                    && (is_bal_internal_tag(m_tag) || is_reserve_like_tag(m_tag) || {
+                        let dkey = outbound_dedup_key(m_obj);
+                        !dkey.is_empty()
+                            && survivor_keys
+                                .get_or_init(build_survivor_keys)
+                                .contains(&dkey)
+                    });
                 if is_aux {
                     aux_balancer_members.insert(m_tag);
                 } else {
