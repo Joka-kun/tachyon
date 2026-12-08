@@ -125,10 +125,10 @@ use self::xhttp::{build_xhttp_transport, sanitize_xhttp_transports};
 const DIRECT_DOWNLOAD_HTTP_CLIENT_TAG: &str = "tachyon-download-direct";
 pub(crate) const SOURCE_DNS_INBOUND_PORT: u16 = 1603;
 
-pub(crate) fn extract_host_only(raw: &str) -> String {
+fn extract_host_only_ref(raw: &str) -> &str {
     let s = raw.trim();
     if s.is_empty() {
-        return String::new();
+        return "";
     }
     let without_scheme = if let Some((_, rest)) = s.split_once("://") {
         rest
@@ -145,19 +145,22 @@ pub(crate) fn extract_host_only(raw: &str) -> String {
         .trim();
     if let Some(after_open) = authority.strip_prefix('[') {
         if let Some((inner, _)) = after_open.split_once(']') {
-            return inner.trim().to_string();
+            return inner.trim();
         }
-        return after_open.trim().to_string();
+        return after_open.trim();
     }
     if authority.matches(':').count() >= 2 {
-        return authority.to_string();
+        return authority;
     }
     authority
         .split(':')
         .next()
         .unwrap_or(authority)
         .trim()
-        .to_string()
+}
+
+pub(crate) fn extract_host_only(raw: &str) -> String {
+    extract_host_only_ref(raw).to_string()
 }
 
 pub(crate) fn extract_host_port(raw: &str, default_port: u16) -> u16 {
@@ -3433,14 +3436,16 @@ pub(crate) fn is_usable_sub_node(node: &ParsedProxyNode) -> bool {
     if srv.is_empty() || matches!(node.protocol.as_str(), "urltest" | "selector" | "tailscale") {
         return true;
     }
-    let bare = extract_host_only(srv).to_ascii_lowercase();
-    let is_loopback = matches!(bare.as_str(), "127.0.0.1" | "::1" | "localhost")
-        || bare.ends_with(".localhost")
+    let bare = extract_host_only_ref(srv);
+    let is_loopback = bare.eq_ignore_ascii_case("127.0.0.1")
+        || bare.eq_ignore_ascii_case("::1")
+        || bare.eq_ignore_ascii_case("localhost")
+        || ends_with_ignore_ascii_case(bare, ".localhost")
         || bare
             .parse::<std::net::IpAddr>()
             .is_ok_and(|ip| ip.is_loopback());
     if !is_loopback {
-        return is_usable_external_sub_host(srv);
+        return is_usable_external_sub_host_bare(bare);
     }
     if node.server_port == 0 || node.server_port == 1 {
         return false;
@@ -5620,15 +5625,22 @@ fn share_wireguard_client_outbounds(outbounds: &mut Vec<Value>, endpoints: &mut 
     *endpoints = retained_endpoints;
 }
 
-pub(crate) fn is_usable_external_sub_host(raw: &str) -> bool {
-    let bare = extract_host_only(raw.trim()).to_ascii_lowercase();
+fn ends_with_ignore_ascii_case(value: &str, suffix: &str) -> bool {
+    value
+        .get(value.len().saturating_sub(suffix.len())..)
+        .is_some_and(|tail| tail.eq_ignore_ascii_case(suffix))
+}
+
+fn is_usable_external_sub_host_bare(bare: &str) -> bool {
     if bare.is_empty()
-        || matches!(
-            bare.as_str(),
-            "0.0.0.0" | "127.0.0.1" | "localhost" | "::" | "::1" | "invalid"
-        )
-        || bare.ends_with(".localhost")
-        || bare.ends_with(".invalid")
+        || bare.eq_ignore_ascii_case("0.0.0.0")
+        || bare.eq_ignore_ascii_case("127.0.0.1")
+        || bare.eq_ignore_ascii_case("localhost")
+        || bare.eq_ignore_ascii_case("::")
+        || bare.eq_ignore_ascii_case("::1")
+        || bare.eq_ignore_ascii_case("invalid")
+        || ends_with_ignore_ascii_case(bare, ".localhost")
+        || ends_with_ignore_ascii_case(bare, ".invalid")
     {
         return false;
     }
@@ -5638,6 +5650,10 @@ pub(crate) fn is_usable_external_sub_host(raw: &str) -> bool {
         return false;
     }
     true
+}
+
+pub(crate) fn is_usable_external_sub_host(raw: &str) -> bool {
+    is_usable_external_sub_host_bare(extract_host_only_ref(raw))
 }
 
 /// Precomputed per-call snapshot of expanded source outbounds and raw selector/group tag maps.
@@ -28791,6 +28807,37 @@ proxies:
             outbound_json: json!({"type":"vless","uuid":"11111111-1111-1111-1111-111111111111"}),
         };
         assert!(!is_usable_sub_node(&banner_loopback));
+
+        assert!(!is_usable_external_sub_host("HTTPS://ROUTER.LOCALHOST:443"));
+        assert!(!is_usable_external_sub_host("HTTPS://proxy.INVALID:443"));
+        assert!(!is_usable_external_sub_host("[::1]:443"));
+        assert!(is_usable_external_sub_host("HTTPS://Example.COM:443"));
+        assert_eq!(
+            extract_host_only("vless://id@[2001:DB8::1]:443"),
+            "2001:DB8::1"
+        );
+
+        let uppercase_localhost = ParsedProxyNode {
+            tag: "Local Tunnel".into(),
+            protocol: "vless".into(),
+            server: "LOCALHOST".into(),
+            server_port: 10808,
+            country: String::new(),
+            raw_uri: String::new(),
+            outbound_json: json!({"type":"vless","uuid":"11111111-1111-1111-1111-111111111111"}),
+        };
+        assert!(is_usable_sub_node(&uppercase_localhost));
+
+        let invalid_host = ParsedProxyNode {
+            tag: "Invalid Host".into(),
+            protocol: "vless".into(),
+            server: "proxy.INVALID".into(),
+            server_port: 443,
+            country: String::new(),
+            raw_uri: String::new(),
+            outbound_json: json!({"type":"vless","uuid":"11111111-1111-1111-1111-111111111111"}),
+        };
+        assert!(!is_usable_sub_node(&invalid_host));
 
         let mut store = RouterStoreData {
             outbound_sources: vec![
