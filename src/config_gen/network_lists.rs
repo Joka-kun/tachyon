@@ -520,7 +520,11 @@ mod tests {
         let mut cache = IpOnlyRulesetCache::default();
         assert!(is_ip_only_ruleset_tag("geoip-nl", &[], &mut cache));
         assert!(is_ip_only_ruleset_tag("trs-vps_clouds", &[], &mut cache));
-        assert!(is_ip_only_ruleset_tag("custom-subnets-ruleset", &[], &mut cache));
+        assert!(is_ip_only_ruleset_tag(
+            "custom-subnets-ruleset",
+            &[],
+            &mut cache
+        ));
         assert!(!is_ip_only_ruleset_tag("trs-discord", &[], &mut cache));
         assert!(!is_ip_only_ruleset_tag("trs-telegram", &[], &mut cache));
     }
@@ -545,7 +549,11 @@ mod tests {
 
         let mut cache = IpOnlyRulesetCache::default();
         assert!(is_ip_only_ruleset_tag("inline-ip", &rulesets, &mut cache));
-        assert!(!is_ip_only_ruleset_tag("inline-mixed", &rulesets, &mut cache));
+        assert!(!is_ip_only_ruleset_tag(
+            "inline-mixed",
+            &rulesets,
+            &mut cache
+        ));
     }
 
     #[test]
@@ -568,14 +576,27 @@ mod tests {
             .expect("replace local ruleset fixture");
         let cached_result = is_ip_only_ruleset_tag("custom-local-ip-only", &rulesets, &mut cache);
         let mut next_generation_cache = IpOnlyRulesetCache::default();
-        let refreshed_result =
-            is_ip_only_ruleset_tag("custom-local-ip-only", &rulesets, &mut next_generation_cache);
+        let refreshed_result = is_ip_only_ruleset_tag(
+            "custom-local-ip-only",
+            &rulesets,
+            &mut next_generation_cache,
+        );
         let _ = std::fs::remove_file(&path);
         assert!(is_ip_only);
-        assert!(cached_result, "classification is stable within one compilation");
-        assert!(!refreshed_result, "a fresh compilation sees the updated file");
+        assert!(
+            cached_result,
+            "classification is stable within one compilation"
+        );
+        assert!(
+            !refreshed_result,
+            "a fresh compilation sees the updated file"
+        );
         assert_eq!(cache.len(), 1, "same source path is read only once");
-        assert_eq!(next_generation_cache.len(), 1, "each compilation owns its cache");
+        assert_eq!(
+            next_generation_cache.len(),
+            1,
+            "each compilation owns its cache"
+        );
     }
 
     #[test]
