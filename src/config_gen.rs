@@ -11827,8 +11827,7 @@ fn build_outbound_group_map_with_outbounds<O: std::borrow::Borrow<Value>>(
             exclude_securities: grp.exclude_security_types.clone(),
             exclude_ports: grp.exclude_ports.clone(),
         };
-        let tags =
-            apply_server_filter_spec_owned(tags, &spec, sources, source_tag_map, outbounds);
+        let tags = apply_server_filter_spec_owned(tags, &spec, sources, source_tag_map, outbounds);
         map.insert(grp.id.clone(), tags);
     }
     map
