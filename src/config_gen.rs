@@ -6075,7 +6075,7 @@ fn compile_core_config_with_rt_dir(
                             &rule_sets,
                             &mut local_ip_only_ruleset_cache,
                             store.settings.fakeip_enabled,
-                            pre_resolve_ip,
+                            true,
                             &target_outbound_tag,
                             has_following_catchall,
                             resolve_dns_server,
@@ -22435,6 +22435,8 @@ vless://11111111-1111-4111-8111-111111111111@valid.example.org:443?security=tls#
 
         // (c) geoip_mode = "exclude_direct" emits earlier direct rule for geoip-ru
         let mut store_direct = make_base();
+        store_direct.settings.fakeip_enabled = true;
+        store_direct.settings.ipv6_mode = "off".to_string();
         store_direct.sections.push(RoutingSection {
             id: "GeoExcludeDirect".to_string(),
             enabled: true,
@@ -22450,6 +22452,15 @@ vless://11111111-1111-4111-8111-111111111111@valid.example.org:443?security=tls#
         let cfg_dir =
             compile_core_config_with_wan6(&store_direct, false).expect("geoip exclude_direct");
         let rules_dir = cfg_dir["route"]["rules"].as_array().unwrap();
+        let resolve_idx = rules_dir
+            .iter()
+            .position(|r| {
+                r["action"] == "resolve"
+                    && r["server"] == "dns-remote"
+                    && r.get("rule_set").is_none()
+                    && r.get("ip_cidr").is_none()
+            })
+            .expect("FakeIP pre-resolve for direct geoip rule");
         let direct_idx = rules_dir
             .iter()
             .position(|r| {
@@ -22462,6 +22473,7 @@ vless://11111111-1111-4111-8111-111111111111@valid.example.org:443?security=tls#
             .iter()
             .position(|r| r["outbound"] == "VPN1" && r.get("inbound").is_none())
             .expect("VPN1 section rule");
+        assert!(resolve_idx < direct_idx);
         assert!(direct_idx < proxy_idx);
     }
 
