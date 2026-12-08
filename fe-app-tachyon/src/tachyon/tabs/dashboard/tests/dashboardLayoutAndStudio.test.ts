@@ -1685,7 +1685,7 @@ xiaomi.com`,
     }
   });
 
-  it('creates a Mieru inbound server with generated credentials from Studio', async () => {
+  it('creates Mieru inbound credentials in Studio', async () => {
     const uciStore: Record<string, Record<string, any>> = {};
     let modalContent: any[] = [];
     const uiMock = {
@@ -1751,7 +1751,9 @@ xiaomi.com`,
       const mieruCard = modalRoot
         .querySelectorAll('.tachyon-studio-create__tpl-card')
         .find((card: any) =>
-          String(card.textContent || '').includes('Mieru (TCP / UDP Multi-Port)'),
+          String(card.textContent || '').includes(
+            'Mieru (TCP / UDP Multi-Port)',
+          ),
         );
       expect(mieruCard).toBeTruthy();
       mieruCard.click();
