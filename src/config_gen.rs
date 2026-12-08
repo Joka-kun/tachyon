@@ -4781,7 +4781,7 @@ fn rule_matches_ip_criteria(
             Value::Array(tags) => tags
                 .iter()
                 .filter_map(Value::as_str)
-                .any(|tag| is_ip_rule_set(tag)),
+                .any(is_ip_rule_set),
             _ => false,
         };
         if matched {
