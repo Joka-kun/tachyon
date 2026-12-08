@@ -695,3 +695,12 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - CI #2994 found formatting-only differences in `network_lists.rs` and `config_gen.rs`; Clippy, tests and package jobs were skipped because formatting is the first Rust gate.
 - Commit `46f5f2f2` applies every reported rustfmt change, including the pre-existing single-pass resolver line wrapping, and preserves `#[allow(clippy::too_many_arguments)]` on `collect_condition_aaaa_dns_rules`.
 - Exact-source CI #2995 targets `46f5f2f2`; ShellCheck/Packager passed, Frontend was in progress at last observation, Rust and ARM64 qualification remain pending.
+
+
+## Exact-source CI and classifier parity review — 2026-12-08
+
+- CI #2995 targets source commit `46f5f2f2`. Frontend and ShellCheck/Packager passed. Rust formatting, Clippy, Full/Light unit tests, service-probe prerequisites, Pure-Rust dependency audit and MIPS32 64-bit atomic compatibility passed. Musl cross-compilation is running; ARMv6/ARMv7 packaging and Product ARM64 qualification remain pending. Do not mark the source qualified until the run is complete.
+- The tree audit at `46f5f2f2` found 660 tracked blobs (29,095,739 bytes), no duplicate blob groups, no empty files and no obvious temporary/backup/build-cache paths. Largest tracked files are generated frontend assets and established source modules; their references and build roles make them unsafe deletion candidates. No file was deleted.
+- Code review found a narrow classifier consistency gap: `local_json_ruleset_is_ip_only` recognizes both `ip_cidr` and `source_ip_cidr`, but inline ruleset classification currently recognizes only `ip_cidr`. Before changing it, confirm that `source_ip_cidr` is a valid inline ruleset criterion for the unchanged Core contract, then add a focused regression test. Mixed rulesets containing domain criteria must remain domain-capable.
+- Custom-local source classification still performs a file read and JSON parse each time it is queried. Do not introduce a process-global cache. First measure call frequency; if justified, use a per-config-generation cache that is discarded on every regeneration so file edits are visible immediately.
+- No branches or PRs were created. The only active development branch remains `product`; Tachyon Core and the live router remain unchanged.
