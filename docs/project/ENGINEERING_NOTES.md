@@ -485,7 +485,7 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - Full Store snapshots in API, UBUS, CoreManager, Smart Detect and diagnostics are mutation candidates or rollback baselines. Preserve complete fields and existing revision/transaction checks; reducing these copies by weakening the candidate contract would reintroduce lost-update risk.
 - The remaining read-only full Store clone found in runtime paths is `ubus_bridge::build_show_config_payload`. It snapshots under the read guard, then performs JSON serialization, redaction and pretty-printing after releasing the lock. Replacing the clone with serialization under the guard would trade allocation/RSS for a longer Store read-lock hold; leave it unchanged until same-device lock wait/hold, peak RSS and allocation measurements demonstrate a net benefit.
 - Config-plan endpoints already use `startup_projection()` with planner/Core JSON/nftables parity tests. Do not regress them to full Store clones.
-- Exact `product` tree audit at `9d39ddac`: 657 tracked blobs / 28,991,018 bytes, zero duplicate blob groups, zero suspicious temporary/backup/old/scratch paths and zero tracked build-output directories. No safe file deletion candidate was established.
+- Exact `product` tree audit at `f9687b36`: 659 tracked blobs, zero duplicate blob groups, zero suspicious temporary/backup/old/scratch paths and zero tracked build-output directories. No safe file deletion candidate was established.
 - No throughput, CPU, RSS or latency percentage is claimed without comparable same-router measurements. Tachyon Core and the live router remain unchanged.
 
 ## NFA transition-seed deduplication — 2026-12-08
@@ -502,3 +502,22 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - Bind include/exclude prefix, country and regex controls to their primary `section_*` UCI keys while merging values from legacy `include_prefixes`, `exclude_prefixes`, country and `node_filter_allow/deny` keys for display.
 - Parse legacy regex values as pipe-delimited lists, de-duplicate merged values in first-seen order, and unset legacy keys after a successful write/remove so stale values cannot reappear.
 - Add focused Vitest coverage for visibility, legacy-value merge and save/remove behavior. Exact-source workflow #2939 is pending; preserve generated frontend artifacts from CI rather than hand-editing them.
+
+## Xray JSON normalization module — 2026-12-08
+
+- Extracted Xray duration parsing, probe-interval clamping, JSON boolean/port helpers, packet-size range parsing, TLS/transport conversion, protocol outbound conversion and the Xray config normalizer into `src/config_gen/xray.rs`.
+- Kept the shared `json_str_at` and uTLS fingerprint normalization in the parent because other config-generation paths use them. The subscription sibling imports `normalize_xray_json_configs` through the new module's narrow `pub(super)` boundary; the existing probe-interval regression test calls the module helper explicitly.
+- The extraction moves 985 source lines into a 993-line module (including module header/spacing) and reduces `src/config_gen.rs` from 30,013 to 29,025 lines. No dependencies or runtime behavior were intentionally changed.
+
+## XHTTP input borrowing — 2026-12-08
+
+- In the Xray `xhttp`/`splithttp` transport path, borrow the primary settings map and its nested `extra` value instead of cloning the full settings map and then cloning `extra` again before calling `build_xhttp_transport`.
+- The builder still creates the normalized output it owns and merges nested extra layers as before. Existing Xray XHTTP v2 and FutureFast-shaped JSON tests cover the nested-extra behavior.
+- This is a source-level reduction in deep input cloning; no router throughput or memory percentage is claimed without same-device measurement.
+
+## Current qualification state — 2026-12-08
+
+- Integrated source commit: `f9687b36`; exact-source workflow #2941 (`48034367817`) is pending.
+- The previous exact-source workflow #2936 on `05c50c97` passed Full/Light tests, Clippy, musl/MIPS checks and ARM package qualification. It does not qualify the Xray module extraction or later source changes.
+- The regex seed-dedup optimization is in `0580cad5`; the repeated-alternation test's negative case was corrected in `1d49825e` (`b` does not match `(?:a|a|a)+b`). Do not claim the newer source is green until #2941 finishes.
+- The section-pool filter UI restoration passed the Frontend CI job in #2939; exact integrated source qualification remains pending.
