@@ -4754,7 +4754,6 @@ fn is_section_bypass_or_direct(sec: &RoutingSection) -> bool {
     )
 }
 
-
 fn rule_matches_ip_criteria(rule: &Value, rule_sets: &[Value]) -> bool {
     let Some(obj) = rule.as_object() else {
         return false;
@@ -4778,7 +4777,9 @@ fn rule_matches_ip_criteria(rule: &Value, rule_sets: &[Value]) -> bool {
         }
     }
     if let Some(subs) = obj.get("rules").and_then(Value::as_array) {
-        return subs.iter().any(|sub| rule_matches_ip_criteria(sub, rule_sets));
+        return subs
+            .iter()
+            .any(|sub| rule_matches_ip_criteria(sub, rule_sets));
     }
     false
 }
@@ -9067,7 +9068,6 @@ pub fn section_ipv6_supported(sec: &RoutingSection) -> bool {
     }
     true
 }
-
 
 fn extract_dns_domain_rule_sets(
     branch: &Map<String, Value>,

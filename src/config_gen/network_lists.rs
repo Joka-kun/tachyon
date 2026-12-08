@@ -186,9 +186,10 @@ pub(super) fn is_ip_only_ruleset_tag(tag: &str, rule_sets: &[Value]) -> bool {
             })
         });
         let has_ip = rules.is_some_and(|items| {
-            items
-                .iter()
-                .any(|rule| rule.as_object().is_some_and(|fields| fields.contains_key("ip_cidr")))
+            items.iter().any(|rule| {
+                rule.as_object()
+                    .is_some_and(|fields| fields.contains_key("ip_cidr"))
+            })
         });
         if has_ip && !has_domain {
             return true;
@@ -391,7 +392,9 @@ fn resolve_parsed_device_targets(
                 ips.insert(v4);
             }
         }
-        parsed.cidrs.extend(ips.into_iter().map(|ip| format!("{ip}/32")));
+        parsed
+            .cidrs
+            .extend(ips.into_iter().map(|ip| format!("{ip}/32")));
     }
 
     let mut out: Vec<String> = parsed.cidrs.into_iter().collect();
@@ -534,11 +537,8 @@ mod tests {
             "tachyon-ip-only-ruleset-{}.json",
             std::process::id()
         ));
-        std::fs::write(
-            &path,
-            r#"{"rules":[{"ip_cidr":["192.0.2.0/24"]}]}"#,
-        )
-        .expect("write local ruleset fixture");
+        std::fs::write(&path, r#"{"rules":[{"ip_cidr":["192.0.2.0/24"]}]}"#)
+            .expect("write local ruleset fixture");
         let rulesets = vec![serde_json::json!({
             "tag": "custom-local-ip-only",
             "format": "source",
