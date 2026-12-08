@@ -11045,9 +11045,9 @@ fn candidate_matches_criteria(
         return base_matches;
     }
 
-    let proto = ob_meta.map(|m| m.protocol.as_str()).unwrap_or("");
-    let trans = ob_meta.map(|m| m.transport.as_str()).unwrap_or("");
-    let sec = ob_meta.map(|m| m.security.as_str()).unwrap_or("");
+    let proto = ob_meta.map(|m| m.protocol).unwrap_or("");
+    let trans = ob_meta.map(|m| m.transport).unwrap_or("");
+    let sec = ob_meta.map(|m| m.security).unwrap_or("");
     let port = ob_meta.map(|m| m.port).unwrap_or(0);
 
     let attr_matches = |val: &str, selected: &[String]| -> bool {
