@@ -475,6 +475,7 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 
 - `extract_host_only_ref` returns a borrowed host slice for internal checks; the existing owned `extract_host_only` wrapper remains available.
 - Subscription stub/host checks use ASCII-insensitive suffix and equality comparisons without allocating lowercase copies.
+- The internal `is_usable_external_sub_host` wrapper is gated with `cfg(any(feature = "server-inbounds", test))`: it remains available to default Full/server-inbounds builds and tests while staying out of Light builds.
 - Server-prefix matching uses borrowed normalized prefixes and boundary checks rather than lowercasing each tag or allocating `format!` prefixes.
 - Regression tests cover case variants, URL/userinfo forms, IPv6 literals, invalid/local hosts and prefix boundaries. These are source-level allocation reductions, not measured router speedups.
 
