@@ -778,9 +778,9 @@ impl CompiledRegex {
 
         let text_len = scratch.text_chars.len();
         for pos in 0..=text_len {
-            if !scratch.current.contains(&self.start) {
-                scratch.current.push(self.start);
-            }
+            // The epsilon-closure pass deduplicates all seeds through the visited set.
+            // Always add the unanchored start state instead of scanning current.
+            scratch.current.push(self.start);
             if expand_epsilon(
                 states,
                 &scratch.current,
@@ -804,8 +804,8 @@ impl CompiledRegex {
                 if let State::Step(matcher, out) = &states[step_idx]
                     && matcher.matches(ch, self.case_insensitive)
                     && *out != UNSET
-                    && !next_states.contains(out)
                 {
+                    // Duplicate destinations are removed by the next epsilon closure.
                     next_states.push(*out);
                 }
             }
@@ -904,6 +904,26 @@ mod tests {
         assert!(!regex_is_match("*leading", "anything"));
         assert!(!regex_is_match("", "anything"));
         assert!(!regex_is_match("a{999}", "aaa"));
+    }
+
+    #[test]
+    fn epsilon_closure_deduplicates_repeated_transition_seeds() {
+        let regex = CompiledRegex::new("(?:a|a|a)+b").expect("valid regex");
+        let mut scratch = regex.new_scratch();
+        for (text, expected) in [
+            ("b", true),
+            ("ab", true),
+            ("aaab", true),
+            ("aaaa", false),
+            ("caaab", true),
+            ("", false),
+        ] {
+            assert_eq!(
+                regex.is_match_with_scratch(text, &mut scratch),
+                expected,
+                "{text}"
+            );
+        }
     }
 
     #[test]
