@@ -17976,6 +17976,7 @@ config timeserver 'ntp'
         };
         let mut rule_sets = Vec::new();
         let mut seen_rs = HashMap::new();
+        let mut local_ip_only_ruleset_cache = IpOnlyRulesetCache::default();
         let parts_ok = collect_atomic_condition_parts_with_tables(
             &cond_resolved,
             "/tmp/rs",
@@ -24577,6 +24578,7 @@ proxies:
         cond_map.insert(inv_cond.id.as_str(), &inv_cond);
         let mut rule_sets = Vec::new();
         let mut seen = HashMap::new();
+        let mut local_ip_only_ruleset_cache = IpOnlyRulesetCache::default();
         let mut out = Vec::new();
         collect_condition_aaaa_dns_rules(
             &inv_cond,
