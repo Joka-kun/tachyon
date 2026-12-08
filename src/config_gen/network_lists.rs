@@ -212,6 +212,20 @@ pub(super) fn parse_valid_cidr_token(raw: &str) -> Option<String> {
     None
 }
 
+fn parse_mac_address(raw: &str) -> Option<[u8; 6]> {
+    let mut octets = [0u8; 6];
+    let mut parts = raw.trim().split(':');
+    for octet in &mut octets {
+        let part = parts.next()?;
+        let bytes = part.as_bytes();
+        if bytes.len() != 2 || !bytes.iter().all(u8::is_ascii_hexdigit) {
+            return None;
+        }
+        *octet = u8::from_str_radix(part, 16).ok()?;
+    }
+    parts.next().is_none().then_some(octets)
+}
+
 pub(super) fn resolve_device_targets_with_tables(
     items: &[String],
     arp_content: &str,
@@ -221,19 +235,14 @@ pub(super) fn resolve_device_targets_with_tables(
     let mut out = HashSet::with_capacity(items.len());
     for raw in items {
         let tok = raw.trim();
-        if crate::store::is_mac_address(tok) {
-            macs.insert(tok.to_ascii_lowercase());
+        if let Some(mac) = parse_mac_address(tok) {
+            macs.insert(mac);
         } else if let Some(cidr) = parse_valid_cidr_token(tok) {
             out.insert(cidr);
         }
     }
 
     if !macs.is_empty() {
-        let is_target_mac = |mac: &str| {
-            macs.contains(mac)
-                || (mac.bytes().any(|b| b.is_ascii_uppercase())
-                    && macs.contains(&mac.to_ascii_lowercase()))
-        };
         let mut ips = HashSet::new();
         for line in arp_content.lines().skip(1) {
             let mut fields = line.split_whitespace();
@@ -242,10 +251,13 @@ pub(super) fn resolve_device_targets_with_tables(
             else {
                 continue;
             };
-            if flags == "0x0" || mac == "00:00:00:00:00:00" {
+            if flags == "0x0" {
                 continue;
             }
-            if !is_target_mac(mac) {
+            let Some(mac_key) = parse_mac_address(mac) else {
+                continue;
+            };
+            if mac_key == [0; 6] || !macs.contains(&mac_key) {
                 continue;
             }
             if let Ok(v4) = ip.parse::<std::net::Ipv4Addr>() {
@@ -259,7 +271,10 @@ pub(super) fn resolve_device_targets_with_tables(
             else {
                 continue;
             };
-            if !is_target_mac(mac) {
+            let Some(mac_key) = parse_mac_address(mac) else {
+                continue;
+            };
+            if !macs.contains(&mac_key) {
                 continue;
             }
             if let Ok(v4) = ip.parse::<std::net::Ipv4Addr>() {
@@ -275,7 +290,7 @@ pub(super) fn resolve_device_targets_with_tables(
 }
 
 pub(super) fn resolve_device_targets_to_cidrs(items: &[String]) -> Vec<String> {
-    let has_mac = items.iter().any(|s| crate::store::is_mac_address(s));
+    let has_mac = items.iter().any(|s| parse_mac_address(s).is_some());
     if !has_mac {
         return resolve_device_targets_with_tables(items, "", "");
     }
@@ -287,6 +302,35 @@ pub(super) fn resolve_device_targets_to_cidrs(items: &[String]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mac_parser_matches_existing_validation_and_normalizes_case() {
+        for value in [
+            "AA:BB:CC:DD:EE:FF",
+            " aa:bb:cc:dd:ee:ff ",
+            "00:11:22:33:44:55",
+        ] {
+            assert_eq!(
+                parse_mac_address(value).is_some(),
+                crate::store::is_mac_address(value),
+                "{value:?}"
+            );
+        }
+        assert_eq!(
+            parse_mac_address(" AA:bb:CC:dd:EE:fF "),
+            Some([0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff])
+        );
+        for value in [
+            "",
+            "AA-BB-CC-DD-EE-FF",
+            "AA:BB:CC:DD:EE",
+            "AA:BB:CC:DD:EE:FG",
+            "AA:BB:CC:DD:EE:+F",
+            "AA:BB:CC:DD:EE:FFF",
+        ] {
+            assert!(parse_mac_address(value).is_none(), "{value:?}");
+        }
+    }
 
     #[test]
     fn device_targets_collect_only_requested_macs_and_unique_addresses() {
