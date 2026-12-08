@@ -876,3 +876,876 @@ mod tests {
         assert_eq!(normalize_telemetry_text("a\tb"), "a b");
     }
 }
+
+
+// Server-filter specification evaluation is kept together here so the config compiler
+// only resolves section/balancer inputs and consumes the resulting filter plan.
+
+#[derive(Debug, Clone, Copy, Default)]
+struct OutboundFilterMeta<'a> {
+    protocol: &'a str,
+    transport: &'a str,
+    security: &'a str,
+    port: u16,
+}
+
+struct FilterCriteria<'a> {
+    prefixes: &'a [String],
+    outbounds_filter: &'a [String],
+    regexes: &'a mut [crate::simple_regex::ReusableRegex],
+    regex_configured: bool,
+    countries: &'a [String],
+    countries_configured: bool,
+    proxy_params_enabled: bool,
+    proxy_operator_or: bool,
+    protocols: &'a [String],
+    transports: &'a [String],
+    securities: &'a [String],
+    ports: &'a [String],
+}
+
+pub(super) fn push_unique_trimmed(target: &mut Vec<String>, items: &[String]) {
+    for raw in items {
+        let s = raw.trim();
+        if !s.is_empty() && !target.iter().any(|existing| existing == s) {
+            target.push(s.to_string());
+        }
+    }
+}
+
+fn json_string_list(obj: &Map<String, Value>, key: &str) -> Vec<String> {
+    match obj.get(key) {
+        Some(Value::Array(arr)) => arr
+            .iter()
+            .filter_map(|v| match v {
+                Value::String(s) => {
+                    let t = s.trim();
+                    (!t.is_empty()).then(|| t.to_string())
+                }
+                Value::Number(n) => Some(n.to_string()),
+                _ => None,
+            })
+            .collect(),
+        Some(Value::String(s)) => {
+            let t = s.trim();
+            if t.is_empty() {
+                Vec::new()
+            } else {
+                vec![t.to_string()]
+            }
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn json_flag_enabled(obj: &Map<String, Value>, key: &str) -> bool {
+    match obj.get(key) {
+        Some(Value::Bool(b)) => *b,
+        Some(Value::String(s)) => {
+            let value = s.trim();
+            value == "1"
+                || value.eq_ignore_ascii_case("true")
+                || value.eq_ignore_ascii_case("yes")
+                || value.eq_ignore_ascii_case("on")
+        }
+        Some(Value::Number(n)) => n.as_i64() == Some(1),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod json_flag_tests {
+    use super::*;
+
+    #[test]
+    fn parses_boolean_strings_without_temporary_casefold_strings() {
+        let values = serde_json::json!({
+            "one": "1",
+            "true": "TrUe",
+            "yes": "YES",
+            "on": "On",
+            "false": "OfF",
+            "empty": "  ",
+            "numeric_one": 1,
+            "numeric_two": 2,
+            "boolean": true
+        });
+        let values = values.as_object().expect("JSON object");
+
+        for key in ["one", "true", "yes", "on", "numeric_one", "boolean"] {
+            assert!(json_flag_enabled(values, key), "{key} should be enabled");
+        }
+        for key in ["false", "empty", "numeric_two", "missing"] {
+            assert!(!json_flag_enabled(values, key), "{key} should be disabled");
+        }
+    }
+}
+
+impl ServerFilterSpec {
+    pub(super) fn from_json_map(obj: &Map<String, Value>) -> Self {
+        let filter_mode = obj
+            .get("filter_mode")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        let detect_server_country = obj
+            .get("detect_server_country")
+            .and_then(Value::as_str)
+            .unwrap_or("flag_emoji")
+            .trim()
+            .to_ascii_lowercase();
+        let mut include_countries = json_string_list(obj, "include_countries");
+        push_unique_trimmed(
+            &mut include_countries,
+            &json_string_list(obj, "include_country_flags"),
+        );
+        let mut include_outbounds = json_string_list(obj, "include_outbounds");
+        push_unique_trimmed(
+            &mut include_outbounds,
+            &json_string_list(obj, "include_servers"),
+        );
+        let mut include_securities = json_string_list(obj, "include_securities");
+        push_unique_trimmed(
+            &mut include_securities,
+            &json_string_list(obj, "include_security_types"),
+        );
+        let mut exclude_countries = json_string_list(obj, "exclude_countries");
+        push_unique_trimmed(
+            &mut exclude_countries,
+            &json_string_list(obj, "exclude_country_flags"),
+        );
+        let mut exclude_outbounds = json_string_list(obj, "exclude_outbounds");
+        push_unique_trimmed(
+            &mut exclude_outbounds,
+            &json_string_list(obj, "exclude_servers"),
+        );
+        let mut exclude_securities = json_string_list(obj, "exclude_securities");
+        push_unique_trimmed(
+            &mut exclude_securities,
+            &json_string_list(obj, "exclude_security_types"),
+        );
+        Self {
+            filter_mode,
+            detect_server_country,
+            include_prefixes: json_string_list(obj, "include_prefixes"),
+            include_countries,
+            include_outbounds,
+            include_regex: json_string_list(obj, "include_regex"),
+            include_proxy_parameters: json_flag_enabled(obj, "include_proxy_parameters"),
+            include_protocols: json_string_list(obj, "include_protocols"),
+            include_transports: json_string_list(obj, "include_transports"),
+            include_securities,
+            include_ports: json_string_list(obj, "include_ports"),
+            exclude_prefixes: json_string_list(obj, "exclude_prefixes"),
+            exclude_countries,
+            exclude_outbounds,
+            exclude_regex: json_string_list(obj, "exclude_regex"),
+            exclude_proxy_parameters: json_flag_enabled(obj, "exclude_proxy_parameters"),
+            exclude_protocols: json_string_list(obj, "exclude_protocols"),
+            exclude_transports: json_string_list(obj, "exclude_transports"),
+            exclude_securities,
+            exclude_ports: json_string_list(obj, "exclude_ports"),
+        }
+    }
+
+    fn has_include_rules(&self) -> bool {
+        !self.include_prefixes.is_empty()
+            || !self.include_countries.is_empty()
+            || !self.include_outbounds.is_empty()
+            || self.include_regex.iter().any(|r| !r.trim().is_empty())
+            || (self.include_proxy_parameters
+                && (!self.include_protocols.is_empty()
+                    || !self.include_transports.is_empty()
+                    || !self.include_securities.is_empty()
+                    || !self.include_ports.is_empty()))
+    }
+
+    fn has_exclude_rules(&self) -> bool {
+        !self.exclude_prefixes.is_empty()
+            || !self.exclude_countries.is_empty()
+            || !self.exclude_outbounds.is_empty()
+            || self.exclude_regex.iter().any(|r| !r.trim().is_empty())
+            || (self.exclude_proxy_parameters
+                && (!self.exclude_protocols.is_empty()
+                    || !self.exclude_transports.is_empty()
+                    || !self.exclude_securities.is_empty()
+                    || !self.exclude_ports.is_empty()))
+    }
+
+    pub(super) fn has_any_rule(&self) -> bool {
+        self.has_include_rules() || self.has_exclude_rules()
+    }
+}
+
+fn port_matches_filter_condition(port: u16, cond: &str) -> bool {
+    if port == 0 {
+        return false;
+    }
+    let clean = cond.trim();
+    if clean.is_empty() {
+        return false;
+    }
+    if let Some((lo_s, hi_s)) = clean.split_once(['-', ':'])
+        && let (Ok(lo), Ok(hi)) = (lo_s.trim().parse::<u16>(), hi_s.trim().parse::<u16>())
+    {
+        return (lo..=hi).contains(&port);
+    }
+    clean.parse::<u16>().is_ok_and(|exact| exact == port)
+}
+
+fn build_outbound_filter_meta_map<'a, O: std::borrow::Borrow<Value>>(
+    outbounds: &'a [O],
+) -> HashMap<&'a str, OutboundFilterMeta<'a>> {
+    let mut map = HashMap::with_capacity(outbounds.len());
+    for ob_ref in outbounds {
+        let ob = ob_ref.borrow();
+        let Some(tag) = ob.get("tag").and_then(Value::as_str) else {
+            continue;
+        };
+        let protocol = ob
+            .get("type")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
+        let transport = ob
+            .pointer("/transport/type")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| {
+                if protocol.eq_ignore_ascii_case("hysteria2")
+                    || protocol.eq_ignore_ascii_case("tuic")
+                {
+                    "quic"
+                } else if !protocol.is_empty()
+                    && !protocol.eq_ignore_ascii_case("urltest")
+                    && !protocol.eq_ignore_ascii_case("selector")
+                    && !protocol.eq_ignore_ascii_case("direct")
+                    && !protocol.eq_ignore_ascii_case("block")
+                {
+                    "tcp"
+                } else {
+                    ""
+                }
+            });
+        let security = if ob.pointer("/tls/reality/enabled").and_then(Value::as_bool) == Some(true)
+        {
+            "reality"
+        } else if ob.pointer("/tls/enabled").and_then(Value::as_bool) == Some(true)
+            || ob
+                .get("tls")
+                .and_then(Value::as_object)
+                .is_some_and(|t| t.get("enabled").and_then(Value::as_bool) != Some(false))
+        {
+            "tls"
+        } else if !protocol.is_empty() {
+            "none"
+        } else {
+            ""
+        };
+        let port = ob
+            .get("server_port")
+            .and_then(Value::as_u64)
+            .and_then(|p| u16::try_from(p).ok())
+            .unwrap_or(0);
+        map.insert(
+            tag,
+            OutboundFilterMeta {
+                protocol,
+                transport,
+                security,
+                port,
+            },
+        );
+    }
+    map
+}
+
+pub(super) fn prefix_matches_tag(tag: &str, tag_srcs: &[&OutboundSource], raw_prefix: &str) -> bool {
+    let prefix = raw_prefix
+        .trim()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .trim();
+    if prefix.is_empty() {
+        return false;
+    }
+    if tag_srcs.iter().any(|source| {
+        source.id.eq_ignore_ascii_case(prefix)
+            || source.name.trim().eq_ignore_ascii_case(prefix)
+            || source
+                .node_prefix
+                .trim()
+                .trim_start_matches('[')
+                .trim_end_matches(']')
+                .trim()
+                .eq_ignore_ascii_case(prefix)
+    }) {
+        return true;
+    }
+
+    if let Some(after_open) = tag.strip_prefix('[') {
+        after_open
+            .get(..prefix.len())
+            .is_some_and(|candidate| candidate.eq_ignore_ascii_case(prefix))
+            && after_open.as_bytes().get(prefix.len()) == Some(&b']')
+    } else {
+        tag.get(..prefix.len())
+            .is_some_and(|candidate| candidate.eq_ignore_ascii_case(prefix))
+            && matches!(tag.as_bytes().get(prefix.len()), Some(b' ') | Some(b'_'))
+    }
+}
+
+fn display_name_for_filter<'a>(
+    tag: &'a str,
+    tag_srcs: &[&OutboundSource],
+    known_prefixes: &[String],
+) -> &'a str {
+    let mut name = strip_node_tag_prefix(tag, known_prefixes);
+    for src in tag_srcs {
+        if let Some(after) = name
+            .strip_prefix(&src.id)
+            .and_then(|rest| rest.strip_prefix('_'))
+        {
+            let trimmed = after.trim();
+            if !trimmed.is_empty() {
+                name = trimmed;
+                break;
+            }
+        }
+    }
+    name
+}
+
+fn candidate_matches_criteria(
+    tag: &str,
+    display_name: &str,
+    country_upper: &str,
+    tag_srcs: &[&OutboundSource],
+    known_prefixes: &[String],
+    ob_meta: Option<&OutboundFilterMeta>,
+    criteria: &mut FilterCriteria<'_>,
+) -> bool {
+    let prefix_matched = !criteria.prefixes.is_empty()
+        && criteria
+            .prefixes
+            .iter()
+            .any(|p| prefix_matches_tag(tag, tag_srcs, p));
+    let name_matched = (!criteria.outbounds_filter.is_empty()
+        && criteria
+            .outbounds_filter
+            .iter()
+            .any(|flt| server_tag_matches(tag, flt, known_prefixes)))
+        || criteria
+            .regexes
+            .iter_mut()
+            .any(|regex| regex.is_match(tag) || regex.is_match(display_name));
+    let country_matched = !country_upper.is_empty()
+        && criteria.countries_configured
+        && criteria
+            .countries
+            .iter()
+            .any(|country| country.trim().eq_ignore_ascii_case(country_upper));
+    let base_configured = !criteria.prefixes.is_empty()
+        || !criteria.outbounds_filter.is_empty()
+        || criteria.regex_configured
+        || criteria.countries_configured;
+    let base_matches = prefix_matched || name_matched || country_matched;
+
+    if !criteria.proxy_params_enabled {
+        return base_matches;
+    }
+
+    let proto = ob_meta.map(|m| m.protocol).unwrap_or("");
+    let trans = ob_meta.map(|m| m.transport).unwrap_or("");
+    let sec = ob_meta.map(|m| m.security).unwrap_or("");
+    let port = ob_meta.map(|m| m.port).unwrap_or(0);
+
+    let attr_matches = |val: &str, selected: &[String]| -> bool {
+        if selected.is_empty() {
+            true
+        } else {
+            !val.is_empty() && selected.iter().any(|s| s.eq_ignore_ascii_case(val))
+        }
+    };
+    let port_matches = |p: u16, selected: &[String]| -> bool {
+        if selected.is_empty() {
+            true
+        } else {
+            p > 0 && selected.iter().any(|c| port_matches_filter_condition(p, c))
+        }
+    };
+
+    if criteria.proxy_operator_or {
+        let any_param = (!criteria.protocols.is_empty() && attr_matches(proto, criteria.protocols))
+            || (!criteria.transports.is_empty() && attr_matches(trans, criteria.transports))
+            || (!criteria.securities.is_empty() && attr_matches(sec, criteria.securities))
+            || (!criteria.ports.is_empty() && port_matches(port, criteria.ports));
+        return base_matches || any_param;
+    }
+
+    let eff_base = if !base_configured { true } else { base_matches };
+    let all_params = attr_matches(proto, criteria.protocols)
+        && attr_matches(trans, criteria.transports)
+        && attr_matches(sec, criteria.securities)
+        && port_matches(port, criteria.ports);
+    eff_base && all_params
+}
+
+pub(super) fn apply_server_filter_spec<O: std::borrow::Borrow<Value>>(
+    tags: &[String],
+    spec: &ServerFilterSpec,
+    sources: &[OutboundSource],
+    source_tag_map: &HashMap<String, Vec<String>>,
+    outbounds: &[O],
+) -> Vec<String> {
+    let mode = spec.filter_mode.trim();
+    if mode.eq_ignore_ascii_case("disabled")
+        || mode.eq_ignore_ascii_case("all")
+        || !spec.has_any_rule()
+    {
+        return tags.to_vec();
+    }
+    if tags.is_empty() {
+        return Vec::new();
+    }
+
+    let include_mode = mode.eq_ignore_ascii_case("include");
+    let exclude_mode = mode.eq_ignore_ascii_case("exclude");
+    let has_include_rules = spec.has_include_rules();
+    let evaluate_include = include_mode || (!exclude_mode && has_include_rules);
+    let evaluate_exclude = !include_mode;
+
+    let include_regex_configured = evaluate_include
+        && spec
+            .include_regex
+            .iter()
+            .any(|pattern| !pattern.trim().is_empty());
+    let exclude_regex_configured = evaluate_exclude
+        && spec
+            .exclude_regex
+            .iter()
+            .any(|pattern| !pattern.trim().is_empty());
+    let include_countries_configured = evaluate_include
+        && spec
+            .include_countries
+            .iter()
+            .any(|country| !country.trim().is_empty());
+    let exclude_countries_configured = evaluate_exclude
+        && spec
+            .exclude_countries
+            .iter()
+            .any(|country| !country.trim().is_empty());
+    let has_country_filter = include_countries_configured || exclude_countries_configured;
+
+    let detect_mode = spec.detect_server_country.trim();
+    let disable_country_detect = detect_mode.eq_ignore_ascii_case("none")
+        || detect_mode == "0"
+        || detect_mode.eq_ignore_ascii_case("false")
+        || detect_mode.eq_ignore_ascii_case("off")
+        || detect_mode.eq_ignore_ascii_case("disabled");
+    let use_flag_only = detect_mode.eq_ignore_ascii_case("flag_emoji");
+    let needs_country = has_country_filter && !disable_country_detect;
+
+    let needs_display_name =
+        include_regex_configured || exclude_regex_configured || (needs_country && use_flag_only);
+    let needs_prefix_match = (evaluate_include && !spec.include_prefixes.is_empty())
+        || (evaluate_exclude && !spec.exclude_prefixes.is_empty());
+    let needs_outbound_name_match = (evaluate_include && !spec.include_outbounds.is_empty())
+        || (evaluate_exclude && !spec.exclude_outbounds.is_empty());
+    let needs_source_map = needs_prefix_match || needs_display_name;
+    let needs_known_prefixes = needs_display_name || needs_outbound_name_match;
+
+    let known_prefixes: Vec<String> = if needs_known_prefixes {
+        sources
+            .iter()
+            .filter(|s| s.prefix_nodes && !s.node_prefix.trim().is_empty())
+            .map(|s| s.node_prefix.trim().to_string())
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    let mut tag_sources: HashMap<&str, Vec<&OutboundSource>> = HashMap::new();
+    if needs_source_map {
+        let src_by_id: HashMap<&str, &OutboundSource> =
+            sources.iter().map(|s| (s.id.as_str(), s)).collect();
+        for (src_id, src_tags) in source_tag_map {
+            if let Some(&src) = src_by_id.get(src_id.as_str()) {
+                for tag in src_tags {
+                    let list = tag_sources.entry(tag.as_str()).or_default();
+                    if !list.iter().any(|existing| existing.id == src.id) {
+                        list.push(src);
+                    }
+                }
+            }
+        }
+    }
+
+    let compile_regexes = |patterns: &[String]| {
+        patterns
+            .iter()
+            .filter_map(|pattern| {
+                crate::simple_regex::CompiledRegex::new(pattern.trim())
+                    .map(crate::simple_regex::ReusableRegex::new)
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut inc_regexes = if evaluate_include {
+        compile_regexes(&spec.include_regex)
+    } else {
+        Vec::new()
+    };
+    let mut exc_regexes = if evaluate_exclude {
+        compile_regexes(&spec.exclude_regex)
+    } else {
+        Vec::new()
+    };
+    let mut inc_criteria = FilterCriteria {
+        prefixes: &spec.include_prefixes,
+        outbounds_filter: &spec.include_outbounds,
+        regexes: &mut inc_regexes,
+        regex_configured: include_regex_configured,
+        countries: &spec.include_countries,
+        countries_configured: include_countries_configured,
+        proxy_params_enabled: evaluate_include && spec.include_proxy_parameters,
+        proxy_operator_or: false,
+        protocols: &spec.include_protocols,
+        transports: &spec.include_transports,
+        securities: &spec.include_securities,
+        ports: &spec.include_ports,
+    };
+    let mut exc_criteria = FilterCriteria {
+        prefixes: &spec.exclude_prefixes,
+        outbounds_filter: &spec.exclude_outbounds,
+        regexes: &mut exc_regexes,
+        regex_configured: exclude_regex_configured,
+        countries: &spec.exclude_countries,
+        countries_configured: exclude_countries_configured,
+        proxy_params_enabled: evaluate_exclude && spec.exclude_proxy_parameters,
+        proxy_operator_or: true,
+        protocols: &spec.exclude_protocols,
+        transports: &spec.exclude_transports,
+        securities: &spec.exclude_securities,
+        ports: &spec.exclude_ports,
+    };
+
+    let has_proxy_parameters =
+        |protocols: &[String], transports: &[String], securities: &[String], ports: &[String]| {
+            !(protocols.is_empty()
+                && transports.is_empty()
+                && securities.is_empty()
+                && ports.is_empty())
+        };
+    let needs_outbound_meta = (evaluate_include
+        && spec.include_proxy_parameters
+        && has_proxy_parameters(
+            &spec.include_protocols,
+            &spec.include_transports,
+            &spec.include_securities,
+            &spec.include_ports,
+        ))
+        || (evaluate_exclude
+            && spec.exclude_proxy_parameters
+            && has_proxy_parameters(
+                &spec.exclude_protocols,
+                &spec.exclude_transports,
+                &spec.exclude_securities,
+                &spec.exclude_ports,
+            ));
+    let outbound_meta = needs_outbound_meta.then(|| build_outbound_filter_meta_map(outbounds));
+
+    tags.iter()
+        .filter(|tag| {
+            let tag_srcs: &[&OutboundSource] = if needs_source_map {
+                tag_sources
+                    .get(tag.as_str())
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[])
+            } else {
+                &[]
+            };
+            let display_name = if needs_display_name {
+                display_name_for_filter(tag, tag_srcs, &known_prefixes)
+            } else {
+                tag.as_str()
+            };
+            let cc = if !needs_country {
+                String::new()
+            } else if use_flag_only {
+                extract_flag_emoji_country_code(display_name)
+                    .if_empty_then(|| extract_flag_emoji_country_code(tag))
+            } else {
+                detect_country_code(tag)
+            }
+            .to_ascii_uppercase();
+            let ob_meta = outbound_meta
+                .as_ref()
+                .and_then(|meta| meta.get(tag.as_str()));
+
+            let is_included = !evaluate_include
+                || candidate_matches_criteria(
+                    tag,
+                    display_name,
+                    &cc,
+                    tag_srcs,
+                    &known_prefixes,
+                    ob_meta,
+                    &mut inc_criteria,
+                );
+            let is_excluded = evaluate_exclude
+                && candidate_matches_criteria(
+                    tag,
+                    display_name,
+                    &cc,
+                    tag_srcs,
+                    &known_prefixes,
+                    ob_meta,
+                    &mut exc_criteria,
+                );
+
+            if include_mode {
+                is_included
+            } else if exclude_mode {
+                !is_excluded
+            } else {
+                is_included && !is_excluded
+            }
+        })
+        .cloned()
+        .collect()
+}
+trait EmptyFallback {
+    fn if_empty_then<F: FnOnce() -> String>(self, f: F) -> String;
+}
+
+impl EmptyFallback for String {
+    fn if_empty_then<F: FnOnce() -> String>(self, f: F) -> String {
+        if self.is_empty() { f() } else { self }
+    }
+}
+
+
+#[cfg(test)]
+mod outbound_filter_meta_tests {
+    use super::*;
+
+    #[test]
+    fn outbound_filter_metadata_borrows_values_and_preserves_default_transport_rules() {
+        let outbounds = vec![
+            serde_json::json!({"tag": "hy2", "type": "Hysteria2", "server_port": 443}),
+            serde_json::json!({
+                "tag": "ws",
+                "type": "VLESS",
+                "transport": {"type": "WebSocket"},
+                "tls": {"enabled": true},
+                "server_port": 8443
+            }),
+            serde_json::json!({"tag": "direct", "type": "direct"}),
+        ];
+
+        let metadata = build_outbound_filter_meta_map(&outbounds);
+
+        let hy2 = metadata.get("hy2").expect("Hysteria2 metadata");
+        assert_eq!(hy2.protocol, "Hysteria2");
+        assert_eq!(hy2.transport, "quic");
+        assert_eq!(hy2.security, "none");
+        assert_eq!(hy2.port, 443);
+
+        let ws = metadata.get("ws").expect("WebSocket metadata");
+        assert_eq!(ws.protocol, "VLESS");
+        assert_eq!(ws.transport, "WebSocket");
+        assert_eq!(ws.security, "tls");
+        assert_eq!(ws.port, 8443);
+
+        let direct = metadata.get("direct").expect("direct metadata");
+        assert_eq!(direct.transport, "");
+        assert_eq!(direct.security, "none");
+    }
+}
+
+
+#[cfg(test)]
+mod filter_country_criteria_tests {
+    use super::*;
+
+    #[test]
+    fn empty_country_entries_do_not_enable_proxy_parameter_base_filter() {
+        let countries = vec!["  ".to_string()];
+        let mut regexes = Vec::new();
+        let mut criteria = FilterCriteria {
+            prefixes: &[],
+            outbounds_filter: &[],
+            regexes: &mut regexes,
+            regex_configured: false,
+            countries: &countries,
+            countries_configured: false,
+            proxy_params_enabled: true,
+            proxy_operator_or: false,
+            protocols: &[],
+            transports: &[],
+            securities: &[],
+            ports: &[],
+        };
+
+        assert!(candidate_matches_criteria(
+            "node",
+            "node",
+            "",
+            &[],
+            &[],
+            None,
+            &mut criteria
+        ));
+    }
+
+    #[test]
+    fn configured_country_filter_requires_a_country_match() {
+        let countries = vec!["NL".to_string()];
+        let mut regexes = Vec::new();
+        let mut criteria = FilterCriteria {
+            prefixes: &[],
+            outbounds_filter: &[],
+            regexes: &mut regexes,
+            regex_configured: false,
+            countries: &countries,
+            countries_configured: true,
+            proxy_params_enabled: true,
+            proxy_operator_or: false,
+            protocols: &[],
+            transports: &[],
+            securities: &[],
+            ports: &[],
+        };
+
+        assert!(!candidate_matches_criteria(
+            "node",
+            "node",
+            "DE",
+            &[],
+            &[],
+            None,
+            &mut criteria
+        ));
+        assert!(candidate_matches_criteria(
+            "node",
+            "node",
+            "NL",
+            &[],
+            &[],
+            None,
+            &mut criteria
+        ));
+    }
+}
+
+#[cfg(test)]
+mod server_filter_evaluation_tests {
+    use super::*;
+
+    fn run_prefix_filter(
+        mode: &str,
+        include_prefixes: &[&str],
+        exclude_prefixes: &[&str],
+        tags: &[&str],
+    ) -> Vec<String> {
+        let spec = ServerFilterSpec {
+            filter_mode: mode.to_string(),
+            include_prefixes: include_prefixes
+                .iter()
+                .map(|value| value.to_string())
+                .collect(),
+            exclude_prefixes: exclude_prefixes
+                .iter()
+                .map(|value| value.to_string())
+                .collect(),
+            ..ServerFilterSpec::default()
+        };
+        let owned_tags = tags.iter().map(|tag| tag.to_string()).collect::<Vec<_>>();
+        let sources: Vec<OutboundSource> = Vec::new();
+        let source_tag_map: HashMap<String, Vec<String>> = HashMap::new();
+        let outbounds: Vec<Value> = Vec::new();
+
+        apply_server_filter_spec(&owned_tags, &spec, &sources, &source_tag_map, &outbounds)
+    }
+
+    #[test]
+    fn include_mode_ignores_exclude_criteria() {
+        assert_eq!(
+            run_prefix_filter("include", &["EU"], &["EU"], &["EU node", "US node"]),
+            vec!["EU node".to_string()]
+        );
+    }
+
+    #[test]
+    fn exclude_mode_ignores_include_criteria() {
+        assert_eq!(
+            run_prefix_filter(
+                "exclude",
+                &["US"],
+                &["US"],
+                &["EU node", "US node", "Other"]
+            ),
+            vec!["EU node".to_string(), "Other".to_string()]
+        );
+    }
+
+    #[test]
+    fn mixed_mode_without_include_rules_applies_only_exclusions() {
+        assert_eq!(
+            run_prefix_filter("mixed", &[], &["US"], &["EU node", "US node", "Other"]),
+            vec!["EU node".to_string(), "Other".to_string()]
+        );
+    }
+
+    #[test]
+    fn mixed_mode_combines_include_and_exclude_in_original_order() {
+        assert_eq!(
+            run_prefix_filter(
+                "mixed",
+                &["EU"],
+                &["EU bad"],
+                &["EU good", "US node", "EU bad node"]
+            ),
+            vec!["EU good".to_string()]
+        );
+    }
+
+    #[test]
+    fn include_mode_without_include_rules_keeps_existing_empty_result() {
+        assert!(run_prefix_filter("include", &[], &["US"], &["EU node", "US node"]).is_empty());
+    }
+
+    #[test]
+    fn active_proxy_parameter_filters_use_outbound_metadata() {
+        let include_spec = ServerFilterSpec {
+            filter_mode: "include".to_string(),
+            include_proxy_parameters: true,
+            include_protocols: vec!["vless".to_string()],
+            ..ServerFilterSpec::default()
+        };
+        let exclude_spec = ServerFilterSpec {
+            filter_mode: "exclude".to_string(),
+            exclude_proxy_parameters: true,
+            exclude_protocols: vec!["vless".to_string()],
+            ..ServerFilterSpec::default()
+        };
+        let tags = vec!["node-vless".to_string(), "node-vmess".to_string()];
+        let sources: Vec<OutboundSource> = Vec::new();
+        let source_tag_map: HashMap<String, Vec<String>> = HashMap::new();
+        let outbounds = vec![
+            serde_json::json!({"tag": "node-vless", "type": "vless", "server_port": 443}),
+            serde_json::json!({"tag": "node-vmess", "type": "vmess", "server_port": 443}),
+        ];
+
+        assert_eq!(
+            apply_server_filter_spec(&tags, &include_spec, &sources, &source_tag_map, &outbounds,),
+            vec!["node-vless".to_string()]
+        );
+        assert_eq!(
+            apply_server_filter_spec(&tags, &exclude_spec, &sources, &source_tag_map, &outbounds,),
+            vec!["node-vmess".to_string()]
+        );
+    }
+}
