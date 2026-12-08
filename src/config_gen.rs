@@ -14844,7 +14844,7 @@ fn collect_atomic_condition_parts_with_tables(
     if !raw_client_targets.is_empty() {
         let mut cidrs = match tables {
             Some((arp, leases)) => {
-                resolve_device_targets_with_tables(&raw_client_targets, arp, leases)
+                self::network_lists::resolve_device_targets_with_tables(&raw_client_targets, arp, leases)
             }
             None => resolve_device_targets_to_cidrs(&raw_client_targets),
         };
