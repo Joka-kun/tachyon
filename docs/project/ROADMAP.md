@@ -4,6 +4,8 @@ Last updated: 2026-12-08
 
 ## Current baseline
 
+- Source `68fca7dd`: device-target resolution now indexes only explicitly requested normalized MACs and collects their unique IPv4 addresses in one shared set; unrelated ARP/DHCP rows no longer populate per-MAC maps. Preserve sorted CIDRs, flag handling and case-insensitive MAC matching; add a focused regression test. Structural work/allocation reduction only; exact-source CI and on-device measurements remain pending.
+
 - **Latest verification, 2026-12-08:** source optimization [7377afab](https://github.com/Joka-kun/tachyon/commit/7377afabfe1f0d7de00120930ad0c980dccde556) removes the temporary normalized separator string and token vector from dynamic server-name telemetry classification. Borrowed token iteration preserves separator semantics, empty tokens and the single-token 2D/3D exception; regression coverage added in the same module. Subsequent source head `40de6704` applies rustfmt corrections for the prior inactive-filter change. CI #2974 completed successfully; #2977 failed at formatting, not runtime tests. [CI #2979](https://github.com/Joka-kun/tachyon/actions/runs/48110379351) on `40de6704` was pending at observation; qualification of the new code is not yet established. These results supersede the older CI observations below.
 - Exact inventory at `7377afab`: 660 tracked blobs, 29,064,297 bytes, zero duplicate blob groups and zero temporary/backup/build-directory name matches in the scan. No files or dependencies added or removed; no proven safe deletion candidate. Allocation reduction is structural only, not a measured router performance improvement.
 
