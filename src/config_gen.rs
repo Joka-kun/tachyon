@@ -42,17 +42,17 @@ mod uri_common;
 mod wdtt;
 mod xhttp;
 
-pub(crate) use self::server_filter::subscription_keyword_passes;
-use self::network_lists::{parse_valid_cidr_token, resolve_device_targets_to_cidrs};
-#[cfg(test)]
-use self::network_lists::resolve_device_targets_with_tables;
-use self::server_filter::{CompiledSourceFilter, server_tag_matches, strip_node_tag_prefix};
 pub(crate) use self::network_lists::is_low_ram_device;
 pub use self::network_lists::{
     canonical_community_subnet_service, community_service_has_subnet_list, community_subnet_url,
     is_community_list_token, is_local_ruleset_path, is_remote_ruleset_url, parse_valid_cidr_list,
     resolve_tachyon_list_canonical_name,
 };
+use self::network_lists::{parse_valid_cidr_token, resolve_device_targets_to_cidrs};
+#[cfg(test)]
+use self::network_lists::resolve_device_targets_with_tables;
+pub(crate) use self::server_filter::subscription_keyword_passes;
+use self::server_filter::{CompiledSourceFilter, server_tag_matches, strip_node_tag_prefix};
 #[cfg(test)]
 use self::server_filter::{
     is_dynamic_telemetry_segment, matches_iso_or_eu_telemetry_date, passes_source_filters,

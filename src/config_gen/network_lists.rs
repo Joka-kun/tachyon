@@ -66,12 +66,43 @@ pub fn canonical_community_subnet_service(service: &str) -> &str {
 pub fn community_service_has_subnet_list(service: &str) -> bool {
     let canonical = canonical_community_subnet_service(service);
     const SUBNET_SERVICES: &[&str] = &[
-        "twitter", "meta", "discord", "roblox", "telegram", "cloudflare", "hetzner", "ovh",
-        "digitalocean", "cloudfront", "google_meet", "zoom_teams", "discord_voice", "callofduty",
-        "game_backends", "cs2_dota2", "playstation", "doh_dot_dns", "vps_clouds",
-        "et_spamhaus_block", "hagezi_tif_ip_block", "botnet_attackers_ip_block", "antifilter",
-        "refilter", "ru_blocked", "ru_blocked_all", "ru_domains", "ru_whitelist", "fastly",
-        "games_all", "geoip_cn", "geoip_ru", "geoip_us", "netflix", "origin", "pubg", "tor",
+        "twitter",
+        "meta",
+        "discord",
+        "roblox",
+        "telegram",
+        "cloudflare",
+        "hetzner",
+        "ovh",
+        "digitalocean",
+        "cloudfront",
+        "google_meet",
+        "zoom_teams",
+        "discord_voice",
+        "callofduty",
+        "game_backends",
+        "cs2_dota2",
+        "playstation",
+        "doh_dot_dns",
+        "vps_clouds",
+        "et_spamhaus_block",
+        "hagezi_tif_ip_block",
+        "botnet_attackers_ip_block",
+        "antifilter",
+        "refilter",
+        "ru_blocked",
+        "ru_blocked_all",
+        "ru_domains",
+        "ru_whitelist",
+        "fastly",
+        "games_all",
+        "geoip_cn",
+        "geoip_ru",
+        "geoip_us",
+        "netflix",
+        "origin",
+        "pubg",
+        "tor",
     ];
     SUBNET_SERVICES
         .iter()
@@ -97,8 +128,11 @@ pub fn community_subnet_url(service: &str) -> Option<String> {
 pub fn is_remote_ruleset_url(token: &str) -> bool {
     let t = token.trim();
     !t.chars().any(char::is_whitespace)
-        && (t.get(..7).is_some_and(|prefix| prefix.eq_ignore_ascii_case("http://"))
-            || t.get(..8).is_some_and(|prefix| prefix.eq_ignore_ascii_case("https://")))
+        && (t
+            .get(..7)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("http://"))
+            || t.get(..8)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("https://")))
 }
 
 pub fn is_local_ruleset_path(token: &str) -> bool {
@@ -134,9 +168,11 @@ pub fn is_local_ruleset_path(token: &str) -> bool {
         && ext.chars().all(|c| c.is_ascii_alphanumeric())
     {
         return !t.chars().any(char::is_whitespace)
-            || ["json", "srs", "trs", "tsr", "txt", "lst", "adblock", "hosts"]
-                .iter()
-                .any(|known| ext.eq_ignore_ascii_case(known));
+            || [
+                "json", "srs", "trs", "tsr", "txt", "lst", "adblock", "hosts",
+            ]
+            .iter()
+            .any(|known| ext.eq_ignore_ascii_case(known));
     }
     false
 }
@@ -201,18 +237,12 @@ pub(super) fn resolve_device_targets_with_tables(
     if has_mac {
         for line in arp_content.lines().skip(1) {
             let mut fields = line.split_whitespace();
-            let (Some(ip), Some(_hw_type), Some(flags), Some(mac)) = (
-                fields.next(),
-                fields.next(),
-                fields.next(),
-                fields.next(),
-            ) else {
+            let (Some(ip), Some(_hw_type), Some(flags), Some(mac)) =
+                (fields.next(), fields.next(), fields.next(), fields.next())
+            else {
                 continue;
             };
-            if flags == "0x0"
-                || !crate::store::is_mac_address(mac)
-                || mac == "00:00:00:00:00:00"
-            {
+            if flags == "0x0" || !crate::store::is_mac_address(mac) || mac == "00:00:00:00:00:00" {
                 continue;
             }
             if let Ok(v4) = ip.parse::<std::net::Ipv4Addr>() {
