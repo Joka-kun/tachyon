@@ -32,6 +32,7 @@ mod desync;
 mod fptn;
 mod masque;
 mod network_lists;
+mod outbound_dedup;
 mod proxy_uri;
 mod server_filter;
 #[cfg(feature = "server-inbounds")]
@@ -52,6 +53,8 @@ pub use self::network_lists::{
     resolve_tachyon_list_canonical_name,
 };
 use self::network_lists::{parse_valid_cidr_token, resolve_device_targets_to_cidrs};
+use self::outbound_dedup::outbound_dedup_key;
+pub(crate) use self::outbound_dedup::outbound_dedup_key_pub;
 pub(crate) use self::server_filter::subscription_keyword_passes;
 use self::server_filter::{CompiledSourceFilter, server_tag_matches, strip_node_tag_prefix};
 #[cfg(test)]
@@ -2229,214 +2232,6 @@ where
         }
     }
     nodes
-}
-
-fn compact_dedup_json(val: Option<&Value>) -> String {
-    match val {
-        None | Some(Value::Null) => String::new(),
-        Some(Value::String(s)) => s.trim().to_string(),
-        Some(Value::Bool(b)) => b.to_string(),
-        Some(Value::Number(n)) => n.to_string(),
-        Some(v) => v.to_string(),
-    }
-}
-
-fn outbound_dedup_key(node: &ParsedProxyNode) -> String {
-    let host = node.server.trim().to_ascii_lowercase();
-    if host.is_empty() {
-        return String::new();
-    }
-    let ob = &node.outbound_json;
-    let tls = ob.get("tls");
-    let tls_enabled = tls
-        .and_then(|t| t.get("enabled"))
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let sni = tls
-        .and_then(|t| t.get("server_name"))
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim()
-        .to_ascii_lowercase();
-    let pbk = tls
-        .and_then(|t| t.get("reality"))
-        .and_then(|r| r.get("public_key"))
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim();
-    let sid = tls
-        .and_then(|t| t.get("reality"))
-        .and_then(|r| r.get("short_id"))
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim();
-    let pq_reality = tls
-        .and_then(|t| t.get("reality"))
-        .and_then(|r| r.get("support_x25519mlkem768"))
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let alpn = compact_dedup_json(tls.and_then(|t| t.get("alpn")));
-    let utls_fp = tls
-        .and_then(|t| t.get("utls"))
-        .and_then(|u| u.get("fingerprint"))
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim()
-        .to_ascii_lowercase();
-    let tls_insecure = tls
-        .and_then(|t| t.get("insecure"))
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let cert_sha = compact_dedup_json(tls.and_then(|t| t.get("certificate_sha256")));
-    let tls_frag = compact_dedup_json(tls.and_then(|t| t.get("fragment")));
-
-    let tr = ob.get("transport");
-    let tr_type = tr
-        .and_then(|t| t.get("type"))
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim()
-        .to_ascii_lowercase();
-    let tr_path = tr
-        .and_then(|t| t.get("path"))
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim();
-    let tr_host = tr
-        .and_then(|t| {
-            t.get("host").and_then(|h| {
-                h.as_str().or_else(|| {
-                    h.as_array()
-                        .and_then(|arr| arr.iter().find_map(Value::as_str))
-                })
-            })
-        })
-        .or_else(|| {
-            tr.and_then(|t| t.get("headers"))
-                .and_then(|h| h.get("Host").or_else(|| h.get("host")))
-                .and_then(Value::as_str)
-        })
-        .unwrap_or("")
-        .trim()
-        .to_ascii_lowercase();
-    let tr_mode = tr
-        .and_then(|t| t.get("mode"))
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim()
-        .to_ascii_lowercase();
-    let tr_svc = tr
-        .and_then(|t| t.get("service_name"))
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim();
-    let tr_xpad = compact_dedup_json(tr.and_then(|t| t.get("x_padding_bytes")));
-    let tr_spl = compact_dedup_json(tr.and_then(|t| t.get("session_placement")));
-    let tr_uhm = compact_dedup_json(tr.and_then(|t| t.get("uplink_http_method")));
-    let tr_post = compact_dedup_json(tr.and_then(|t| t.get("sc_max_each_post_bytes")));
-    let tr_extra = compact_dedup_json(tr.and_then(|t| t.get("extra")));
-
-    let flow = ob
-        .get("flow")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim()
-        .to_ascii_lowercase();
-    let enc = ob
-        .get("encryption")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim();
-    let detour = ob
-        .get("detour")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim();
-    let cred = ob
-        .get("uuid")
-        .or_else(|| ob.get("password"))
-        .or_else(|| ob.get("secret"))
-        .or_else(|| ob.get("psk"))
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim();
-    let user = ob
-        .get("username")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim();
-    let method = ob
-        .get("method")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim()
-        .to_ascii_lowercase();
-    let plugin = ob
-        .get("plugin")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim();
-    let plugin_opts = compact_dedup_json(ob.get("plugin_opts"));
-    let sec = ob
-        .get("security")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim()
-        .to_ascii_lowercase();
-    let aid = compact_dedup_json(ob.get("alter_id"));
-    let cc = ob
-        .get("congestion_control")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim()
-        .to_ascii_lowercase();
-    let urm = ob
-        .get("udp_relay_mode")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim()
-        .to_ascii_lowercase();
-    let ver = compact_dedup_json(ob.get("version"));
-    let srv_ports = compact_dedup_json(ob.get("server_ports"));
-    let obfs = compact_dedup_json(ob.get("obfs"));
-    let finalmask = compact_dedup_json(ob.get("finalmask"));
-    let frag = compact_dedup_json(ob.get("fragment"));
-
-    let wg_priv = ob
-        .get("private_key")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim();
-    let wg_pub = ob
-        .get("peer_public_key")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim();
-    let wg_psk = ob
-        .get("pre_shared_key")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim();
-    let wg_addr = compact_dedup_json(ob.get("local_address").or_else(|| ob.get("address")));
-    let wg_peers = compact_dedup_json(ob.get("peers"));
-    let awg_params = [
-        "jc", "jmin", "jmax", "s1", "s2", "s3", "s4", "h1", "h2", "h3", "h4",
-    ]
-    .iter()
-    .map(|k| compact_dedup_json(ob.get(*k)))
-    .collect::<Vec<_>>()
-    .join(",");
-
-    format!(
-        "{}|{}|{}|{detour}|{enc}|{tls_enabled}|{sni}|{pbk}|{sid}|{pq_reality}|{alpn}|{utls_fp}|{tls_insecure}|{cert_sha}|{tls_frag}|{tr_type}|{tr_path}|{tr_host}|{tr_mode}|{tr_svc}|{tr_xpad}|{tr_spl}|{tr_uhm}|{tr_post}|{tr_extra}|{flow}|{user}|{cred}|{method}|{plugin}|{plugin_opts}|{sec}|{aid}|{cc}|{urm}|{ver}|{srv_ports}|{obfs}|{finalmask}|{frag}|{wg_priv}|{wg_pub}|{wg_psk}|{wg_addr}|{wg_peers}|{awg_params}",
-        node.protocol.to_ascii_lowercase(),
-        host,
-        node.server_port
-    )
-}
-
-pub(crate) fn outbound_dedup_key_pub(node: &ParsedProxyNode) -> String {
-    outbound_dedup_key(node)
 }
 
 pub(crate) fn is_usable_sub_node(node: &ParsedProxyNode) -> bool {
@@ -28608,6 +28403,89 @@ proxies:
             relay_a.outbound_json.clone(),
         );
         assert_eq!(outbound_dedup_key(&relay_a), outbound_dedup_key(&exact_dup));
+    }
+
+    #[test]
+    fn outbound_dedup_key_casefolds_ascii_fields_without_changing_other_fields() {
+        let mut upper = ParsedProxyNode {
+            protocol: "VLESS".to_string(),
+            server: "NODE.EXAMPLE".to_string(),
+            server_port: 443,
+            outbound_json: json!({
+                "tls": {
+                    "enabled": true,
+                    "server_name": "SNI.EXAMPLE",
+                    "reality": {
+                        "public_key": "public-key",
+                        "short_id": "sid",
+                        "support_x25519mlkem768": true
+                    },
+                    "alpn": ["h2", "http/1.1"],
+                    "utls": { "fingerprint": "CHROME" },
+                    "insecure": false,
+                    "certificate_sha256": ["aa", "bb"],
+                    "fragment": { "length": 120 }
+                },
+                "transport": {
+                    "type": "WS",
+                    "path": "/tunnel",
+                    "host": ["HOST.EXAMPLE"],
+                    "mode": "AUTO",
+                    "service_name": "svc",
+                    "x_padding_bytes": 4,
+                    "session_placement": "header",
+                    "uplink_http_method": "POST",
+                    "sc_max_each_post_bytes": 1024,
+                    "extra": { "padding": 1 }
+                },
+                "flow": "XTLS",
+                "encryption": "none",
+                "detour": "relay",
+                "uuid": "user-id",
+                "username": "user",
+                "method": "AES-256-GCM",
+                "plugin": "obfs",
+                "plugin_opts": { "mode": "tls" },
+                "security": "TLS",
+                "alter_id": 0,
+                "congestion_control": "BBR",
+                "udp_relay_mode": "NATIVE",
+                "version": 2,
+                "server_ports": ["1000:2000"],
+                "obfs": { "type": "salamander" },
+                "finalmask": { "enabled": true },
+                "fragment": { "enabled": true },
+                "private_key": "private",
+                "peer_public_key": "public",
+                "pre_shared_key": "psk",
+                "local_address": ["10.0.0.1/32"],
+                "peers": [{ "address": "peer.example" }],
+                "jc": 4, "jmin": 2, "jmax": 5,
+                "s1": 1, "s2": 2, "s3": 3, "s4": 4,
+                "h1": 1, "h2": 2, "h3": 3, "h4": 4
+            }),
+            ..Default::default()
+        };
+        let mut lower = upper.clone();
+        lower.protocol = "vless".to_string();
+        lower.server = "node.example".to_string();
+        lower.outbound_json["tls"]["server_name"] = json!("sni.example");
+        lower.outbound_json["tls"]["utls"]["fingerprint"] = json!("chrome");
+        lower.outbound_json["transport"]["type"] = json!("ws");
+        lower.outbound_json["transport"]["host"][0] = json!("host.example");
+        lower.outbound_json["transport"]["mode"] = json!("auto");
+        lower.outbound_json["flow"] = json!("xtls");
+        lower.outbound_json["method"] = json!("aes-256-gcm");
+        lower.outbound_json["security"] = json!("tls");
+        lower.outbound_json["congestion_control"] = json!("bbr");
+        lower.outbound_json["udp_relay_mode"] = json!("native");
+
+        assert_eq!(outbound_dedup_key(&upper), outbound_dedup_key(&lower));
+
+        lower.outbound_json["uuid"] = json!("different-user-id");
+        assert_ne!(outbound_dedup_key(&upper), outbound_dedup_key(&lower));
+        upper.server.clear();
+        assert!(outbound_dedup_key(&upper).is_empty());
     }
 }
 
