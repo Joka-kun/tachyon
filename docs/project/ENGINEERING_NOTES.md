@@ -636,5 +636,5 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 ## Qualification state and next allocation review — 2026-12-08
 
 - CI #2985 stopped at Clippy because the module extraction left two unused imports in `config_gen.rs`; `0b6b3984` removed them. CI #2986 then stopped at `cargo fmt --all --check` because rustfmt wanted the reduced import list on one line; `68303cbe` applies that correction.
-- Exact-source CI #2987 on `68303cbe`: Frontend and ShellCheck/Packager passed; Rust formatting and Clippy passed; unit tests are running. Service-probe checks, Pure-Rust audit, MIPS/musl checks and ARM package qualification are not yet confirmed.
+- Exact-source CI #2987 on `68303cbe`: Frontend and ShellCheck/Packager passed; Rust formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust audit and MIPS32 compatibility passed. Musl cross-compilation is running; ARM package qualification is not yet confirmed.
 - Next low-risk allocation candidate: remove the per-tag `.to_ascii_uppercase()` copy after country detection because the matcher already uses `eq_ignore_ascii_case`; add a lowercase regression test. Keep this change gated on #2987 and make no performance percentage claim without same-device measurement.
