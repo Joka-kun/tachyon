@@ -770,5 +770,10 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 ## Product CI concurrency correction — 2026-12-08
 
 - Commit `d731ea03` changes the workflow concurrency expression so only pull-request runs are cancellable. Product pushes no longer cancel an active product qualification; GitHub retains the active run and keeps the newest pending run in the group.
-- The previous expression cancelled #3008 when #3009 was pushed. #3013 is active under the corrected policy; the roadmap commit is being pushed during that run to verify that the next product run queues rather than cancelling it.
+- The previous expression cancelled #3008 when #3009 was pushed. Verification: #3014 (run `48160453712`) entered `pending` while #3013 remained `in_progress`; the active product qualification was not cancelled.
 - No force-push, merge, release or router deployment was performed.
+
+
+## Product-run queue verification — 2026-12-08
+
+- Confirmed by GitHub run state: #3013 remains `in_progress`; #3014 (run `48160453712`) is `pending`. The product-branch concurrency correction behaves as intended.

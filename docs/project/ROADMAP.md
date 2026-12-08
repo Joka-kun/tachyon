@@ -331,7 +331,7 @@ Last updated: 2026-12-08
 
 - CI #3008 was cancelled when #3009 started because `.github/workflows/ci.yml` still set `cancel-in-progress: true` for pushes to `product`, contradicting the engineering contract.
 - Commit `d731ea03` changes `cancel-in-progress` to pull-request events only. Active `product` qualification runs are preserved; a newer pending product run may wait in the concurrency queue.
-- This roadmap sync is being pushed while #3013 is active; the resulting run should queue without cancelling #3013. Verify this behavior from the run statuses. No branches or PRs are involved.
+- Verified: after the roadmap sync, #3014 (run `48160453712`) entered `pending` while #3013 remained `in_progress`; #3013 was not cancelled. The product-run queue policy works. No branches or PRs are involved.
 
 
 ## Current source and qualification checkpoint — 2026-12-08
@@ -344,3 +344,9 @@ Last updated: 2026-12-08
 - Repository audit: 660 blobs, 29,135,836 bytes, no empty files, duplicate blobs or suspicious backup/temp/cache paths. No files deleted in this pass because no additional safe deletion candidate was proven.
 - No performance percentage is claimed from a correctness/compatibility patch. Next measured pass remains target resolution and server filtering on identical OpenWrt hardware, with generated-config equivalence, CPU, peak RSS, allocations and throughput/latency recorded.
 - Tachyon Core, router configuration and live deployment remain untouched.
+
+
+## Product-run queue verification — 2026-12-08
+
+- Confirmed the corrected concurrency behavior: #3013 remains active while #3014 (run `48160453712`) waits in `pending`.
+- This verifies that a newer product push no longer cancels the active qualification. Only pull-request runs are configured as cancellable.
