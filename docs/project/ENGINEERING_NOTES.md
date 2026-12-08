@@ -719,8 +719,16 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 
 ## Latest source/CI checkpoint — 2026-12-08
 
-- Current code source HEAD is `0b0573e3`; CI concurrency policy is `3cbcdadf`. No branches or PRs were added.
+- Current code source HEAD is `354599c2`; CI concurrency policy is `3cbcdadf`. No branches or PRs were added.
 - Per-compilation ruleset cache and compiled outbound-name matcher remain the current source changes: `2a9b8453`, `159c3f43`, `da47e677`, `7194bb8`, `c288402c`, `ec3c36a2`.
-- CI #3002 on `ec3c36a2` failed only formatting; all eight rustfmt diffs were fixed in `e125556f`, `a4ad3d0d`, `63caf465`. CI #3005 then passed formatting but failed Clippy with one `clippy::redundant_closure` at `config_gen.rs:4784`; tests did not run. The closure was replaced by the function directly in `0b0573e3`.
-- Exact-source CI #3006 on `0b0573e3`: ShellCheck/Packager passed; Frontend CI is running locale actualization; Rust and Product ARM64 jobs are pending. Do not claim current-source qualification until #3006 passes all jobs.
-- Latest tree audit at `0b0573e3`: 660 tracked blobs, 29,115,174 bytes, 0 duplicate blob groups and 0 empty files. No obvious backup/temp/cache paths were found. Only the unreferenced `tmp_msg.txt` and duplicate `build-out/` ignore entry were cleaned; no referenced source or generated frontend asset was removed.
+- CI #3002 on `ec3c36a2` failed only formatting; all reported rustfmt diffs were fixed in `e125556f`, `a4ad3d0d`, `63caf465`. CI #3005 then passed formatting but failed Clippy with one `clippy::redundant_closure` at `config_gen.rs:4784`; tests did not run. The closure was replaced by the function directly in `0b0573e3`. A follow-up audit found that the direct GeoIP exception route must force FakeIP resolution even when its parent section is a proxy; this is fixed and covered by a regression assertion in `354599c2`.
+- CI #3006 on `0b0573e3` was cancelled when the direct-GeoIP fix superseded it. Exact-source CI #3007 on `354599c2`: Frontend and ShellCheck/Packager are running; Rust and Product ARM64 jobs are pending. Do not claim current-source qualification until #3007 passes all jobs.
+- Latest tree audit at `354599c2`: 660 tracked blobs, 29,115,428 bytes, 0 duplicate blob groups and 0 empty files. No obvious backup/temp/cache paths were found. Only the unreferenced `tmp_msg.txt` and duplicate `build-out/` ignore entry were cleaned; no referenced source or generated frontend asset was removed.
+
+
+## FakeIP direct GeoIP pre-resolve preservation — 2026-12-08
+
+- The exclude_direct GeoIP branch emits a direct IP-only ruleset route. Under FakeIP, the resolver rule must precede it even when the parent section is proxy and has resolve_real_ip_for_routing disabled.
+- The direct GeoIP call site now explicitly forces the shared pre-resolve helper; the ordinary condition and synthetic-section call sites keep their existing section-level pre-resolve policy.
+- Regression coverage extends test_geoip_mode_exclude_emits_inverted_rule_set with FakeIP enabled and checks resolve < direct GeoIP route < proxy section route. Commit: 354599c2.
+- Exact-source CI #3007 is pending; this correction is not qualified until all jobs pass.
