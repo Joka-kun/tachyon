@@ -624,25 +624,10 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 
 ## Targeted ARP/DHCP lookup and borrowed telemetry normalization — 2026-12-08
 
-- Device-target resolution first parses only requested MAC values into `[u8; 6]` and stores those fixed-size values in a `HashSet`. ARP and DHCP rows are parsed into the same representation, so matching is case-insensitive without allocating lowercase strings or building a map for every observed device.
-- Matching IPv4 addresses are deduplicated in one set across ARP, DHCP leases and explicit targets; final CIDRs remain sorted. Preserve the existing ARP incomplete-entry flag behavior, reject the all-zero ARP address, and retain the accepted six-octet colon-separated MAC syntax. `parse_mac_address` tests compare its acceptance with the existing `store::is_mac_address` predicate.
-- Telemetry normalization returns a borrowed `Cow<str>` when the input is printable ASCII already in lowercase and has no decimal comma requiring conversion. Inputs needing normalization retain the previous owned transformation: ASCII lowercasing, decimal comma conversion, Russian Cyrillic lowercasing and replacement of unsupported/control characters. This avoids a temporary String for the common already-normalized ASCII path without changing the fallback semantics.
-- Regression tests cover borrowed fast-path selection, decimal-comma and uppercase conversion, Cyrillic normalization, control-character handling, MAC validation/case normalization, and unique target resolution.
-- Commits: `68fca7dd` (target-only ARP/DHCP processing), `567a2aa3` (borrowed telemetry normalization), `12b13d8f` (stack-octet MAC representation). CI #2980 passed all four jobs for `68fca7dd`; #2981 for `567a2aa3` and #2982 for `12b13d8f` were not yet fully qualified at the time of this note. These are structural allocation/work reductions; no router throughput, CPU or RSS percentage is claimed without same-device measurements.
-
-
-
-## Telemetry normalization and tokenization fast paths — 2026-12-08
-
-- `normalize_telemetry_text` now returns `Cow<str>`: unchanged printable ASCII tags are borrowed without allocating; uppercase ASCII, decimal-comma normalization, control bytes and non-ASCII input take the existing normalization path. Cyrillic lowercase handling and replacement of unsupported non-ASCII characters remain unchanged.
-- Dynamic telemetry classification splits borrowed slices directly on the existing delimiters. It no longer creates an intermediate normalized separator `String` or a `Vec<&str>`; the single-token `2D`/`3D` exception and empty-token behavior remain covered.
-- Regression tests cover the borrowed ASCII fast path, decimal comma, Russian text, tabs, delimiter tokenization and protected protocol labels.
-- Commits: `7377afab` (borrowed tokenization) and `567a2aa3` (ASCII `Cow` fast path). These are structural allocation reductions, not measured router throughput or RAM improvements.
-
-## ARP/DHCP target MAC lookup — 2026-12-08
-
-- Device-target resolution now stores requested MAC addresses as `[u8; 6]` keys and parses ARP/DHCP row MACs into stack octets. This avoids owned lowercase `String` creation for every requested MAC and uppercase table row while retaining case-insensitive equality.
-- The parser preserves the existing grammar: six colon-separated octets, exactly two ASCII hexadecimal digits per octet, optional surrounding whitespace. Regression tests compare acceptance with `crate::store::is_mac_address`, cover mixed case and malformed values, and retain the ARP/DHCP target-resolution test.
-- Only requested MACs are indexed; matching IPv4 addresses are deduplicated once, explicit CIDRs remain supported, zero MAC and incomplete ARP rows remain excluded, and final CIDRs remain sorted.
-- Commits: `68fca7dd` (target-only lookup) and `12b13d8f` (stack-octet MAC keys). CI #2980 fully passed for `68fca7dd`; exact-source CI #2981 for `567a2aa3` was still running and #2982 for `12b13d8f` was queued at the latest observation. Do not treat the latter source as qualified until its own workflow passes.
-- No throughput, CPU or RSS percentage is claimed without comparable same-router measurements.
+- Device-target resolution parses only requested MAC values into fixed-size `[u8; 6]` keys and stores them in a `HashSet`. ARP and DHCP rows use the same stack representation, so matching is case-insensitive without allocating lowercase strings or indexing unrelated devices.
+- Matching IPv4 addresses are deduplicated in one set across ARP, DHCP leases and explicit targets; final CIDRs remain sorted. Preserve the existing incomplete-ARP flag behavior, reject the all-zero ARP address, and retain the six-octet colon-separated MAC grammar. Regression tests compare parser acceptance with `store::is_mac_address`.
+- Telemetry normalization returns a borrowed `Cow<str>` for already-normalized printable ASCII. Uppercase, decimal-comma, control-character and non-ASCII inputs retain the existing owned normalization path, including Russian Cyrillic lowercasing.
+- Dynamic telemetry classification splits borrowed slices directly on the existing delimiters; it no longer constructs an intermediate normalized separator `String` or a `Vec<&str>`. Preserve empty-token behavior and the single-token `2D`/`3D` exception.
+- Regression tests cover borrowed fast-path selection, decimal-comma and uppercase conversion, Cyrillic normalization, control characters, delimiter tokenization, protected protocol labels, MAC validation/case normalization and unique target resolution.
+- Commits: `7377afab` (borrowed telemetry tokenization), `68fca7dd` (target-only ARP/DHCP processing), `567a2aa3` (borrowed telemetry normalization), `12b13d8f` (stack-octet MAC representation). CI #2980 passed all four jobs for `68fca7dd`; #2981 for `567a2aa3` and #2982 for `12b13d8f` were not yet fully qualified at the time of this note.
+- These are structural allocation/work reductions. No router throughput, CPU or RSS percentage is claimed without comparable same-device measurements.
