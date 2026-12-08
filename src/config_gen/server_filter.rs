@@ -875,5 +875,4 @@ mod tests {
         assert_eq!(normalize_telemetry_text("12, 5 GB"), "12, 5 gb");
         assert_eq!(normalize_telemetry_text("a\tb"), "a b");
     }
-
 }
