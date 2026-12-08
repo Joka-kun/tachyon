@@ -877,7 +877,6 @@ mod tests {
     }
 }
 
-
 // Server-filter specification evaluation is kept together here so the config compiler
 // only resolves section/balancer inputs and consumes the resulting filter plan.
 
@@ -1162,7 +1161,11 @@ fn build_outbound_filter_meta_map<'a, O: std::borrow::Borrow<Value>>(
     map
 }
 
-pub(super) fn prefix_matches_tag(tag: &str, tag_srcs: &[&OutboundSource], raw_prefix: &str) -> bool {
+pub(super) fn prefix_matches_tag(
+    tag: &str,
+    tag_srcs: &[&OutboundSource],
+    raw_prefix: &str,
+) -> bool {
     let prefix = raw_prefix
         .trim()
         .trim_start_matches('[')
@@ -1526,7 +1529,6 @@ impl EmptyFallback for String {
     }
 }
 
-
 #[cfg(test)]
 mod outbound_filter_meta_tests {
     use super::*;
@@ -1564,7 +1566,6 @@ mod outbound_filter_meta_tests {
         assert_eq!(direct.security, "none");
     }
 }
-
 
 #[cfg(test)]
 mod filter_country_criteria_tests {
