@@ -226,23 +226,33 @@ fn parse_mac_address(raw: &str) -> Option<[u8; 6]> {
     parts.next().is_none().then_some(octets)
 }
 
-pub(super) fn resolve_device_targets_with_tables(
-    items: &[String],
-    arp_content: &str,
-    leases_content: &str,
-) -> Vec<String> {
-    let mut macs = HashSet::new();
-    let mut out = HashSet::with_capacity(items.len());
+struct ParsedDeviceTargets {
+    macs: HashSet<[u8; 6]>,
+    cidrs: HashSet<String>,
+}
+
+fn parse_device_targets(items: &[String]) -> ParsedDeviceTargets {
+    let mut parsed = ParsedDeviceTargets {
+        macs: HashSet::new(),
+        cidrs: HashSet::with_capacity(items.len()),
+    };
     for raw in items {
         let tok = raw.trim();
         if let Some(mac) = parse_mac_address(tok) {
-            macs.insert(mac);
+            parsed.macs.insert(mac);
         } else if let Some(cidr) = parse_valid_cidr_token(tok) {
-            out.insert(cidr);
+            parsed.cidrs.insert(cidr);
         }
     }
+    parsed
+}
 
-    if !macs.is_empty() {
+fn resolve_parsed_device_targets(
+    mut parsed: ParsedDeviceTargets,
+    arp_content: &str,
+    leases_content: &str,
+) -> Vec<String> {
+    if !parsed.macs.is_empty() {
         let mut ips = HashSet::new();
         for line in arp_content.lines().skip(1) {
             let mut fields = line.split_whitespace();
@@ -257,7 +267,7 @@ pub(super) fn resolve_device_targets_with_tables(
             let Some(mac_key) = parse_mac_address(mac) else {
                 continue;
             };
-            if mac_key == [0; 6] || !macs.contains(&mac_key) {
+            if mac_key == [0; 6] || !parsed.macs.contains(&mac_key) {
                 continue;
             }
             if let Ok(v4) = ip.parse::<std::net::Ipv4Addr>() {
@@ -274,29 +284,37 @@ pub(super) fn resolve_device_targets_with_tables(
             let Some(mac_key) = parse_mac_address(mac) else {
                 continue;
             };
-            if !macs.contains(&mac_key) {
+            if !parsed.macs.contains(&mac_key) {
                 continue;
             }
             if let Ok(v4) = ip.parse::<std::net::Ipv4Addr>() {
                 ips.insert(v4);
             }
         }
-        out.extend(ips.into_iter().map(|ip| format!("{ip}/32")));
+        parsed.cidrs.extend(ips.into_iter().map(|ip| format!("{ip}/32")));
     }
 
-    let mut out: Vec<String> = out.into_iter().collect();
+    let mut out: Vec<String> = parsed.cidrs.into_iter().collect();
     out.sort();
     out
 }
 
+pub(super) fn resolve_device_targets_with_tables(
+    items: &[String],
+    arp_content: &str,
+    leases_content: &str,
+) -> Vec<String> {
+    resolve_parsed_device_targets(parse_device_targets(items), arp_content, leases_content)
+}
+
 pub(super) fn resolve_device_targets_to_cidrs(items: &[String]) -> Vec<String> {
-    let has_mac = items.iter().any(|s| parse_mac_address(s).is_some());
-    if !has_mac {
-        return resolve_device_targets_with_tables(items, "", "");
+    let parsed = parse_device_targets(items);
+    if parsed.macs.is_empty() {
+        return resolve_parsed_device_targets(parsed, "", "");
     }
     let arp = std::fs::read_to_string("/proc/net/arp").unwrap_or_default();
     let leases = std::fs::read_to_string("/tmp/dhcp.leases").unwrap_or_default();
-    resolve_device_targets_with_tables(items, &arp, &leases)
+    resolve_parsed_device_targets(parsed, &arp, &leases)
 }
 
 #[cfg(test)]
@@ -330,6 +348,25 @@ mod tests {
         ] {
             assert!(parse_mac_address(value).is_none(), "{value:?}");
         }
+    }
+
+    #[test]
+    fn device_target_inputs_are_parsed_and_deduplicated_in_one_pass() {
+        let items = [
+            " AA:BB:CC:DD:EE:FF ",
+            "aa:bb:cc:dd:ee:ff",
+            "192.0.2.7",
+            "192.0.2.7/32",
+            "2001:db8::1",
+        ]
+        .map(str::to_string);
+
+        let parsed = parse_device_targets(&items);
+        assert_eq!(parsed.macs.len(), 1);
+        assert!(parsed.macs.contains(&[0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff]));
+        assert_eq!(parsed.cidrs.len(), 2);
+        assert!(parsed.cidrs.contains("192.0.2.7/32"));
+        assert!(parsed.cidrs.contains("2001:db8::1/128"));
     }
 
     #[test]
