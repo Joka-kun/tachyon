@@ -11943,32 +11943,38 @@ fn build_outbound_filter_meta_map<O: std::borrow::Borrow<Value>>(
 }
 
 fn prefix_matches_tag(tag: &str, tag_srcs: &[&OutboundSource], raw_prefix: &str) -> bool {
-    let pl = raw_prefix
+    let prefix = raw_prefix
         .trim()
         .trim_start_matches('[')
         .trim_end_matches(']')
-        .trim()
-        .to_ascii_lowercase();
-    if pl.is_empty() {
+        .trim();
+    if prefix.is_empty() {
         return false;
     }
-    if tag_srcs.iter().any(|s| {
-        s.id.to_ascii_lowercase() == pl
-            || s.name.trim().to_ascii_lowercase() == pl
-            || s.node_prefix
+    if tag_srcs.iter().any(|source| {
+        source.id.eq_ignore_ascii_case(prefix)
+            || source.name.trim().eq_ignore_ascii_case(prefix)
+            || source
+                .node_prefix
                 .trim()
                 .trim_start_matches('[')
                 .trim_end_matches(']')
                 .trim()
-                .to_ascii_lowercase()
-                == pl
+                .eq_ignore_ascii_case(prefix)
     }) {
         return true;
     }
-    let tl = tag.to_ascii_lowercase();
-    tl.starts_with(&format!("[{pl}]"))
-        || tl.starts_with(&format!("{pl} "))
-        || tl.starts_with(&format!("{pl}_"))
+
+    if let Some(after_open) = tag.strip_prefix('[') {
+        after_open
+            .get(..prefix.len())
+            .is_some_and(|candidate| candidate.eq_ignore_ascii_case(prefix))
+            && after_open.as_bytes().get(prefix.len()) == Some(&b']')
+    } else {
+        tag.get(..prefix.len())
+            .is_some_and(|candidate| candidate.eq_ignore_ascii_case(prefix))
+            && matches!(tag.as_bytes().get(prefix.len()), Some(b' ') | Some(b'_'))
+    }
 }
 
 fn display_name_for_filter<'a>(
@@ -21001,6 +21007,26 @@ config timeserver 'ntp'
             7,
             "100%-excluded balancer must safely fall back to full candidate pool"
         );
+    }
+
+    #[test]
+    fn prefix_matching_is_ascii_case_insensitive_without_temporary_strings() {
+        let source = OutboundSource {
+            id: "Sub_Main".to_string(),
+            name: "Primary Pool".to_string(),
+            node_prefix: "[NL]".to_string(),
+            ..Default::default()
+        };
+
+        assert!(prefix_matches_tag("nl node", &[], "NL"));
+        assert!(prefix_matches_tag("[nL] node", &[], "[NL]"));
+        assert!(prefix_matches_tag("NL_node", &[], "nl"));
+        assert!(prefix_matches_tag("node", &[&source], "sub_main"));
+        assert!(prefix_matches_tag("node", &[&source], "PRIMARY POOL"));
+        assert!(prefix_matches_tag("node", &[&source], "nl"));
+        assert!(!prefix_matches_tag("NLA node", &[], "NL"));
+        assert!(!prefix_matches_tag("NL-node", &[], "NL"));
+        assert!(!prefix_matches_tag("node", &[&source], " "));
     }
 
     #[test]
