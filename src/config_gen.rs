@@ -10930,35 +10930,82 @@ fn apply_server_filter_spec<O: std::borrow::Borrow<Value>>(
     {
         return tags.to_vec();
     }
+    if tags.is_empty() {
+        return Vec::new();
+    }
 
-    let known_prefixes: Vec<String> = sources
-        .iter()
-        .filter(|s| s.prefix_nodes && !s.node_prefix.trim().is_empty())
-        .map(|s| s.node_prefix.trim().to_string())
-        .collect();
-    let src_by_id: HashMap<&str, &OutboundSource> =
-        sources.iter().map(|s| (s.id.as_str(), s)).collect();
+    let include_mode = mode.eq_ignore_ascii_case("include");
+    let exclude_mode = mode.eq_ignore_ascii_case("exclude");
+    let has_include_rules = spec.has_include_rules();
+    let evaluate_include = include_mode || (!exclude_mode && has_include_rules);
+    let evaluate_exclude = !include_mode;
+
+    let include_regex_configured = evaluate_include
+        && spec
+            .include_regex
+            .iter()
+            .any(|pattern| !pattern.trim().is_empty());
+    let exclude_regex_configured = evaluate_exclude
+        && spec
+            .exclude_regex
+            .iter()
+            .any(|pattern| !pattern.trim().is_empty());
+    let include_countries_configured = evaluate_include
+        && spec
+            .include_countries
+            .iter()
+            .any(|country| !country.trim().is_empty());
+    let exclude_countries_configured = evaluate_exclude
+        && spec
+            .exclude_countries
+            .iter()
+            .any(|country| !country.trim().is_empty());
+    let has_country_filter = include_countries_configured || exclude_countries_configured;
+
+    let detect_mode = spec.detect_server_country.trim();
+    let disable_country_detect = detect_mode.eq_ignore_ascii_case("none")
+        || detect_mode == "0"
+        || detect_mode.eq_ignore_ascii_case("false")
+        || detect_mode.eq_ignore_ascii_case("off")
+        || detect_mode.eq_ignore_ascii_case("disabled");
+    let use_flag_only = detect_mode.eq_ignore_ascii_case("flag_emoji");
+    let needs_country = has_country_filter && !disable_country_detect;
+
+    let needs_display_name = include_regex_configured
+        || exclude_regex_configured
+        || (needs_country && use_flag_only);
+    let needs_prefix_match = (evaluate_include && !spec.include_prefixes.is_empty())
+        || (evaluate_exclude && !spec.exclude_prefixes.is_empty());
+    let needs_outbound_name_match = (evaluate_include && !spec.include_outbounds.is_empty())
+        || (evaluate_exclude && !spec.exclude_outbounds.is_empty());
+    let needs_source_map = needs_prefix_match || needs_display_name;
+    let needs_known_prefixes = needs_display_name || needs_outbound_name_match;
+
+    let known_prefixes: Vec<String> = if needs_known_prefixes {
+        sources
+            .iter()
+            .filter(|s| s.prefix_nodes && !s.node_prefix.trim().is_empty())
+            .map(|s| s.node_prefix.trim().to_string())
+            .collect()
+    } else {
+        Vec::new()
+    };
+
     let mut tag_sources: HashMap<&str, Vec<&OutboundSource>> = HashMap::new();
-    for (src_id, src_tags) in source_tag_map {
-        if let Some(&src) = src_by_id.get(src_id.as_str()) {
-            for t in src_tags {
-                let list = tag_sources.entry(t.as_str()).or_default();
-                if !list.iter().any(|existing| existing.id == src.id) {
-                    list.push(src);
+    if needs_source_map {
+        let src_by_id: HashMap<&str, &OutboundSource> =
+            sources.iter().map(|s| (s.id.as_str(), s)).collect();
+        for (src_id, src_tags) in source_tag_map {
+            if let Some(&src) = src_by_id.get(src_id.as_str()) {
+                for tag in src_tags {
+                    let list = tag_sources.entry(tag.as_str()).or_default();
+                    if !list.iter().any(|existing| existing.id == src.id) {
+                        list.push(src);
+                    }
                 }
             }
         }
     }
-
-    let include_countries_configured = spec
-        .include_countries
-        .iter()
-        .any(|country| !country.trim().is_empty());
-    let exclude_countries_configured = spec
-        .exclude_countries
-        .iter()
-        .any(|country| !country.trim().is_empty());
-    let has_country_filter = include_countries_configured || exclude_countries_configured;
 
     let compile_regexes = |patterns: &[String]| {
         patterns
@@ -10969,19 +11016,24 @@ fn apply_server_filter_spec<O: std::borrow::Borrow<Value>>(
             })
             .collect::<Vec<_>>()
     };
-    let mut inc_regexes = compile_regexes(&spec.include_regex);
-    let mut exc_regexes = compile_regexes(&spec.exclude_regex);
+    let mut inc_regexes = if evaluate_include {
+        compile_regexes(&spec.include_regex)
+    } else {
+        Vec::new()
+    };
+    let mut exc_regexes = if evaluate_exclude {
+        compile_regexes(&spec.exclude_regex)
+    } else {
+        Vec::new()
+    };
     let mut inc_criteria = FilterCriteria {
         prefixes: &spec.include_prefixes,
         outbounds_filter: &spec.include_outbounds,
         regexes: &mut inc_regexes,
-        regex_configured: spec
-            .include_regex
-            .iter()
-            .any(|pattern| !pattern.trim().is_empty()),
+        regex_configured: include_regex_configured,
         countries: &spec.include_countries,
         countries_configured: include_countries_configured,
-        proxy_params_enabled: spec.include_proxy_parameters,
+        proxy_params_enabled: evaluate_include && spec.include_proxy_parameters,
         proxy_operator_or: false,
         protocols: &spec.include_protocols,
         transports: &spec.include_transports,
@@ -10992,13 +11044,10 @@ fn apply_server_filter_spec<O: std::borrow::Borrow<Value>>(
         prefixes: &spec.exclude_prefixes,
         outbounds_filter: &spec.exclude_outbounds,
         regexes: &mut exc_regexes,
-        regex_configured: spec
-            .exclude_regex
-            .iter()
-            .any(|pattern| !pattern.trim().is_empty()),
+        regex_configured: exclude_regex_configured,
         countries: &spec.exclude_countries,
         countries_configured: exclude_countries_configured,
-        proxy_params_enabled: spec.exclude_proxy_parameters,
+        proxy_params_enabled: evaluate_exclude && spec.exclude_proxy_parameters,
         proxy_operator_or: true,
         protocols: &spec.exclude_protocols,
         transports: &spec.exclude_transports,
@@ -11006,34 +11055,49 @@ fn apply_server_filter_spec<O: std::borrow::Borrow<Value>>(
         ports: &spec.exclude_ports,
     };
 
-    let needs_outbound_meta = [&inc_criteria, &exc_criteria].into_iter().any(|criteria| {
-        criteria.proxy_params_enabled
-            && !(criteria.protocols.is_empty()
-                && criteria.transports.is_empty()
-                && criteria.securities.is_empty()
-                && criteria.ports.is_empty())
-    });
+    let has_proxy_parameters = |protocols: &[String],
+                                transports: &[String],
+                                securities: &[String],
+                                ports: &[String]| {
+        !(protocols.is_empty()
+            && transports.is_empty()
+            && securities.is_empty()
+            && ports.is_empty())
+    };
+    let needs_outbound_meta = (evaluate_include
+        && spec.include_proxy_parameters
+        && has_proxy_parameters(
+            &spec.include_protocols,
+            &spec.include_transports,
+            &spec.include_securities,
+            &spec.include_ports,
+        ))
+        || (evaluate_exclude
+            && spec.exclude_proxy_parameters
+            && has_proxy_parameters(
+                &spec.exclude_protocols,
+                &spec.exclude_transports,
+                &spec.exclude_securities,
+                &spec.exclude_ports,
+            ));
     let outbound_meta = needs_outbound_meta.then(|| build_outbound_filter_meta_map(outbounds));
-    let needs_country = has_country_filter;
-    let has_inc = spec.has_include_rules();
-    let detect_mode = spec.detect_server_country.trim();
-    let disable_country_detect = detect_mode.eq_ignore_ascii_case("none")
-        || detect_mode == "0"
-        || detect_mode.eq_ignore_ascii_case("false")
-        || detect_mode.eq_ignore_ascii_case("off")
-        || detect_mode.eq_ignore_ascii_case("disabled");
-    let use_flag_only = detect_mode.eq_ignore_ascii_case("flag_emoji");
-    let include_mode = mode.eq_ignore_ascii_case("include");
-    let exclude_mode = mode.eq_ignore_ascii_case("exclude");
 
     tags.iter()
         .filter(|tag| {
-            let tag_srcs = tag_sources
-                .get(tag.as_str())
-                .map(Vec::as_slice)
-                .unwrap_or(&[]);
-            let display_name = display_name_for_filter(tag, tag_srcs, &known_prefixes);
-            let cc = if !needs_country || disable_country_detect {
+            let tag_srcs: &[&OutboundSource] = if needs_source_map {
+                tag_sources
+                    .get(tag.as_str())
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[])
+            } else {
+                &[]
+            };
+            let display_name = if needs_display_name {
+                display_name_for_filter(tag, tag_srcs, &known_prefixes)
+            } else {
+                tag.as_str()
+            };
+            let cc = if !needs_country {
                 String::new()
             } else if use_flag_only {
                 extract_flag_emoji_country_code(display_name)
@@ -11046,37 +11110,38 @@ fn apply_server_filter_spec<O: std::borrow::Borrow<Value>>(
                 .as_ref()
                 .and_then(|meta| meta.get(tag.as_str()));
 
-            let is_included = candidate_matches_criteria(
-                tag,
-                display_name,
-                &cc,
-                tag_srcs,
-                &known_prefixes,
-                ob_meta,
-                &mut inc_criteria,
-            );
-            let is_excluded = candidate_matches_criteria(
-                tag,
-                display_name,
-                &cc,
-                tag_srcs,
-                &known_prefixes,
-                ob_meta,
-                &mut exc_criteria,
-            );
+            let is_included = !evaluate_include
+                || candidate_matches_criteria(
+                    tag,
+                    display_name,
+                    &cc,
+                    tag_srcs,
+                    &known_prefixes,
+                    ob_meta,
+                    &mut inc_criteria,
+                );
+            let is_excluded = evaluate_exclude
+                && candidate_matches_criteria(
+                    tag,
+                    display_name,
+                    &cc,
+                    tag_srcs,
+                    &known_prefixes,
+                    ob_meta,
+                    &mut exc_criteria,
+                );
 
             if include_mode {
                 is_included
             } else if exclude_mode {
                 !is_excluded
             } else {
-                (!has_inc || is_included) && !is_excluded
+                is_included && !is_excluded
             }
         })
         .cloned()
         .collect()
 }
-
 trait EmptyFallback {
     fn if_empty_then<F: FnOnce() -> String>(self, f: F) -> String;
 }
@@ -29178,3 +29243,148 @@ mod filter_country_criteria_tests {
         ));
     }
 }
+
+#[cfg(test)]
+mod server_filter_evaluation_tests {
+    use super::*;
+
+    fn run_prefix_filter(
+        mode: &str,
+        include_prefixes: &[&str],
+        exclude_prefixes: &[&str],
+        tags: &[&str],
+    ) -> Vec<String> {
+        let spec = ServerFilterSpec {
+            filter_mode: mode.to_string(),
+            include_prefixes: include_prefixes
+                .iter()
+                .map(|value| value.to_string())
+                .collect(),
+            exclude_prefixes: exclude_prefixes
+                .iter()
+                .map(|value| value.to_string())
+                .collect(),
+            ..ServerFilterSpec::default()
+        };
+        let owned_tags = tags.iter().map(|tag| tag.to_string()).collect::<Vec<_>>();
+        let sources: Vec<OutboundSource> = Vec::new();
+        let source_tag_map: HashMap<String, Vec<String>> = HashMap::new();
+        let outbounds: Vec<Value> = Vec::new();
+
+        apply_server_filter_spec(
+            &owned_tags,
+            &spec,
+            &sources,
+            &source_tag_map,
+            &outbounds,
+        )
+    }
+
+    #[test]
+    fn include_mode_ignores_exclude_criteria() {
+        assert_eq!(
+            run_prefix_filter(
+                "include",
+                &["EU"],
+                &["EU"],
+                &["EU node", "US node"]
+            ),
+            vec!["EU node".to_string()]
+        );
+    }
+
+    #[test]
+    fn exclude_mode_ignores_include_criteria() {
+        assert_eq!(
+            run_prefix_filter(
+                "exclude",
+                &["US"],
+                &["US"],
+                &["EU node", "US node", "Other"]
+            ),
+            vec!["EU node".to_string(), "Other".to_string()]
+        );
+    }
+
+    #[test]
+    fn mixed_mode_without_include_rules_applies_only_exclusions() {
+        assert_eq!(
+            run_prefix_filter(
+                "mixed",
+                &[],
+                &["US"],
+                &["EU node", "US node", "Other"]
+            ),
+            vec!["EU node".to_string(), "Other".to_string()]
+        );
+    }
+
+    #[test]
+    fn mixed_mode_combines_include_and_exclude_in_original_order() {
+        assert_eq!(
+            run_prefix_filter(
+                "mixed",
+                &["EU"],
+                &["EU bad"],
+                &["EU good", "US node", "EU bad node"]
+            ),
+            vec!["EU good".to_string()]
+        );
+    }
+
+    #[test]
+    fn include_mode_without_include_rules_keeps_existing_empty_result() {
+        assert!(run_prefix_filter(
+            "include",
+            &[],
+            &["US"],
+            &["EU node", "US node"]
+        )
+        .is_empty());
+    }
+
+    #[test]
+    fn active_proxy_parameter_filters_use_outbound_metadata() {
+        let include_spec = ServerFilterSpec {
+            filter_mode: "include".to_string(),
+            include_proxy_parameters: true,
+            include_protocols: vec!["vless".to_string()],
+            ..ServerFilterSpec::default()
+        };
+        let exclude_spec = ServerFilterSpec {
+            filter_mode: "exclude".to_string(),
+            exclude_proxy_parameters: true,
+            exclude_protocols: vec!["vless".to_string()],
+            ..ServerFilterSpec::default()
+        };
+        let tags = vec!["node-vless".to_string(), "node-vmess".to_string()];
+        let sources: Vec<OutboundSource> = Vec::new();
+        let source_tag_map: HashMap<String, Vec<String>> = HashMap::new();
+        let outbounds = vec![
+            json!({"tag": "node-vless", "type": "vless", "server_port": 443}),
+            json!({"tag": "node-vmess", "type": "vmess", "server_port": 443}),
+        ];
+
+        assert_eq!(
+            apply_server_filter_spec(
+                &tags,
+                &include_spec,
+                &sources,
+                &source_tag_map,
+                &outbounds,
+            ),
+            vec!["node-vless".to_string()]
+        );
+        assert_eq!(
+            apply_server_filter_spec(
+                &tags,
+                &exclude_spec,
+                &sources,
+                &source_tag_map,
+                &outbounds,
+            ),
+            vec!["node-vmess".to_string()]
+        );
+    }
+}
+
