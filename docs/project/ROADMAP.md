@@ -266,6 +266,6 @@ Last updated: 2026-12-08
 ## Next measured-performance pass — 2026-12-08
 
 - [x] Remove the redundant country-code uppercase conversion from the per-tag filter path (`cfdce218`); country detection returns uppercase ISO codes and comparison is case-insensitive.
-- [ ] Remove duplicate MAC/CIDR target parsing in `resolve_device_targets_to_cidrs` by sharing a parsed-target result between the pre-scan and table lookup. Keep ARP/DHCP reads conditional on at least one valid MAC.
+- [x] Remove duplicate MAC/CIDR target parsing in `resolve_device_targets_to_cidrs` by sharing `ParsedDeviceTargets` between the initial parse and optional table lookup (`021221c8`). Add parser/deduplication regression coverage; ARP/DHCP reads remain conditional on at least one valid MAC. Exact-source CI #2990 includes this commit and the subsequent FakeIP/Desync fix; qualification is still pending.
 - [ ] Profile outbound metadata projection with representative small and large candidate pools before restricting it to candidate tags; do not add a filter index without a measurable benefit.
 - [ ] Benchmark target resolution and server filtering on identical OpenWrt hardware; record CPU time, peak RSS, allocations, throughput/latency and generated-config equivalence. No percentages without measurements.
