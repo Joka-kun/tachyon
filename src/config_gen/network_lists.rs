@@ -22,23 +22,11 @@ pub(crate) fn is_low_ram_device() -> bool {
 }
 
 pub fn resolve_tachyon_list_canonical_name(raw: &str, low_ram: bool) -> String {
-    let lc = raw.trim().to_ascii_lowercase();
-    match lc.as_str() {
-        "russia_inside" => "russia_inside".to_string(),
-        "russia_outside" => "russia_outside".to_string(),
-        "roscomvpn_ru" => "ru_domains".to_string(),
-        "runetfreedom_blocked" => "ru_blocked".to_string(),
-        "runetfreedom_blocked_all" => {
-            if low_ram {
-                "ru_blocked".to_string()
-            } else {
-                "ru_blocked_all".to_string()
-            }
-        }
-        "ru_blocked_all" if low_ram => "ru_blocked".to_string(),
-        "antifilter_community" => "antifilter".to_string(),
-        "roscomvpn_whitelist" => "ru_whitelist".to_string(),
-        _ => lc,
+    let canonical = canonical_community_subnet_service(raw);
+    if low_ram && canonical.eq_ignore_ascii_case("ru_blocked_all") {
+        "ru_blocked".to_string()
+    } else {
+        canonical.to_ascii_lowercase()
     }
 }
 
@@ -179,13 +167,10 @@ pub fn is_local_ruleset_path(token: &str) -> bool {
 
 pub fn is_community_list_token(token: &str) -> bool {
     let t = token.trim();
+    // The ASCII name alphabet already excludes URLs, paths and whitespace.
     !t.is_empty()
-        && !is_remote_ruleset_url(t)
-        && !is_local_ruleset_path(t)
-        && !t.chars().any(char::is_whitespace)
-        && !t.contains(':')
-        && t.chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+        && t.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }
 
 pub fn parse_valid_cidr_list(raw: &str) -> Vec<String> {
@@ -294,4 +279,54 @@ pub(super) fn resolve_device_targets_to_cidrs(items: &[String]) -> Vec<String> {
     let arp = std::fs::read_to_string("/proc/net/arp").unwrap_or_default();
     let leases = std::fs::read_to_string("/tmp/dhcp.leases").unwrap_or_default();
     resolve_device_targets_with_tables(items, &arp, &leases)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn community_list_name_accepts_only_the_existing_ascii_alphabet() {
+        for token in ["ru_blocked", "GOOGLE-AI", "123", " _- ", "aB9"] {
+            assert!(is_community_list_token(token), "{token:?}");
+        }
+        for token in [
+            "",
+            "  ",
+            "a b",
+            "a.b",
+            "/tmp/list",
+            "a\\b",
+            "https://example.com",
+            "C:foo",
+            "список",
+            "a\u{2003}b",
+        ] {
+            assert!(!is_community_list_token(token), "{token:?}");
+        }
+    }
+
+    #[test]
+    fn canonical_list_aliases_preserve_low_ram_and_ascii_case_rules() {
+        for (alias, canonical) in [
+            (" RUSSIA_INSIDE ", "russia_inside"),
+            ("RUSSIA_OUTSIDE", "russia_outside"),
+            ("ROSCOMVPN_RU", "ru_domains"),
+            ("RUNETFREEDOM_BLOCKED", "ru_blocked"),
+            ("ANTIFILTER_COMMUNITY", "antifilter"),
+            ("ROSCOMVPN_WHITELIST", "ru_whitelist"),
+            (" Custom_List ", "custom_list"),
+            ("ÉXAMPLE", "Éxample"),
+        ] {
+            assert_eq!(resolve_tachyon_list_canonical_name(alias, false), canonical);
+            assert_eq!(resolve_tachyon_list_canonical_name(alias, true), canonical);
+        }
+        for alias in ["RUNETFREEDOM_BLOCKED_ALL", " RU_BLOCKED_ALL "] {
+            assert_eq!(
+                resolve_tachyon_list_canonical_name(alias, false),
+                "ru_blocked_all"
+            );
+            assert_eq!(resolve_tachyon_list_canonical_name(alias, true), "ru_blocked");
+        }
+    }
 }
