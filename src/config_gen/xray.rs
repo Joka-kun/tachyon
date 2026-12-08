@@ -383,7 +383,7 @@ fn convert_xray_outbound_to_singbox(outbound: &Value, tag: &str) -> Option<Value
             {
                 obj.insert("flow".into(), json!(flow));
             }
-            if let Some(tls) = xray_tls_from_stream(stream, &network) {
+            if let Some(tls) = xray_tls_from_stream(stream, network) {
                 obj.insert("tls".into(), tls);
             }
             if let Some(tr) = xray_transport_from_stream(stream) {
@@ -424,7 +424,7 @@ fn convert_xray_outbound_to_singbox(outbound: &Value, tag: &str) -> Option<Value
             if let Some(aid) = user.get("alterId").and_then(Value::as_u64) {
                 obj.insert("alter_id".into(), json!(aid));
             }
-            if let Some(tls) = xray_tls_from_stream(stream, &network) {
+            if let Some(tls) = xray_tls_from_stream(stream, network) {
                 obj.insert("tls".into(), tls);
             }
             if let Some(tr) = xray_transport_from_stream(stream) {
@@ -453,7 +453,7 @@ fn convert_xray_outbound_to_singbox(outbound: &Value, tag: &str) -> Option<Value
             obj.insert("server".into(), json!(server));
             obj.insert("server_port".into(), json!(port));
             obj.insert("password".into(), json!(password));
-            if let Some(tls) = xray_tls_from_stream(stream, &network) {
+            if let Some(tls) = xray_tls_from_stream(stream, network) {
                 obj.insert("tls".into(), tls);
             }
             if let Some(tr) = xray_transport_from_stream(stream) {
@@ -523,7 +523,7 @@ fn convert_xray_outbound_to_singbox(outbound: &Value, tag: &str) -> Option<Value
                 obj.insert("password".into(), json!(pw));
             }
             if proto.eq_ignore_ascii_case("http")
-                && let Some(tls) = xray_tls_from_stream(stream, &network)
+                && let Some(tls) = xray_tls_from_stream(stream, network)
             {
                 obj.insert("tls".into(), tls);
             }
