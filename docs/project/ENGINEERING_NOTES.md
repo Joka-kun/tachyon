@@ -719,7 +719,8 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 
 ## Latest source/CI checkpoint — 2026-12-08
 
-- Current source HEAD is `c288402c`; branch HEAD `e081a6c0` contains documentation-only updates. No branches or PRs were added.
-- Per-compilation ruleset cache is implemented and its follow-up test/reborrow fixes are committed: `2a9b8453`, `159c3f43`, `da47e677`, `7194bb8`, `c288402c`.
-- Exact-source CI #2995 remains in progress on the older pre-cache source `46f5f2f2`, at ARMv6/ARMv7 package build. Current exact-source CI #3000 for `c288402c` is pending; #2996–#2999 were cancelled by successive follow-up pushes. Do not claim current-source qualification until #3000 and its dependent Product ARM64 job finish.
-- Latest recursive tree audit at `e081a6c0`: 660 tracked blobs, 29,105,557 bytes, zero duplicate blobs, zero empty files and no obvious temporary/backup/build-cache paths. The unreferenced `tmp_msg.txt` draft and duplicate root `build-out/` ignore entry were cleaned; no referenced source or generated frontend asset was removed.
+- Current code source HEAD is `c288402c`; branch HEAD `3cbcdadf` adds a CI concurrency improvement. No branches or PRs were added.
+- Per-compilation ruleset cache is implemented with test/reborrow/format follow-ups: `2a9b8453`, `159c3f43`, `da47e677`, `7194bb8`, `c288402c`.
+- The CI workflow now cancels stale validations on the `product` branch when a newer push arrives; pull-request cancellation remains enabled, while main-branch push behavior is unchanged. This prevents old ARM package builds from occupying the product validation queue after the source has moved.
+- CI #2995 on `46f5f2f2` passed static, unit and cross-compilation checks but its remaining ARM package jobs were cancelled after newer source superseded it. #2996–#3000 were cancelled by successive follow-up pushes. Current exact-source CI #3001 on `3cbcdadf` has ShellCheck/Packager passed, Frontend running, and Rust/Product ARM64 jobs pending. Do not claim current-source qualification until all #3001 jobs pass.
+- Latest recursive tree audit at `3cbcdadf`: 660 tracked blobs, 29,107,017 bytes, zero duplicate blobs, zero empty files and no obvious temporary/backup/build-cache paths. The unreferenced `tmp_msg.txt` draft and duplicate root `build-out/` ignore entry were cleaned; no referenced source or generated frontend asset was removed.
