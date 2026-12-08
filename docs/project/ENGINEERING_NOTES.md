@@ -621,7 +621,7 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - Move the server-filter evaluation implementation from `config_gen.rs` into the existing `config_gen/server_filter.rs`: `OutboundFilterMeta`, `FilterCriteria`, JSON list/flag parsing, port matching, outbound metadata projection, prefix/name matching, candidate evaluation, `apply_server_filter_spec`, the empty-fallback helper and their focused tests.
 - Keep `ServerFilterSpec` as the compiler-facing data structure in the parent module. Its parsing and rule-presence methods are implemented beside the evaluator; the parent continues resolving section/balancer inputs and consumes the module's evaluator. This avoids a new module and preserves existing call sites.
 - The change is an architecture-only extraction, not a runtime optimization claim. Static inventory across the two affected files remained at 200 `#[test]` attributes with identical test function names.
-- Commit: `15b6d779`. CI #2984 failed only formatting; all reported rustfmt corrections are in `da31b249`. Exact-source CI #2985 is in progress; ShellCheck/Packager passed, Frontend was running, and Rust/ARM64 qualification had not completed at the last observation.
+- Commit: `15b6d779`. CI #2984 failed only formatting; exact corrections are in `da31b249`. CI #2985 passed formatting but Clippy found two unused imports; `0b6b3984` removes them. CI #2986 then failed only rustfmt import wrapping; `68303cbe` applies the exact correction. Exact-source CI #2987 is pending: ShellCheck/Packager passed, Frontend is running, Rust/ARM64 are not yet qualified.
 
 
 ## Upstream compatibility checkpoint — 2026-12-08
