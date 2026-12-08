@@ -10951,8 +10951,7 @@ fn apply_server_filter_spec<O: std::borrow::Borrow<Value>>(
         .exclude_countries
         .iter()
         .any(|country| !country.trim().is_empty());
-    let has_country_filter =
-        include_countries_configured || exclude_countries_configured;
+    let has_country_filter = include_countries_configured || exclude_countries_configured;
 
     let compile_regexes = |patterns: &[String]| {
         patterns
@@ -29068,7 +29067,6 @@ mod awg_version_gating_tests {
     }
 }
 
-
 #[cfg(test)]
 mod filter_country_criteria_tests {
     use super::*;
@@ -29093,7 +29091,13 @@ mod filter_country_criteria_tests {
         };
 
         assert!(candidate_matches_criteria(
-            "node", "node", "", &[], &[], None, &mut criteria
+            "node",
+            "node",
+            "",
+            &[],
+            &[],
+            None,
+            &mut criteria
         ));
     }
 
@@ -29117,10 +29121,22 @@ mod filter_country_criteria_tests {
         };
 
         assert!(!candidate_matches_criteria(
-            "node", "node", "DE", &[], &[], None, &mut criteria
+            "node",
+            "node",
+            "DE",
+            &[],
+            &[],
+            None,
+            &mut criteria
         ));
         assert!(candidate_matches_criteria(
-            "node", "node", "NL", &[], &[], None, &mut criteria
+            "node",
+            "node",
+            "NL",
+            &[],
+            &[],
+            None,
+            &mut criteria
         ));
     }
 }
