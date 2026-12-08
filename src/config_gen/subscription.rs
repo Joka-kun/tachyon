@@ -1449,8 +1449,8 @@ mod tests {
     #[test]
     fn clash_yaml_parser_handles_bom_crlf_and_case_insensitive_headers() {
         let yaml = "\u{feff}Proxies:\n  - name: Example\n    type: VLESS\n    server: example.org\n    port: 443\n    uuid: 00000000-0000-0000-0000-000000000000\n    network: Ws\n    ws-opts:\n      path: /ws\n";
-        let lf_nodes = super::parse_clash_yaml_subscription_payload(yaml)
-            .expect("LF Clash YAML should parse");
+        let lf_nodes =
+            super::parse_clash_yaml_subscription_payload(yaml).expect("LF Clash YAML should parse");
         let crlf = yaml.replace('\n', "\r\n");
         let crlf_nodes = super::parse_clash_yaml_subscription_payload(&crlf)
             .expect("CRLF Clash YAML should parse");
@@ -1467,14 +1467,10 @@ mod tests {
 
     #[test]
     fn clash_boolean_and_snell_obfuscation_parsing_ignore_ascii_case() {
-        let true_fields = std::collections::HashMap::from([(
-            "tls".to_string(),
-            vec!["TrUe".to_string()],
-        )]);
-        let false_fields = std::collections::HashMap::from([(
-            "tls".to_string(),
-            vec!["OfF".to_string()],
-        )]);
+        let true_fields =
+            std::collections::HashMap::from([("tls".to_string(), vec!["TrUe".to_string()])]);
+        let false_fields =
+            std::collections::HashMap::from([("tls".to_string(), vec!["OfF".to_string()])]);
         assert_eq!(super::clash_bool(&true_fields, &["tls"]), Some(true));
         assert_eq!(super::clash_bool(&false_fields, &["tls"]), Some(false));
 
@@ -1492,7 +1488,8 @@ mod tests {
 
     #[test]
     fn singbox_reserved_types_are_skipped_case_insensitively() {
-        let payload = r#"{"type":"DIRECT","tag":"direct","server":"example.org","server_port":443}"#;
+        let payload =
+            r#"{"type":"DIRECT","tag":"direct","server":"example.org","server_port":443}"#;
         assert!(super::parse_json_subscription_payload(payload).is_none());
     }
 }
