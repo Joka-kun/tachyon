@@ -523,10 +523,16 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 
 ## Current qualification state — 2026-12-08
 
-- Integrated source commit: `82a8df98`; exact-source workflow #2949 is pending after the docs-only CI-gate refresh at `503c8201`. Run #2945 failed only Rust formatting; the two diffs were corrected in `82a8df98`. No canceled or superseded run is counted as a pass.
+- Integrated source commit: `ea353b76`; exact-source workflow #2953 is queued for the Clippy fix. Workflow #2950 on `aef18b82` failed Clippy on a needless borrow in the second Xray conversion path; fixed in `ea353b76`. Workflow #2952 on pre-fix `4073b0da` is still running and cannot qualify the current source. Workflows #2948/#2949 exposed the stale Amnezia import after Xray extraction; fixed in `aef18b82`. Run #2945 failed rustfmt; both formatting diffs were corrected in `82a8df98`. No canceled or superseded run is counted as a pass.
 - The previous exact-source workflow #2936 on `05c50c97` passed Full/Light tests, Clippy, musl/MIPS checks and ARM package qualification. It does not qualify the Xray module extraction or later source changes.
-- The regex seed-dedup optimization is in `0580cad5`; the repeated-alternation test's negative case was corrected in `1d49825e` (`b` does not match `(?:a|a|a)+b`). Do not claim the newer source is green until #2945 finishes.
-- The section-pool filter UI restoration passed the Frontend CI job in #2939; exact integrated source qualification remains in progress in #2945.
+- The regex seed-dedup optimization is in `0580cad5`; the repeated-alternation test's negative case was corrected in `1d49825e` (`b` does not match `(?:a|a|a)+b`). Do not claim the newer source is green until #2953 finishes.
+- The section-pool filter UI restoration passed the Frontend CI job in #2939; exact integrated source qualification remains queued in #2953.
+
+## ARM64 package source identity gate — 2026-12-08
+
+- The frontend job may commit generated assets after the event SHA, while docs-only commits can land between those operations. ARM64 qualification must therefore not assume the package-source commit is exactly one child of `GITHUB_SHA`.
+- The gate now verifies that the frontend-produced package SHA is a descendant of the event SHA and that every intervening changed path is limited to documentation or the explicit generated frontend/locale paths for Full and Light editions. Any application-source change outside that allowlist fails qualification.
+- The Light edition htdocs path is explicitly included. Workflow #2953 is the first run queued for the combined source-identity, allowlist and Xray Clippy fixes.
 
 ## Outbound-group tag deduplication — 2026-12-08
 
