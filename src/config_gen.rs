@@ -31,6 +31,7 @@ mod amnezia;
 mod desync;
 mod fptn;
 mod masque;
+mod network_lists;
 mod proxy_uri;
 mod server_filter;
 #[cfg(feature = "server-inbounds")]
@@ -42,7 +43,14 @@ mod wdtt;
 mod xhttp;
 
 pub(crate) use self::server_filter::subscription_keyword_passes;
+use self::network_lists::{parse_valid_cidr_token, resolve_device_targets_to_cidrs, resolve_device_targets_with_tables};
 use self::server_filter::{CompiledSourceFilter, server_tag_matches, strip_node_tag_prefix};
+pub(crate) use self::network_lists::is_low_ram_device;
+pub use self::network_lists::{
+    canonical_community_subnet_service, community_service_has_subnet_list, community_subnet_url,
+    is_community_list_token, is_local_ruleset_path, is_remote_ruleset_url, parse_valid_cidr_list,
+    resolve_tachyon_list_canonical_name,
+};
 #[cfg(test)]
 use self::server_filter::{
     is_dynamic_telemetry_segment, matches_iso_or_eu_telemetry_date, passes_source_filters,
@@ -4033,285 +4041,6 @@ pub(crate) const DEFAULT_TELEGRAM_SUBNETS: &[&str] = &[
     "2001:b28:f23f::/48",
     "2a0a:f280::/32",
 ];
-
-pub(crate) fn is_low_ram_device() -> bool {
-    #[cfg(target_os = "linux")]
-    {
-        if let Ok(meminfo) = std::fs::read_to_string("/proc/meminfo") {
-            for line in meminfo.lines() {
-                if let Some(rest) = line.strip_prefix("MemTotal:") {
-                    let kb: u64 = rest
-                        .split_whitespace()
-                        .next()
-                        .and_then(|s| s.parse().ok())
-                        .unwrap_or(0);
-                    return kb > 0 && kb < 256 * 1024;
-                }
-            }
-        }
-    }
-    false
-}
-
-pub fn resolve_tachyon_list_canonical_name(raw: &str, low_ram: bool) -> String {
-    let lc = raw.trim().to_ascii_lowercase();
-    match lc.as_str() {
-        "russia_inside" => "russia_inside".to_string(),
-        "russia_outside" => "russia_outside".to_string(),
-        "roscomvpn_ru" => "ru_domains".to_string(),
-        "runetfreedom_blocked" => "ru_blocked".to_string(),
-        "runetfreedom_blocked_all" => {
-            if low_ram {
-                "ru_blocked".to_string()
-            } else {
-                "ru_blocked_all".to_string()
-            }
-        }
-        "ru_blocked_all" if low_ram => "ru_blocked".to_string(),
-        "antifilter_community" => "antifilter".to_string(),
-        "roscomvpn_whitelist" => "ru_whitelist".to_string(),
-        _ => lc,
-    }
-}
-
-pub fn canonical_community_subnet_service(service: &str) -> &str {
-    let key = service.trim();
-    if key.eq_ignore_ascii_case("antifilter_community") {
-        "antifilter"
-    } else if key.eq_ignore_ascii_case("russia_inside") {
-        "russia_inside"
-    } else if key.eq_ignore_ascii_case("russia_outside") {
-        "russia_outside"
-    } else if key.eq_ignore_ascii_case("runetfreedom_blocked") {
-        "ru_blocked"
-    } else if key.eq_ignore_ascii_case("runetfreedom_blocked_all") {
-        "ru_blocked_all"
-    } else if key.eq_ignore_ascii_case("roscomvpn_whitelist") {
-        "ru_whitelist"
-    } else if key.eq_ignore_ascii_case("roscomvpn_ru") {
-        "ru_domains"
-    } else {
-        key
-    }
-}
-
-pub fn community_service_has_subnet_list(service: &str) -> bool {
-    let canonical = canonical_community_subnet_service(service).to_ascii_lowercase();
-    matches!(
-        canonical.as_str(),
-        "twitter"
-            | "meta"
-            | "discord"
-            | "roblox"
-            | "telegram"
-            | "cloudflare"
-            | "hetzner"
-            | "ovh"
-            | "digitalocean"
-            | "cloudfront"
-            | "google_meet"
-            | "zoom_teams"
-            | "discord_voice"
-            | "callofduty"
-            | "game_backends"
-            | "cs2_dota2"
-            | "playstation"
-            | "doh_dot_dns"
-            | "vps_clouds"
-            | "et_spamhaus_block"
-            | "hagezi_tif_ip_block"
-            | "botnet_attackers_ip_block"
-            | "antifilter"
-            | "refilter"
-            | "ru_blocked"
-            | "ru_blocked_all"
-            | "ru_domains"
-            | "ru_whitelist"
-            | "fastly"
-            | "games_all"
-            | "geoip_cn"
-            | "geoip_ru"
-            | "geoip_us"
-            | "netflix"
-            | "origin"
-            | "pubg"
-            | "tor"
-    )
-}
-
-pub fn community_subnet_url(service: &str) -> Option<String> {
-    if !community_service_has_subnet_list(service) {
-        return None;
-    }
-    let canonical = canonical_community_subnet_service(service).to_ascii_lowercase();
-    let base = std::env::var("TACHYON_LISTS_SUBNETS_URL")
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| {
-            "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/subnets"
-                .to_string()
-        });
-    Some(format!("{}/{canonical}.lst", base.trim_end_matches('/')))
-}
-
-pub fn is_remote_ruleset_url(token: &str) -> bool {
-    let t = token.trim();
-    let lc = t.to_ascii_lowercase();
-    !t.chars().any(char::is_whitespace) && (lc.starts_with("http://") || lc.starts_with("https://"))
-}
-
-pub fn is_local_ruleset_path(token: &str) -> bool {
-    let t = token.trim();
-    if t.is_empty() || is_remote_ruleset_url(t) || t.contains("://") {
-        return false;
-    }
-    let bytes = t.as_bytes();
-    let has_win_drive = bytes.len() >= 3
-        && bytes[0].is_ascii_alphabetic()
-        && bytes[1] == b':'
-        && (bytes[2] == b'/' || bytes[2] == b'\\');
-    if t.starts_with('/')
-        || t.starts_with("./")
-        || t.starts_with("../")
-        || t.starts_with("~/")
-        || t.starts_with('\\')
-        || t.starts_with(".\\")
-        || t.starts_with("..\\")
-        || has_win_drive
-        || t.contains('/')
-        || t.contains('\\')
-    {
-        return true;
-    }
-    if t.contains(':') {
-        return false;
-    }
-    let last_seg = t.rsplit(['/', '\\']).next().unwrap_or(t);
-    if let Some((stem, ext)) = last_seg.rsplit_once('.')
-        && !stem.is_empty()
-        && !ext.is_empty()
-        && ext.chars().all(|c| c.is_ascii_alphanumeric())
-    {
-        let ext_lc = ext.to_ascii_lowercase();
-        return !t.chars().any(char::is_whitespace)
-            || matches!(
-                ext_lc.as_str(),
-                "json" | "srs" | "trs" | "tsr" | "txt" | "lst" | "adblock" | "hosts"
-            );
-    }
-    false
-}
-
-pub fn is_community_list_token(token: &str) -> bool {
-    let t = token.trim();
-    !t.is_empty()
-        && !is_remote_ruleset_url(t)
-        && !is_local_ruleset_path(t)
-        && !t.chars().any(char::is_whitespace)
-        && !t.contains(':')
-        && t.chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
-}
-
-pub fn parse_valid_cidr_list(raw: &str) -> Vec<String> {
-    let mut cidrs = Vec::new();
-    for raw_line in raw.lines() {
-        let line = raw_line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        if let Some(cidr) = parse_valid_cidr_token(line) {
-            cidrs.push(cidr);
-        }
-    }
-    cidrs
-}
-
-fn parse_valid_cidr_token(raw: &str) -> Option<String> {
-    let tok = raw.trim();
-    if tok.is_empty() {
-        return None;
-    }
-    if let Some((ip_part, prefix_part)) = tok.split_once('/') {
-        let p: u8 = prefix_part.trim().parse().ok()?;
-        let ip_clean = ip_part.trim();
-        if ip_clean.parse::<std::net::Ipv4Addr>().is_ok() && p <= 32 {
-            return Some(format!("{ip_clean}/{p}"));
-        }
-        if ip_clean.parse::<std::net::Ipv6Addr>().is_ok() && p <= 128 {
-            return Some(format!("{ip_clean}/{p}"));
-        }
-        return None;
-    }
-    if let Ok(v4) = tok.parse::<std::net::Ipv4Addr>() {
-        return Some(format!("{v4}/32"));
-    }
-    if let Ok(v6) = tok.parse::<std::net::Ipv6Addr>() {
-        return Some(format!("{v6}/128"));
-    }
-    None
-}
-
-fn resolve_device_targets_with_tables(
-    items: &[String],
-    arp_content: &str,
-    leases_content: &str,
-) -> Vec<String> {
-    let has_mac = items.iter().any(|s| crate::store::is_mac_address(s));
-    let mut mac_to_ips: HashMap<String, HashSet<String>> = HashMap::new();
-    if has_mac {
-        for line in arp_content.lines().skip(1) {
-            let cols: Vec<&str> = line.split_whitespace().collect();
-            if cols.len() >= 4
-                && cols[2] != "0x0"
-                && crate::store::is_mac_address(cols[3])
-                && cols[3] != "00:00:00:00:00:00"
-                && let Ok(v4) = cols[0].parse::<std::net::Ipv4Addr>()
-            {
-                let mac = cols[3].to_ascii_lowercase();
-                let cidr = format!("{v4}/32");
-                mac_to_ips.entry(mac).or_default().insert(cidr);
-            }
-        }
-        for line in leases_content.lines() {
-            let cols: Vec<&str> = line.split_whitespace().collect();
-            if cols.len() >= 3
-                && crate::store::is_mac_address(cols[1])
-                && let Ok(v4) = cols[2].parse::<std::net::Ipv4Addr>()
-            {
-                let mac = cols[1].to_ascii_lowercase();
-                let cidr = format!("{v4}/32");
-                mac_to_ips.entry(mac).or_default().insert(cidr);
-            }
-        }
-    }
-
-    let mut out = HashSet::with_capacity(items.len());
-    for raw in items {
-        let tok = raw.trim();
-        if crate::store::is_mac_address(tok) {
-            if let Some(ips) = mac_to_ips.get(&tok.to_ascii_lowercase()) {
-                out.extend(ips.iter().cloned());
-            }
-        } else if let Some(cidr) = parse_valid_cidr_token(tok) {
-            out.insert(cidr);
-        }
-    }
-    let mut out: Vec<String> = out.into_iter().collect();
-    out.sort();
-    out
-}
-
-fn resolve_device_targets_to_cidrs(items: &[String]) -> Vec<String> {
-    let has_mac = items.iter().any(|s| crate::store::is_mac_address(s));
-    if !has_mac {
-        return resolve_device_targets_with_tables(items, "", "");
-    }
-    let arp = std::fs::read_to_string("/proc/net/arp").unwrap_or_default();
-    let leases = std::fs::read_to_string("/tmp/dhcp.leases").unwrap_or_default();
-    resolve_device_targets_with_tables(items, &arp, &leases)
-}
 
 /// Compile the complete `/etc/tachyon-core/config.json` document from `RouterStoreData`.
 pub fn parse_system_ntp_domains(content: &str) -> Vec<String> {
@@ -18710,9 +18439,8 @@ config timeserver 'ntp'
 
     #[test]
     fn test_resolve_device_targets_with_arp_and_dhcp_tables() {
-        let arp = "IP address       HW type     Flags       HW address            Mask     Device\n\
-                   192.168.1.205    0x1         0x2         3e:83:67:22:fe:65     *        br-lan\n                   192.168.1.205    0x1         0x2         3e:83:67:22:fe:65     *        br-lan\n";
-        let leases = "1700000000 aa:bb:cc:dd:ee:02 192.168.1.206 phone *\n1700000001 aa:bb:cc:dd:ee:02 192.168.1.206 phone *\n";
+        let arp = "IP address       HW type     Flags       HW address            Mask     Device\n192.168.1.205    0x1         0x2         3e:83:67:22:fe:65     *        br-lan\n192.168.1.205    0x1         0x2         3e:83:67:22:fe:65     *        br-lan\nmalformed\n192.168.1.207    0x1         0x0         aa:bb:cc:dd:ee:03     *        br-lan\n";
+        let leases = "1700000000 aa:bb:cc:dd:ee:02 192.168.1.206 phone *\n1700000001 aa:bb:cc:dd:ee:02 192.168.1.206 phone *\nmalformed\n";
         let resolved = resolve_device_targets_with_tables(
             &[
                 "3E:83:67:22:FE:65".to_string(),
@@ -18729,6 +18457,16 @@ config timeserver 'ntp'
             resolved,
             vec!["192.168.1.205/32", "192.168.1.206/32", "192.168.1.50/32"]
         );
+    }
+
+    #[test]
+    fn test_ruleset_token_classification_is_ascii_case_insensitive() {
+        assert!(is_remote_ruleset_url("HTTPS://example.com/rules.srs"));
+        assert!(is_remote_ruleset_url("HTTP://example.com/rules.srs"));
+        assert!(!is_remote_ruleset_url("https://example.com/rules file.srs"));
+        assert!(is_local_ruleset_path("custom rules.JSON"));
+        assert!(is_community_list_token("ANTIFILTER_COMMUNITY"));
+        assert!(community_service_has_subnet_list("TeLeGrAm"));
     }
 
     #[test]

@@ -1,0 +1,267 @@
+//! Community-list normalization, ruleset token classification and device CIDR resolution.
+
+use std::collections::{HashMap, HashSet};
+
+pub(crate) fn is_low_ram_device() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(meminfo) = std::fs::read_to_string("/proc/meminfo") {
+            for line in meminfo.lines() {
+                if let Some(rest) = line.strip_prefix("MemTotal:") {
+                    let kb: u64 = rest
+                        .split_whitespace()
+                        .next()
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(0);
+                    return kb > 0 && kb < 256 * 1024;
+                }
+            }
+        }
+    }
+    false
+}
+
+pub fn resolve_tachyon_list_canonical_name(raw: &str, low_ram: bool) -> String {
+    let lc = raw.trim().to_ascii_lowercase();
+    match lc.as_str() {
+        "russia_inside" => "russia_inside".to_string(),
+        "russia_outside" => "russia_outside".to_string(),
+        "roscomvpn_ru" => "ru_domains".to_string(),
+        "runetfreedom_blocked" => "ru_blocked".to_string(),
+        "runetfreedom_blocked_all" => {
+            if low_ram {
+                "ru_blocked".to_string()
+            } else {
+                "ru_blocked_all".to_string()
+            }
+        }
+        "ru_blocked_all" if low_ram => "ru_blocked".to_string(),
+        "antifilter_community" => "antifilter".to_string(),
+        "roscomvpn_whitelist" => "ru_whitelist".to_string(),
+        _ => lc,
+    }
+}
+
+pub fn canonical_community_subnet_service(service: &str) -> &str {
+    let key = service.trim();
+    if key.eq_ignore_ascii_case("antifilter_community") {
+        "antifilter"
+    } else if key.eq_ignore_ascii_case("russia_inside") {
+        "russia_inside"
+    } else if key.eq_ignore_ascii_case("russia_outside") {
+        "russia_outside"
+    } else if key.eq_ignore_ascii_case("runetfreedom_blocked") {
+        "ru_blocked"
+    } else if key.eq_ignore_ascii_case("runetfreedom_blocked_all") {
+        "ru_blocked_all"
+    } else if key.eq_ignore_ascii_case("roscomvpn_whitelist") {
+        "ru_whitelist"
+    } else if key.eq_ignore_ascii_case("roscomvpn_ru") {
+        "ru_domains"
+    } else {
+        key
+    }
+}
+
+pub fn community_service_has_subnet_list(service: &str) -> bool {
+    let canonical = canonical_community_subnet_service(service);
+    const SUBNET_SERVICES: &[&str] = &[
+        "twitter", "meta", "discord", "roblox", "telegram", "cloudflare", "hetzner", "ovh",
+        "digitalocean", "cloudfront", "google_meet", "zoom_teams", "discord_voice", "callofduty",
+        "game_backends", "cs2_dota2", "playstation", "doh_dot_dns", "vps_clouds",
+        "et_spamhaus_block", "hagezi_tif_ip_block", "botnet_attackers_ip_block", "antifilter",
+        "refilter", "ru_blocked", "ru_blocked_all", "ru_domains", "ru_whitelist", "fastly",
+        "games_all", "geoip_cn", "geoip_ru", "geoip_us", "netflix", "origin", "pubg", "tor",
+    ];
+    SUBNET_SERVICES
+        .iter()
+        .any(|known| canonical.eq_ignore_ascii_case(known))
+}
+
+pub fn community_subnet_url(service: &str) -> Option<String> {
+    if !community_service_has_subnet_list(service) {
+        return None;
+    }
+    let canonical = canonical_community_subnet_service(service).to_ascii_lowercase();
+    let base = std::env::var("TACHYON_LISTS_SUBNETS_URL")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/subnets"
+                .to_string()
+        });
+    Some(format!("{}/{canonical}.lst", base.trim_end_matches('/')))
+}
+
+pub fn is_remote_ruleset_url(token: &str) -> bool {
+    let t = token.trim();
+    !t.chars().any(char::is_whitespace)
+        && (t.get(..7).is_some_and(|prefix| prefix.eq_ignore_ascii_case("http://"))
+            || t.get(..8).is_some_and(|prefix| prefix.eq_ignore_ascii_case("https://")))
+}
+
+pub fn is_local_ruleset_path(token: &str) -> bool {
+    let t = token.trim();
+    if t.is_empty() || is_remote_ruleset_url(t) || t.contains("://") {
+        return false;
+    }
+    let bytes = t.as_bytes();
+    let has_win_drive = bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'/' || bytes[2] == b'\\');
+    if t.starts_with('/')
+        || t.starts_with("./")
+        || t.starts_with("../")
+        || t.starts_with("~/")
+        || t.starts_with('\\')
+        || t.starts_with(".\\")
+        || t.starts_with("..\\")
+        || has_win_drive
+        || t.contains('/')
+        || t.contains('\\')
+    {
+        return true;
+    }
+    if t.contains(':') {
+        return false;
+    }
+    let last_seg = t.rsplit(['/', '\\']).next().unwrap_or(t);
+    if let Some((stem, ext)) = last_seg.rsplit_once('.')
+        && !stem.is_empty()
+        && !ext.is_empty()
+        && ext.chars().all(|c| c.is_ascii_alphanumeric())
+    {
+        return !t.chars().any(char::is_whitespace)
+            || ["json", "srs", "trs", "tsr", "txt", "lst", "adblock", "hosts"]
+                .iter()
+                .any(|known| ext.eq_ignore_ascii_case(known));
+    }
+    false
+}
+
+pub fn is_community_list_token(token: &str) -> bool {
+    let t = token.trim();
+    !t.is_empty()
+        && !is_remote_ruleset_url(t)
+        && !is_local_ruleset_path(t)
+        && !t.chars().any(char::is_whitespace)
+        && !t.contains(':')
+        && t.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+}
+
+pub fn parse_valid_cidr_list(raw: &str) -> Vec<String> {
+    let mut cidrs = Vec::new();
+    for raw_line in raw.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some(cidr) = parse_valid_cidr_token(line) {
+            cidrs.push(cidr);
+        }
+    }
+    cidrs
+}
+
+pub(super) fn parse_valid_cidr_token(raw: &str) -> Option<String> {
+    let tok = raw.trim();
+    if tok.is_empty() {
+        return None;
+    }
+    if let Some((ip_part, prefix_part)) = tok.split_once('/') {
+        let p: u8 = prefix_part.trim().parse().ok()?;
+        let ip_clean = ip_part.trim();
+        if ip_clean.parse::<std::net::Ipv4Addr>().is_ok() && p <= 32 {
+            return Some(format!("{ip_clean}/{p}"));
+        }
+        if ip_clean.parse::<std::net::Ipv6Addr>().is_ok() && p <= 128 {
+            return Some(format!("{ip_clean}/{p}"));
+        }
+        return None;
+    }
+    if let Ok(v4) = tok.parse::<std::net::Ipv4Addr>() {
+        return Some(format!("{v4}/32"));
+    }
+    if let Ok(v6) = tok.parse::<std::net::Ipv6Addr>() {
+        return Some(format!("{v6}/128"));
+    }
+    None
+}
+
+pub(super) fn resolve_device_targets_with_tables(
+    items: &[String],
+    arp_content: &str,
+    leases_content: &str,
+) -> Vec<String> {
+    let has_mac = items.iter().any(|s| crate::store::is_mac_address(s));
+    let mut mac_to_ips: HashMap<String, HashSet<std::net::Ipv4Addr>> = HashMap::new();
+    if has_mac {
+        for line in arp_content.lines().skip(1) {
+            let mut fields = line.split_whitespace();
+            let (Some(ip), Some(_hw_type), Some(flags), Some(mac)) = (
+                fields.next(),
+                fields.next(),
+                fields.next(),
+                fields.next(),
+            ) else {
+                continue;
+            };
+            if flags == "0x0"
+                || !crate::store::is_mac_address(mac)
+                || mac == "00:00:00:00:00:00"
+            {
+                continue;
+            }
+            if let Ok(v4) = ip.parse::<std::net::Ipv4Addr>() {
+                mac_to_ips
+                    .entry(mac.to_ascii_lowercase())
+                    .or_default()
+                    .insert(v4);
+            }
+        }
+        for line in leases_content.lines() {
+            let mut fields = line.split_whitespace();
+            let (Some(_expires), Some(mac), Some(ip)) =
+                (fields.next(), fields.next(), fields.next())
+            else {
+                continue;
+            };
+            if crate::store::is_mac_address(mac)
+                && let Ok(v4) = ip.parse::<std::net::Ipv4Addr>()
+            {
+                mac_to_ips
+                    .entry(mac.to_ascii_lowercase())
+                    .or_default()
+                    .insert(v4);
+            }
+        }
+    }
+
+    let mut out = HashSet::with_capacity(items.len());
+    for raw in items {
+        let tok = raw.trim();
+        if crate::store::is_mac_address(tok) {
+            if let Some(ips) = mac_to_ips.get(&tok.to_ascii_lowercase()) {
+                out.extend(ips.iter().map(|ip| format!("{ip}/32")));
+            }
+        } else if let Some(cidr) = parse_valid_cidr_token(tok) {
+            out.insert(cidr);
+        }
+    }
+    let mut out: Vec<String> = out.into_iter().collect();
+    out.sort();
+    out
+}
+
+pub(super) fn resolve_device_targets_to_cidrs(items: &[String]) -> Vec<String> {
+    let has_mac = items.iter().any(|s| crate::store::is_mac_address(s));
+    if !has_mac {
+        return resolve_device_targets_with_tables(items, "", "");
+    }
+    let arp = std::fs::read_to_string("/proc/net/arp").unwrap_or_default();
+    let leases = std::fs::read_to_string("/tmp/dhcp.leases").unwrap_or_default();
+    resolve_device_targets_with_tables(items, &arp, &leases)
+}
