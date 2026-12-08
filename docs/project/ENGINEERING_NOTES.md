@@ -719,8 +719,8 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 
 ## Latest source/CI checkpoint — 2026-12-08
 
-- Current code source HEAD is `63caf465`; the latest branch documentation commit is `60577130`. CI concurrency policy is `3cbcdadf`. No branches or PRs were added.
+- Current code source HEAD is `0b0573e3`; CI concurrency policy is `3cbcdadf`. No branches or PRs were added.
 - Per-compilation ruleset cache and compiled outbound-name matcher remain the current source changes: `2a9b8453`, `159c3f43`, `da47e677`, `7194bb8`, `c288402c`, `ec3c36a2`.
-- CI #3002 on `ec3c36a2` failed only at `cargo fmt --all --check`; Clippy and tests did not run. The eight reported formatting diffs were applied in `e125556f`, `a4ad3d0d`, and `63caf465`.
-- Exact-source CI #3005 on `63caf465`: ShellCheck/Packager passed; Frontend CI is still running locale actualization; Rust and Product ARM64 jobs are pending. Do not claim current-source qualification until #3005 passes all jobs.
-- Latest tree audit at `63caf465`: 660 tracked blobs, 29,112,949 bytes, zero duplicate blob groups and zero empty files. No obvious backup/temp/cache paths were found. Only the unreferenced `tmp_msg.txt` and duplicate `build-out/` ignore entry were cleaned; no referenced source or generated frontend asset was removed.
+- CI #3002 on `ec3c36a2` failed only formatting; all eight rustfmt diffs were fixed in `e125556f`, `a4ad3d0d`, `63caf465`. CI #3005 then passed formatting but failed Clippy with one `clippy::redundant_closure` at `config_gen.rs:4784`; tests did not run. The closure was replaced by the function directly in `0b0573e3`.
+- Exact-source CI #3006 on `0b0573e3`: ShellCheck/Packager passed; Frontend CI is running locale actualization; Rust and Product ARM64 jobs are pending. Do not claim current-source qualification until #3006 passes all jobs.
+- Latest tree audit at `0b0573e3`: 660 tracked blobs, 29,115,174 bytes, 0 duplicate blob groups and 0 empty files. No obvious backup/temp/cache paths were found. Only the unreferenced `tmp_msg.txt` and duplicate `build-out/` ignore entry were cleaned; no referenced source or generated frontend asset was removed.
