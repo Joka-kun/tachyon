@@ -7,7 +7,23 @@ use super::*;
 
 use crate::simple_regex::{CompiledRegex, ReusableRegex};
 
-fn normalize_telemetry_text(value: &str) -> String {
+fn normalize_telemetry_text(value: &str) -> std::borrow::Cow<'_, str> {
+    if value.is_ascii() {
+        let bytes = value.as_bytes();
+        let needs_normalization = bytes.iter().enumerate().any(|(idx, byte)| {
+            byte.is_ascii_uppercase()
+                || !matches!(*byte, b' '..=b'~')
+                || (*byte == b','
+                    && idx > 0
+                    && idx + 1 < bytes.len()
+                    && bytes[idx - 1].is_ascii_digit()
+                    && bytes[idx + 1].is_ascii_digit())
+        });
+        if !needs_normalization {
+            return std::borrow::Cow::Borrowed(value);
+        }
+    }
+
     let bytes = value.as_bytes();
     let len = bytes.len();
     let mut out = String::with_capacity(len);
@@ -32,7 +48,7 @@ fn normalize_telemetry_text(value: &str) -> String {
             out.push(' ');
         }
     }
-    out
+    std::borrow::Cow::Owned(out)
 }
 
 fn split_leading_telemetry_number(tok: &str) -> Option<(&str, &str)> {
@@ -829,7 +845,7 @@ pub(super) fn server_tag_matches(tag: &str, filter: &str, known_prefixes: &[Stri
 
 #[cfg(test)]
 mod tests {
-    use super::is_dynamic_telemetry_segment;
+    use super::{is_dynamic_telemetry_segment, normalize_telemetry_text};
 
     #[test]
     fn telemetry_tokenization_preserves_delimiters_and_single_token_labels() {
@@ -841,4 +857,23 @@ mod tests {
         }
         assert!(!is_dynamic_telemetry_segment("12 GB | vless"));
     }
+    #[test]
+    fn telemetry_normalization_borrows_unchanged_ascii() {
+        let value = "12.5 gb remaining | server-01";
+        assert!(matches!(
+            normalize_telemetry_text(value),
+            std::borrow::Cow::Borrowed(normalized) if normalized == value
+        ));
+    }
+
+    #[test]
+    fn telemetry_normalization_preserves_required_ascii_and_russian_rules() {
+        assert_eq!(
+            normalize_telemetry_text("12,5 GB ОСТАЛОСЬ"),
+            "12.5 gb осталось"
+        );
+        assert_eq!(normalize_telemetry_text("12, 5 GB"), "12, 5 gb");
+        assert_eq!(normalize_telemetry_text("a\tb"), "a b");
+    }
+
 }
