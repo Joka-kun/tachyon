@@ -686,8 +686,8 @@ fn convert_xray_outbound_to_singbox(outbound: &Value, tag: &str) -> Option<Value
 }
 
 pub(super) fn normalize_xray_json_configs(configs: &[Value]) -> Vec<ParsedProxyNode> {
-    struct PlannedXray {
-        outbound: Value,
+    struct PlannedXray<'a> {
+        outbound: &'a Value,
         orig_tag: String,
         unique_tag: String,
         detour_orig: Option<String>,
@@ -704,7 +704,7 @@ pub(super) fn normalize_xray_json_configs(configs: &[Value]) -> Vec<ParsedProxyN
             .unwrap_or("")
             .to_string();
 
-        let mut planned: Vec<PlannedXray> = Vec::new();
+        let mut planned: Vec<PlannedXray<'_>> = Vec::new();
         let mut tag_map: HashMap<String, String> = HashMap::new();
         for (i, ob) in raw_obs.iter().enumerate() {
             let Some(proto) = json_str_at(ob, &["protocol"]) else {
@@ -743,7 +743,7 @@ pub(super) fn normalize_xray_json_configs(configs: &[Value]) -> Vec<ParsedProxyN
                 })
                 .map(String::from);
             planned.push(PlannedXray {
-                outbound: ob.clone(),
+                outbound: ob,
                 orig_tag,
                 unique_tag,
                 detour_orig,
@@ -757,8 +757,8 @@ pub(super) fn normalize_xray_json_configs(configs: &[Value]) -> Vec<ParsedProxyN
             .get("routing")
             .and_then(|r| r.get("balancers"))
             .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
 
         struct BalPlan {
             tag: String,
@@ -766,7 +766,7 @@ pub(super) fn normalize_xray_json_configs(configs: &[Value]) -> Vec<ParsedProxyN
         }
         let mut bal_plans: Vec<BalPlan> = Vec::new();
         let mut in_balancer_orig: HashSet<String> = HashSet::new();
-        for bal in &balancers {
+        for bal in balancers {
             let sels: Vec<String> = bal
                 .get("selector")
                 .and_then(Value::as_array)
@@ -888,7 +888,7 @@ pub(super) fn normalize_xray_json_configs(configs: &[Value]) -> Vec<ParsedProxyN
                     continue;
                 }
                 if let Some(mut ob_val) =
-                    convert_xray_outbound_to_singbox(&item.outbound, &item.unique_tag)
+                    convert_xray_outbound_to_singbox(item.outbound, &item.unique_tag)
                 {
                     if let Some(d) = item.detour_orig.as_deref().and_then(|k| tag_map.get(k))
                         && let Some(m) = ob_val.as_object_mut()
