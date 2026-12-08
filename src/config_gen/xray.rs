@@ -971,7 +971,7 @@ pub(super) fn normalize_xray_json_configs(configs: &[Value]) -> Vec<ParsedProxyN
             for (idx, item) in planned.iter().enumerate() {
                 let is_detour_only = idx != primary_idx && detour_deps.contains(&item.orig_tag);
                 if let Some(mut ob_val) =
-                    convert_xray_outbound_to_singbox(&item.outbound, &item.unique_tag)
+                    convert_xray_outbound_to_singbox(item.outbound, &item.unique_tag)
                 {
                     if let Some(d) = item.detour_orig.as_deref().and_then(|k| tag_map.get(k))
                         && let Some(m) = ob_val.as_object_mut()
