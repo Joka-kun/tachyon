@@ -1567,8 +1567,8 @@ pub(super) fn apply_server_filter_spec<O: std::borrow::Borrow<Value>>(
             } else {
                 tag.as_str()
             };
-            let mut name_match = needs_outbound_name_match
-                .then(|| ServerNameCandidate::new(tag, &known_prefixes));
+            let mut name_match =
+                needs_outbound_name_match.then(|| ServerNameCandidate::new(tag, &known_prefixes));
             let country_code = if !needs_country {
                 String::new()
             } else if use_flag_only {
