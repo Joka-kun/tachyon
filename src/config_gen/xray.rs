@@ -271,8 +271,7 @@ fn xray_tls_from_stream(stream: &Value, network: &str) -> Option<Value> {
 fn xray_transport_from_stream(stream: &Value) -> Option<Value> {
     let network = json_str_at(stream, &["network"]).unwrap_or("");
     match network {
-        "" => None,
-        n if n.eq_ignore_ascii_case("tcp") => None,
+        n if n.is_empty() || n.eq_ignore_ascii_case("tcp") => None,
         n if n.eq_ignore_ascii_case("ws") => {
             let s = stream.get("wsSettings").unwrap_or(&Value::Null);
             let mut tr = Map::new();
@@ -1018,11 +1017,10 @@ pub(super) fn normalize_xray_json_configs(configs: &[Value]) -> Vec<ParsedProxyN
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn json_boolean_parsers_preserve_values_without_casefold_allocations() {
-        let value = json!({
+        let value = serde_json::json!({
             "true": " TrUe ",
             "yes": " YES ",
             "false": " FaLsE ",
@@ -1048,7 +1046,7 @@ mod tests {
 
     #[test]
     fn xray_security_and_network_matching_remains_ascii_case_insensitive() {
-        let stream = json!({
+        let stream = serde_json::json!({
             "security": "ReAlItY",
             "realitySettings": {
                 "publicKey": "test-public-key",
@@ -1084,7 +1082,7 @@ mod tests {
 
     #[test]
     fn xray_protocol_matching_preserves_case_insensitive_imports() {
-        let config = json!({
+        let config = serde_json::json!({
             "outbounds": [{
                 "protocol": "VLESS",
                 "settings": {
