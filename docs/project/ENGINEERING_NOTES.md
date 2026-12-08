@@ -713,5 +713,13 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - Both true and false classifications are cached. This deliberately gives one compilation a stable view of a file; the next compilation creates a fresh cache and sees file edits. No global cache, metadata polling or dependency was introduced.
 - Regression tests assert that changing the fixture after the first lookup does not change the result in the current cache, while a fresh cache sees the new domain-only content. They also assert one cache entry for the shared path.
 - Inline ruleset classification remains unchanged; the cache targets the filesystem/JSON work. The upstream inline `source_ip_cidr` schema discrepancy remains unmodified pending confirmation from the unchanged Tachyon Core contract.
-- Exact-source CI #2998 targets `da47e677` and is pending. CI #2995 on `46f5f2f2` passed formatting, Clippy, Full/Light tests, service-probe prerequisites, Pure-Rust, MIPS32 and musl checks; ARM package qualification was still running at last observation.
+- Exact-source CI #3000 targets `c288402c` and is pending behind CI #2995. CI #2995 on older source `46f5f2f2` passed formatting, Clippy, Full/Light tests, service-probe prerequisites, Pure-Rust, MIPS32 and musl checks; its ARMv6/ARMv7 packaging step remains in progress with no reported failure.
 - Repository cleanup removed only the unreferenced `tmp_msg.txt` draft and a duplicate `build-out/` ignore entry. A fresh tree audit found 660 blobs, no empty files, no duplicate blob groups and no obvious backup/temp/cache paths. No generated assets or source modules were deleted.
+
+
+## Latest source/CI checkpoint — 2026-12-08
+
+- Current source HEAD is `c288402c`; branch HEAD `e081a6c0` contains documentation-only updates. No branches or PRs were added.
+- Per-compilation ruleset cache is implemented and its follow-up test/reborrow fixes are committed: `2a9b8453`, `159c3f43`, `da47e677`, `7194bb8`, `c288402c`.
+- Exact-source CI #2995 remains in progress on the older pre-cache source `46f5f2f2`, at ARMv6/ARMv7 package build. Current exact-source CI #3000 for `c288402c` is pending; #2996–#2999 were cancelled by successive follow-up pushes. Do not claim current-source qualification until #3000 and its dependent Product ARM64 job finish.
+- Latest recursive tree audit at `e081a6c0`: 660 tracked blobs, 29,105,557 bytes, zero duplicate blobs, zero empty files and no obvious temporary/backup/build-cache paths. The unreferenced `tmp_msg.txt` draft and duplicate root `build-out/` ignore entry were cleaned; no referenced source or generated frontend asset was removed.
