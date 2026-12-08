@@ -7,8 +7,8 @@ msgid ""
 msgstr ""
 "Project-Id-Version: TACHYON\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-07 20:58+0000\n"
-"PO-Revision-Date: 2026-12-07 20:58+0000\n"
+"POT-Creation-Date: 2026-12-08 09:51+0000\n"
+"PO-Revision-Date: 2026-12-08 09:51+0000\n"
 "Last-Translator: Tachyon <dushnilin@gmail.com>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
 "Language: \n"
@@ -16,11 +16,11 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
-#: src/views/section.ts:17461
+#: src/views/section.ts:17566
 msgid "\"%s\" is not part of this section - add it to its conditions first"
 msgstr ""
 
-#: src/views/section.ts:17469
+#: src/views/section.ts:17574
 #: src/views/section.ts:9671
 msgid "\"%s\" is the global rule of section \"%s\" and cannot be used here"
 msgstr ""
@@ -41,7 +41,7 @@ msgstr ""
 msgid "(this rule, when active)"
 msgstr ""
 
-#: src/views/section.ts:16266
+#: src/views/section.ts:16371
 msgid "+ Add JSON outbound"
 msgstr ""
 
@@ -49,7 +49,7 @@ msgstr ""
 msgid "+ Add Strategy"
 msgstr ""
 
-#: src/views/section.ts:16294
+#: src/views/section.ts:16399
 msgid "+ Add URLTest"
 msgstr ""
 
@@ -57,7 +57,7 @@ msgstr ""
 msgid "+ Add level"
 msgstr ""
 
-#: src/views/section.ts:16354
+#: src/views/section.ts:16459
 msgid "+ Add priority"
 msgstr ""
 
@@ -116,7 +116,7 @@ msgstr ""
 msgid "-60s"
 msgstr ""
 
-#: src/views/section.ts:20053
+#: src/views/section.ts:20158
 msgid ".lst Lists"
 msgstr ""
 
@@ -375,7 +375,7 @@ msgid "ALPN Protocols (comma-separated)"
 msgstr ""
 
 #: src/views/conditions.ts:1926
-#: src/views/section.ts:16837
+#: src/views/section.ts:16942
 msgid "AND (all selected conditions must match)"
 msgstr ""
 
@@ -474,7 +474,7 @@ msgstr ""
 msgid "Action is configured, but runtime is not ready"
 msgstr ""
 
-#: src/views/section.ts:16490
+#: src/views/section.ts:16595
 msgid "Action when this section's outbound is quarantined or fails health probes: Keep (normal routing), Fail-Closed (block matching traffic to prevent IP leaks), or Fail-Open (bypass directly). Fail-Closed also disables the router-wide emergency direct bypass: if Tachyon fails completely, DNS and proxied traffic stay blocked until it recovers, and normal Internet access is not restored automatically."
 msgstr ""
 
@@ -598,7 +598,7 @@ msgstr ""
 msgid "Active TCP RST received on transit path during TLS ClientHello."
 msgstr ""
 
-#: src/views/section.ts:17673
+#: src/views/section.ts:17778
 msgid "Active WAN Subnet Match"
 msgstr ""
 
@@ -739,19 +739,19 @@ msgstr ""
 msgid "Add URLTest / Priority group"
 msgstr ""
 
-#: src/views/section.ts:17265
+#: src/views/section.ts:17370
 msgid "Add URLs or local paths to .lst lists containing domains and subnets."
 msgstr ""
 
-#: src/views/section.ts:17296
+#: src/views/section.ts:17401
 msgid "Add URLs or local paths to .lst lists containing domains. IP entries are ignored."
 msgstr ""
 
-#: src/views/section.ts:17233
+#: src/views/section.ts:17338
 msgid "Add URLs or local paths to .trs / .srs / .json / .lst / .txt lists. Only domain rules are supported."
 msgstr ""
 
-#: src/views/section.ts:17196
+#: src/views/section.ts:17301
 msgid "Add URLs or local paths to .trs / .srs / .json / .lst / .txt lists. Subnets are ignored by default."
 msgstr ""
 
@@ -793,11 +793,11 @@ msgstr ""
 msgid "Add at least one DNS server"
 msgstr ""
 
-#: src/views/section.ts:16207
+#: src/views/section.ts:16312
 msgid "Add exclude keyword"
 msgstr ""
 
-#: src/views/section.ts:16192
+#: src/views/section.ts:16297
 msgid "Add include keyword"
 msgstr ""
 
@@ -1103,7 +1103,7 @@ msgstr ""
 msgid "All system invariants satisfied. No flaps, memory leaks, or crashes detected."
 msgstr ""
 
-#: src/views/section.ts:17521
+#: src/views/section.ts:17626
 msgid "All traffic from these IP addresses will be routed through the section unconditionally, ignoring all other conditions."
 msgstr ""
 
@@ -1264,7 +1264,7 @@ msgstr ""
 msgid "Amnezia configuration must not exceed 64 KiB including its name"
 msgstr ""
 
-#: src/views/section.ts:15996
+#: src/views/section.ts:16101
 msgid "Amnezia configurations"
 msgstr ""
 
@@ -1412,7 +1412,7 @@ msgstr ""
 msgid "AnyTLS protocol with session multiplexing"
 msgstr ""
 
-#: src/views/section.ts:17848
+#: src/views/section.ts:17953
 msgid "Anycast IP Overrides (domain=IP)"
 msgstr ""
 
@@ -1468,15 +1468,15 @@ msgid "Apply failed"
 msgstr ""
 
 #: src/views/conditions.ts:2669
-#: src/views/section.ts:17733
+#: src/views/section.ts:17838
 msgid "Apply rules of this section only to selected protocols."
 msgstr ""
 
-#: src/views/section.ts:17511
+#: src/views/section.ts:17616
 msgid "Apply section rules only to the specified local IP addresses"
 msgstr ""
 
-#: src/views/section.ts:17674
+#: src/views/section.ts:17779
 msgid "Apply section rules only when the active default WAN interface has an IP address in one of these subnets (e.g. 192.168.1.0/24 when switched to a 4G backup router)."
 msgstr ""
 
@@ -1631,7 +1631,7 @@ msgstr ""
 msgid "Auto (follow LuCI)"
 msgstr ""
 
-#: src/views/section.ts:16475
+#: src/views/section.ts:16580
 msgid "Auto (from server link)"
 msgstr ""
 
@@ -1725,7 +1725,7 @@ msgid "Auto-configure Tailscale firewall zone"
 msgstr ""
 
 #: src/views/conditions.ts:2306
-#: src/views/section.ts:17043
+#: src/views/section.ts:17148
 #: src/views/section.ts:9555
 msgid "Auto-detected Domains"
 msgstr ""
@@ -2080,7 +2080,7 @@ msgstr ""
 msgid "Basic connectivity"
 msgstr ""
 
-#: src/views/section.ts:16590
+#: src/views/section.ts:16695
 msgid "Before switching to Direct, verify that the probe URLs are reachable via Direct so a general internet outage does not trigger a pointless switch."
 msgstr ""
 
@@ -2089,7 +2089,7 @@ msgid "Beginning of the schedule interval (e.g. 22:00)"
 msgstr ""
 
 #: src/views/conditions.ts:2771
-#: src/views/section.ts:16943
+#: src/views/section.ts:17048
 msgid "Belarus (by)"
 msgstr ""
 
@@ -2171,13 +2171,13 @@ msgstr ""
 msgid "Bind individual servers inside this subscription or share-link pool to specific network interfaces (format: ServerName=interface, e.g. NL-1=eth1 or DE=wg0). Overrides the default connection interface for matching nodes."
 msgstr ""
 
-#: src/views/section.ts:17849
+#: src/views/section.ts:17954
 msgid "Bind specific domains to target IP addresses (format: domain=IP or IP domain). Applied via local hosts DNS with route priority and selective capture, without excluding these domains from section routing."
 msgstr ""
 
 #: src/views/conditions.ts:2651
-#: src/views/section.ts:17700
-#: src/views/section.ts:17735
+#: src/views/section.ts:17805
+#: src/views/section.ts:17840
 msgid "BitTorrent / P2P"
 msgstr ""
 
@@ -2307,7 +2307,7 @@ msgstr ""
 msgid "Blue"
 msgstr ""
 
-#: src/views/section.ts:16847
+#: src/views/section.ts:16952
 msgid "Boolean Condition Expression (Optional)"
 msgstr ""
 
@@ -2380,7 +2380,7 @@ msgstr ""
 msgid "Built-in output"
 msgstr ""
 
-#: src/views/section.ts:17089
+#: src/views/section.ts:17194
 #: src/views/section.ts:9548
 msgid "Built-in rule sets"
 msgstr ""
@@ -2551,7 +2551,7 @@ msgstr ""
 msgid "Cannot apply"
 msgstr ""
 
-#: src/views/section.ts:18547
+#: src/views/section.ts:18652
 msgid "Cannot match the loaded rule-set: %s"
 msgstr ""
 
@@ -2560,7 +2560,7 @@ msgstr ""
 msgid "Cannot read the Amnezia .conf file"
 msgstr ""
 
-#: src/views/section.ts:18498
+#: src/views/section.ts:18603
 msgid "Cannot read the loaded rule-set: %s"
 msgstr ""
 
@@ -2597,7 +2597,7 @@ msgstr ""
 msgid "Cards / SBP"
 msgstr ""
 
-#: src/views/section.ts:16387
+#: src/views/section.ts:16492
 msgid "Cascade connection"
 msgstr ""
 
@@ -2830,7 +2830,7 @@ msgid "Child"
 msgstr ""
 
 #: src/views/conditions.ts:2768
-#: src/views/section.ts:16940
+#: src/views/section.ts:17045
 msgid "China (cn)"
 msgstr ""
 
@@ -2950,7 +2950,7 @@ msgstr ""
 
 #: src/tachyon/tabs/diagnostic/partials/renderCoreTelemetry.ts:729
 #: src/tachyon/tabs/monitoring/dnsBlockStatsPanel.ts:587
-#: src/views/section.ts:19665
+#: src/views/section.ts:19770
 msgid "Clear"
 msgstr ""
 
@@ -3263,7 +3263,7 @@ msgstr ""
 #: src/tachyon/tabs/updates/partials/renderUpdateProgressModal.ts:631
 #: src/tachyon/themes/themeControls.ts:546
 #: src/views/dns_speed_test.ts:140
-#: src/views/section.ts:20082
+#: src/views/section.ts:20187
 #: src/views/section.ts:5716
 #: src/views/server.ts:3453
 #: src/views/settings.ts:1355
@@ -3386,7 +3386,7 @@ msgstr ""
 msgid "Command failed"
 msgstr ""
 
-#: src/views/section.ts:20046
+#: src/views/section.ts:20151
 msgid "Community Lists"
 msgstr ""
 
@@ -3466,7 +3466,7 @@ msgstr ""
 msgid "Condition active"
 msgstr ""
 
-#: src/views/section.ts:17446
+#: src/views/section.ts:17551
 msgid "Condition value"
 msgstr ""
 
@@ -3487,11 +3487,11 @@ msgstr ""
 msgid "Conditions & Rules"
 msgstr ""
 
-#: src/views/section.ts:16832
+#: src/views/section.ts:16937
 msgid "Conditions Combination Mode"
 msgstr ""
 
-#: src/views/section.ts:16809
+#: src/views/section.ts:16914
 msgid "Conditions from Pool"
 msgstr ""
 
@@ -3634,7 +3634,7 @@ msgstr ""
 msgid "Connect & Launch in 1 Click"
 msgstr ""
 
-#: src/views/section.ts:16428
+#: src/views/section.ts:16533
 msgid "Connect through"
 msgstr ""
 
@@ -3713,7 +3713,7 @@ msgstr ""
 msgid "Connection link & QR code"
 msgstr ""
 
-#: src/views/section.ts:16076
+#: src/views/section.ts:16181
 msgid "Connection links (text)"
 msgstr ""
 
@@ -3741,11 +3741,11 @@ msgstr ""
 msgid "Conns"
 msgstr ""
 
-#: src/views/section.ts:16542
+#: src/views/section.ts:16647
 msgid "Consecutive failed probes required before activating Fail-Closed or Fail-Open."
 msgstr ""
 
-#: src/views/section.ts:16558
+#: src/views/section.ts:16663
 msgid "Consecutive successful probes through the original outbound/strategy required before restoring normal routing."
 msgstr ""
 
@@ -3923,7 +3923,7 @@ msgstr ""
 msgid "Country Flag Code"
 msgstr ""
 
-#: src/views/section.ts:16946
+#: src/views/section.ts:17051
 msgid "Country code (e.g. ru, us, de)"
 msgstr ""
 
@@ -4039,7 +4039,7 @@ msgstr ""
 msgid "Current router address"
 msgstr ""
 
-#: src/views/section.ts:16448
+#: src/views/section.ts:16553
 msgid "Current section cannot be used as its own transit section"
 msgstr ""
 
@@ -4171,7 +4171,7 @@ msgstr ""
 msgid "Custom interface theme"
 msgstr ""
 
-#: src/views/section.ts:16260
+#: src/views/section.ts:16365
 msgid "Custom outbound configurations in JSON format"
 msgstr ""
 
@@ -4234,8 +4234,8 @@ msgstr ""
 
 #: src/tachyon/tabs/dashboard/partials/renderSections.ts:4143
 #: src/views/conditions.ts:2654
-#: src/views/section.ts:17703
-#: src/views/section.ts:17738
+#: src/views/section.ts:17808
+#: src/views/section.ts:17843
 msgid "DNS"
 msgstr ""
 
@@ -4418,7 +4418,7 @@ msgstr ""
 msgid "DNS server address cannot be empty"
 msgstr ""
 
-#: src/views/section.ts:17645
+#: src/views/section.ts:17750
 msgid "DNS server addresses for domain resolution in this section (e.g. 1.1.1.1, https://cloudflare-dns.com/dns-query)."
 msgstr ""
 
@@ -4482,11 +4482,11 @@ msgstr ""
 msgid "DNS-only sections"
 msgstr ""
 
-#: src/views/section.ts:19811
+#: src/views/section.ts:19916
 msgid "DNS: Resolved %s to %s"
 msgstr ""
 
-#: src/views/section.ts:19866
+#: src/views/section.ts:19971
 msgid "DNS: Resolved to %s (no subnet rules matched)"
 msgstr ""
 
@@ -4502,8 +4502,8 @@ msgstr ""
 msgid "DSCP Marks (QoS)"
 msgstr ""
 
-#: src/views/section.ts:17664
-#: src/views/section.ts:20059
+#: src/views/section.ts:17769
+#: src/views/section.ts:20164
 #: src/views/section.ts:9553
 msgid "DSCP marks (QoS)"
 msgstr ""
@@ -4747,7 +4747,7 @@ msgstr ""
 msgid "Destination IP addresses or CIDR blocks (ip_cidr, e.g. 141.0.184.86/32) excluded from this condition even if matched by rule-sets."
 msgstr ""
 
-#: src/views/section.ts:17543
+#: src/views/section.ts:17648
 msgid "Destination IP addresses or CIDR blocks (ip_cidr, e.g. 141.0.184.86/32) excluded from this section even if matched by domain lists or rules."
 msgstr ""
 
@@ -4856,7 +4856,7 @@ msgstr ""
 msgid "Device does not broadcast its hostname via DHCP when privacy protection is enabled (Private Wi-Fi address)."
 msgstr ""
 
-#: src/views/section.ts:17510
+#: src/views/section.ts:17615
 msgid "Device filter"
 msgstr ""
 
@@ -5074,7 +5074,7 @@ msgstr ""
 msgid "Disabled (Exact interval)"
 msgstr ""
 
-#: src/views/section.ts:15907
+#: src/views/section.ts:15971
 msgid "Disabled (Keep full group/source pool)"
 msgstr ""
 
@@ -5086,7 +5086,7 @@ msgstr ""
 msgid "Disabled (e.g. 10s)"
 msgstr ""
 
-#: src/views/section.ts:16478
+#: src/views/section.ts:16583
 msgid "Disabled (raw UDP)"
 msgstr ""
 
@@ -5228,12 +5228,12 @@ msgstr ""
 msgid "Domain Resolver"
 msgstr ""
 
-#: src/views/section.ts:17264
+#: src/views/section.ts:17369
 #: src/views/section.ts:9550
 msgid "Domain and IP lists"
 msgstr ""
 
-#: src/views/section.ts:17295
+#: src/views/section.ts:17400
 msgid "Domain lists"
 msgstr ""
 
@@ -5250,8 +5250,8 @@ msgid "Domain, URL, or IP (e.g. instagram.com or 1.1.1.1)"
 msgstr ""
 
 #: src/views/conditions.ts:229
-#: src/views/section.ts:17012
-#: src/views/section.ts:20047
+#: src/views/section.ts:17117
+#: src/views/section.ts:20152
 #: src/views/section.ts:9554
 msgid "Domains"
 msgstr ""
@@ -5272,11 +5272,11 @@ msgstr ""
 msgid "Domains and subdomains that should never be automatically proxied by Smart Detect (e.g. yandex.net, mail.ru, vk.com)."
 msgstr ""
 
-#: src/views/section.ts:17044
+#: src/views/section.ts:17149
 msgid "Domains automatically detected by Smart Detect for this proxy section or added via Telegram bot. You can manually edit or remove them here."
 msgstr ""
 
-#: src/views/section.ts:17574
+#: src/views/section.ts:17679
 msgid "Domains excluded from this section even if matched by its domain lists or rules (useful e.g. with Block lists). Use full: for exact host, domain: or bare domain for suffix, keyword: for substring, regex: for regular expression."
 msgstr ""
 
@@ -5413,7 +5413,7 @@ msgstr ""
 msgid "Drop / DF"
 msgstr ""
 
-#: src/views/section.ts:16199
+#: src/views/section.ts:16304
 msgid "Drop subscription nodes whose name contains any of these keywords. Case-insensitive, emoji supported."
 msgstr ""
 
@@ -5600,11 +5600,11 @@ msgstr ""
 msgid "Enable Health Metrics"
 msgstr ""
 
-#: src/views/section.ts:16650
+#: src/views/section.ts:16755
 msgid "Enable Mixed Proxy"
 msgstr ""
 
-#: src/views/section.ts:16693
+#: src/views/section.ts:16798
 msgid "Enable Mixed Proxy Authentication"
 msgstr ""
 
@@ -5725,7 +5725,7 @@ msgstr ""
 msgid "Enables the background watchdog process to monitor services and auto-recover on failures."
 msgstr ""
 
-#: src/views/section.ts:16471
+#: src/views/section.ts:16576
 msgid "Encapsulates UDP inside a TCP/TLS stream (UoT / xudp). Essential for mobile/LTE operators (MegaFon, MTS, etc.) that throttle, block, or drop incoming raw UDP in games (GTA RP, CS, etc.)."
 msgstr ""
 
@@ -5876,7 +5876,7 @@ msgstr ""
 msgid "Enter the HWID sent with subscription requests"
 msgstr ""
 
-#: src/views/section.ts:16105
+#: src/views/section.ts:16210
 msgid "Enter the subscription URL"
 msgstr ""
 
@@ -5934,7 +5934,7 @@ msgstr ""
 msgid "Error running generator:"
 msgstr ""
 
-#: src/views/section.ts:19898
+#: src/views/section.ts:20003
 msgid "Error running trace:"
 msgstr ""
 
@@ -6036,12 +6036,12 @@ msgstr ""
 msgid "Exclude countries"
 msgstr ""
 
-#: src/views/section.ts:15908
+#: src/views/section.ts:15972
 msgid "Exclude matching servers"
 msgstr ""
 
 #: src/views/conditions.ts:2743
-#: src/views/section.ts:16866
+#: src/views/section.ts:16971
 msgid "Exclude selected countries"
 msgstr ""
 
@@ -6049,7 +6049,7 @@ msgstr ""
 msgid "Exclude selected countries (route direct)"
 msgstr ""
 
-#: src/views/section.ts:16870
+#: src/views/section.ts:16975
 msgid "Exclude selected countries and route them direct"
 msgstr ""
 
@@ -6077,7 +6077,7 @@ msgid "Exclude servers with one of the selected transports from this level."
 msgstr ""
 
 #: src/views/conditions.ts:2695
-#: src/views/section.ts:17695
+#: src/views/section.ts:17800
 msgid "Exclude traffic types"
 msgstr ""
 
@@ -6086,17 +6086,17 @@ msgid "Excluded"
 msgstr ""
 
 #: src/views/conditions.ts:2496
-#: src/views/section.ts:17542
+#: src/views/section.ts:17647
 msgid "Excluded Destination Subnets (CIDR)"
 msgstr ""
 
-#: src/views/section.ts:17573
-#: src/views/section.ts:20049
+#: src/views/section.ts:17678
+#: src/views/section.ts:20154
 msgid "Excluded Domains"
 msgstr ""
 
 #: src/views/conditions.ts:2455
-#: src/views/section.ts:17531
+#: src/views/section.ts:17636
 msgid "Excluded Source Devices (Client IP / MAC)"
 msgstr ""
 
@@ -6150,7 +6150,7 @@ msgstr ""
 msgid "Expand top toolbar"
 msgstr ""
 
-#: src/views/section.ts:16636
+#: src/views/section.ts:16741
 msgid "Expected HTTP status code(s) for probe success (e.g. 200, 204). Leave empty for any completed request."
 msgstr ""
 
@@ -6200,7 +6200,7 @@ msgstr ""
 msgid "Export ipset"
 msgstr ""
 
-#: src/views/section.ts:16651
+#: src/views/section.ts:16756
 msgid "Expose this section as a local HTTP+SOCKS proxy"
 msgstr ""
 
@@ -6304,39 +6304,39 @@ msgstr ""
 msgid "FPTN section accepts only fptn:// or fptnb:// links"
 msgstr ""
 
-#: src/views/section.ts:16603
+#: src/views/section.ts:16708
 msgid "Fail Policy Check Interval (s)"
 msgstr ""
 
-#: src/views/section.ts:16573
+#: src/views/section.ts:16678
 msgid "Fail Policy Cooldown (s)"
 msgstr ""
 
-#: src/views/section.ts:16635
+#: src/views/section.ts:16740
 msgid "Fail Policy Expected HTTP Status"
 msgstr ""
 
-#: src/views/section.ts:16541
+#: src/views/section.ts:16646
 msgid "Fail Policy Failure Threshold"
 msgstr ""
 
-#: src/views/section.ts:16527
+#: src/views/section.ts:16632
 msgid "Fail Policy Probe Timeout (ms)"
 msgstr ""
 
-#: src/views/section.ts:16512
+#: src/views/section.ts:16617
 msgid "Fail Policy Probe URLs"
 msgstr ""
 
-#: src/views/section.ts:16619
+#: src/views/section.ts:16724
 msgid "Fail Policy Recovery Interval (s)"
 msgstr ""
 
-#: src/views/section.ts:16557
+#: src/views/section.ts:16662
 msgid "Fail Policy Recovery Threshold"
 msgstr ""
 
-#: src/views/section.ts:16495
+#: src/views/section.ts:16600
 msgid "Fail-Closed (Block / Kill-switch)"
 msgstr ""
 
@@ -6356,7 +6356,7 @@ msgstr ""
 msgid "Fail-Open"
 msgstr ""
 
-#: src/views/section.ts:16496
+#: src/views/section.ts:16601
 msgid "Fail-Open (Direct bypass)"
 msgstr ""
 
@@ -7096,7 +7096,7 @@ msgid "Finished with code"
 msgstr ""
 
 #: src/views/conditions.ts:2765
-#: src/views/section.ts:16937
+#: src/views/section.ts:17042
 msgid "Finland (fi)"
 msgstr ""
 
@@ -7212,15 +7212,15 @@ msgstr ""
 msgid "Force immediate download and refresh of all remote lists and rule sets"
 msgstr ""
 
-#: src/views/section.ts:16477
+#: src/views/section.ts:16582
 msgid "Force packetaddr"
 msgstr ""
 
-#: src/views/section.ts:16476
+#: src/views/section.ts:16581
 msgid "Force xudp (UDP over TCP - recommended for LTE / games)"
 msgstr ""
 
-#: src/views/section.ts:17520
+#: src/views/section.ts:17625
 msgid "Forced device routing"
 msgstr ""
 
@@ -7269,7 +7269,7 @@ msgid "Framing Profile (obfs)"
 msgstr ""
 
 #: src/views/conditions.ts:2764
-#: src/views/section.ts:16936
+#: src/views/section.ts:17041
 msgid "France (fr)"
 msgstr ""
 
@@ -7337,7 +7337,7 @@ msgstr ""
 msgid "Fully Routed IPs / Hostnames (Direct NFT)"
 msgstr ""
 
-#: src/views/section.ts:15901
+#: src/views/section.ts:15965
 msgid "Further narrow the selected Outbound Groups/Sources for this section (e.g. exclude |WL| or Обход) before feeding servers into Balancers."
 msgstr ""
 
@@ -7472,7 +7472,7 @@ msgstr ""
 msgid "GeoIP"
 msgstr ""
 
-#: src/views/section.ts:16926
+#: src/views/section.ts:17031
 #: src/views/section.ts:9551
 msgid "GeoIP Countries"
 msgstr ""
@@ -7481,7 +7481,7 @@ msgstr ""
 msgid "GeoIP Countries (2-letter ISO)"
 msgstr ""
 
-#: src/views/section.ts:16861
+#: src/views/section.ts:16966
 msgid "GeoIP Mode"
 msgstr ""
 
@@ -7489,12 +7489,12 @@ msgstr ""
 msgid "GeoIP routing mode"
 msgstr ""
 
-#: src/views/section.ts:20055
+#: src/views/section.ts:20160
 msgid "GeoSite / GeoIP"
 msgstr ""
 
 #: src/views/conditions.ts:2761
-#: src/views/section.ts:16933
+#: src/views/section.ts:17038
 msgid "Germany (de)"
 msgstr ""
 
@@ -7519,7 +7519,7 @@ msgstr ""
 msgid "Global check failed"
 msgstr ""
 
-#: src/views/section.ts:17440
+#: src/views/section.ts:17545
 msgid "Global rules"
 msgstr ""
 
@@ -7617,8 +7617,8 @@ msgid "HEDGED • HAPPY EYEBALLS"
 msgstr ""
 
 #: src/views/conditions.ts:2655
-#: src/views/section.ts:17704
-#: src/views/section.ts:17739
+#: src/views/section.ts:17809
+#: src/views/section.ts:17844
 msgid "HTTP"
 msgstr ""
 
@@ -7971,7 +7971,7 @@ msgstr ""
 msgid "How multiple connections or balancers in this section interact: Priority Failover switches to the next connection only if the higher-priority one fails (recommended when chaining heterogeneous transports such as CSQTT/WDTT -> TrustTunnel)."
 msgstr ""
 
-#: src/views/section.ts:16833
+#: src/views/section.ts:16938
 msgid "How multiple selected Conditions work together inside this section."
 msgstr ""
 
@@ -8027,8 +8027,8 @@ msgstr ""
 msgid "I5 (Signature Packet 5)"
 msgstr ""
 
-#: src/views/section.ts:17710
-#: src/views/section.ts:17745
+#: src/views/section.ts:17815
+#: src/views/section.ts:17850
 msgid "ICMP"
 msgstr ""
 
@@ -8052,7 +8052,7 @@ msgstr ""
 msgid "IP Address"
 msgstr ""
 
-#: src/views/section.ts:20051
+#: src/views/section.ts:20156
 msgid "IP Addresses (IP CIDR)"
 msgstr ""
 
@@ -8080,7 +8080,7 @@ msgstr ""
 msgid "IP-level filtering detected! The resource is unreachable at the network layer (no TCP SYN response). Packet desynchronization (Native Desync) cannot traverse an IP-level limit — configure proxy/VPN routing for this domain."
 msgstr ""
 
-#: src/views/section.ts:17079
+#: src/views/section.ts:17184
 #: src/views/section.ts:9556
 msgid "IPs"
 msgstr ""
@@ -8271,7 +8271,7 @@ msgstr ""
 msgid "Import .conf File"
 msgstr ""
 
-#: src/views/section.ts:15997
+#: src/views/section.ts:16102
 msgid "Import .conf files for AmneziaWG 2.0, 3.0 and 3.1."
 msgstr ""
 
@@ -8325,7 +8325,7 @@ msgstr ""
 msgid "Import failed"
 msgstr ""
 
-#: src/views/section.ts:15987
+#: src/views/section.ts:16092
 msgid "Import several AmneziaWG .conf files. They are combined into one group: Tachyon picks the fastest and the URLTest / Priority groups below can select among them."
 msgstr ""
 
@@ -8384,7 +8384,7 @@ msgstr ""
 msgid "Inbound Servers"
 msgstr ""
 
-#: src/views/section.ts:17767
+#: src/views/section.ts:17872
 msgid "Inbound Servers (Capture All Traffic)"
 msgstr ""
 
@@ -8401,7 +8401,7 @@ msgid "Incidents & Timeline"
 msgstr ""
 
 #: src/views/outbounds.ts:1841
-#: src/views/section.ts:15910
+#: src/views/section.ts:15974
 msgid "Include + Exclude (Intersection AND)"
 msgstr ""
 
@@ -8482,12 +8482,12 @@ msgstr ""
 msgid "Include filter has no criteria specified, so all servers will be excluded from this balancer. Remember to save the section."
 msgstr ""
 
-#: src/views/section.ts:15909
+#: src/views/section.ts:15973
 msgid "Include only matching servers"
 msgstr ""
 
 #: src/views/conditions.ts:2742
-#: src/views/section.ts:16867
+#: src/views/section.ts:16972
 msgid "Include selected countries"
 msgstr ""
 
@@ -8495,7 +8495,7 @@ msgstr ""
 msgid "Include selected countries and all other traffic"
 msgstr ""
 
-#: src/views/section.ts:16874
+#: src/views/section.ts:16979
 msgid "Include selected countries and everything else"
 msgstr ""
 
@@ -8503,7 +8503,7 @@ msgstr ""
 msgid "Include selected countries: route selected GeoIP countries via this section. Exclude selected countries: route all GeoIP traffic except selected countries via this section. Exclude selected countries (route direct): selected GeoIP countries go direct while all other traffic routes via this section. Include selected countries and all other traffic: route both selected countries and any non-excluded traffic via this section."
 msgstr ""
 
-#: src/views/section.ts:16862
+#: src/views/section.ts:16967
 msgid "Include sends only the selected countries to this section and leaves the rest to the sections below. Exclude sends everything except them. Exclude Direct additionally pins the selected countries to direct, so the section works whatever its position in the order. Include All keeps the rest in this section too, and then the countries are the whole section: any other matcher set here is ignored."
 msgstr ""
 
@@ -8542,7 +8542,7 @@ msgstr ""
 msgid "Information"
 msgstr ""
 
-#: src/views/section.ts:17615
+#: src/views/section.ts:17720
 msgid "Inherit global DNS servers and backup resolvers automatically instead of configuring separate servers for this section."
 msgstr ""
 
@@ -8701,7 +8701,7 @@ msgstr ""
 msgid "Interface Monitoring Delay"
 msgstr ""
 
-#: src/views/section.ts:17683
+#: src/views/section.ts:17788
 msgid "Interface Subnet Match (iface=CIDR)"
 msgstr ""
 
@@ -8749,15 +8749,15 @@ msgstr ""
 msgid "Interval between URLTest latency checks (e.g. 3m, 30s)"
 msgstr ""
 
-#: src/views/section.ts:16604
+#: src/views/section.ts:16709
 msgid "Interval in seconds between failure check probes when the section is healthy (e.g. 15)."
 msgstr ""
 
-#: src/views/section.ts:16620
+#: src/views/section.ts:16725
 msgid "Interval in seconds between recovery probes when the section is in failed state (e.g. 60)."
 msgstr ""
 
-#: src/views/section.ts:16010
+#: src/views/section.ts:16115
 #: src/views/section.ts:6101
 #: src/views/section.ts:6106
 #: src/views/section.ts:6154
@@ -9174,7 +9174,7 @@ msgstr ""
 msgid "Invalid format. Use an IP address or CIDR subnet"
 msgstr ""
 
-#: src/views/section.ts:17456
+#: src/views/section.ts:17561
 msgid "Invalid global rule \"%s\": expected \"option: value\" with a supported option"
 msgstr ""
 
@@ -9191,7 +9191,7 @@ msgid "Invalid path format. Path must start with \"/\" and contain valid charact
 msgstr ""
 
 #: src/validators/validateShadowsocksUrl.ts:81
-#: src/views/section.ts:16686
+#: src/views/section.ts:16791
 msgid "Invalid port number. Must be between 1 and 65535"
 msgstr ""
 
@@ -9324,7 +9324,7 @@ msgid "JSON Outbounds"
 msgstr ""
 
 #: src/views/section.ts:1446
-#: src/views/section.ts:16259
+#: src/views/section.ts:16364
 #: src/views/section.ts:6429
 #: src/views/section.ts:6634
 #: src/views/section.ts:6744
@@ -9352,7 +9352,7 @@ msgid "JSON outbound settings"
 msgstr ""
 
 #: src/views/conditions.ts:2769
-#: src/views/section.ts:16941
+#: src/views/section.ts:17046
 msgid "Japan (jp)"
 msgstr ""
 
@@ -9430,11 +9430,11 @@ msgid "KB"
 msgstr ""
 
 #: src/views/conditions.ts:2772
-#: src/views/section.ts:16944
+#: src/views/section.ts:17049
 msgid "Kazakhstan (kz)"
 msgstr ""
 
-#: src/views/section.ts:16494
+#: src/views/section.ts:16599
 msgid "Keep (default behavior)"
 msgstr ""
 
@@ -9448,7 +9448,7 @@ msgstr ""
 msgid "Keep UDP Socket"
 msgstr ""
 
-#: src/views/section.ts:16184
+#: src/views/section.ts:16289
 msgid "Keep only subscription nodes whose name contains any of these keywords (empty keeps all). Case-insensitive, emoji supported."
 msgstr ""
 
@@ -9809,7 +9809,7 @@ msgstr ""
 #: src/views/outbounds.ts:5304
 #: src/views/section.ts:12283
 #: src/views/section.ts:12298
-#: src/views/section.ts:16003
+#: src/views/section.ts:16108
 msgid "Load .conf"
 msgstr ""
 
@@ -9859,7 +9859,7 @@ msgstr ""
 msgid "Load one or multiple Cloudflare WARP / usque / WarpScout JSON files. A single file auto-fills the form; multiple files create independent MASQUE nodes in this source."
 msgstr ""
 
-#: src/views/section.ts:15986
+#: src/views/section.ts:16091
 msgid "Load several configs"
 msgstr ""
 
@@ -10191,7 +10191,7 @@ msgstr ""
 msgid "Master and family devices with full LAN and router access. Any device NOT in this list will be treated as a guest."
 msgstr ""
 
-#: src/views/section.ts:19733
+#: src/views/section.ts:19838
 msgid "Match Found"
 msgstr ""
 
@@ -10203,19 +10203,19 @@ msgstr ""
 msgid "Match custom domain suffixes, keywords, CIDR subnets, or LAN client IPs/MACs"
 msgstr ""
 
-#: src/views/section.ts:17080
+#: src/views/section.ts:17185
 msgid "Match destination IPs or subnets"
 msgstr ""
 
-#: src/views/section.ts:17657
+#: src/views/section.ts:17762
 msgid "Match destination ports. Use a single port or a range"
 msgstr ""
 
-#: src/views/section.ts:17665
+#: src/views/section.ts:17770
 msgid "Match traffic by packet DSCP mark (assigned in Windows via Policy-Based QoS). Examples: 46 (EF), 0x2e, 34 (AF41)"
 msgstr ""
 
-#: src/views/section.ts:17684
+#: src/views/section.ts:17789
 msgid "Match when a specific network interface has an address within the given subnet (format: interface=CIDR, e.g. eth1=192.168.1.0/24 or wan2=10.0.0.0/8)."
 msgstr ""
 
@@ -10404,7 +10404,7 @@ msgstr ""
 msgid "Minimum Idle Sessions"
 msgstr ""
 
-#: src/views/section.ts:16574
+#: src/views/section.ts:16679
 msgid "Minimum delay in seconds between route transitions to prevent flapping."
 msgstr ""
 
@@ -10437,15 +10437,15 @@ msgstr ""
 msgid "Missing"
 msgstr ""
 
-#: src/views/section.ts:16744
+#: src/views/section.ts:16849
 msgid "Mixed Proxy Password"
 msgstr ""
 
-#: src/views/section.ts:16667
+#: src/views/section.ts:16772
 msgid "Mixed Proxy Port"
 msgstr ""
 
-#: src/views/section.ts:16708
+#: src/views/section.ts:16813
 msgid "Mixed Proxy Username"
 msgstr ""
 
@@ -10641,7 +10641,7 @@ msgstr ""
 msgid "NOT (INVERTED)"
 msgstr ""
 
-#: src/views/section.ts:16839
+#: src/views/section.ts:16944
 msgid "NOT (invert selected conditions)"
 msgstr ""
 
@@ -10712,7 +10712,7 @@ msgid "Negate the result of this condition."
 msgstr ""
 
 #: src/views/conditions.ts:2762
-#: src/views/section.ts:16934
+#: src/views/section.ts:17039
 msgid "Netherlands (nl)"
 msgstr ""
 
@@ -10730,7 +10730,7 @@ msgstr ""
 
 #: src/tachyon/studioDeck.ts:1162
 #: src/views/outbounds.ts:1672
-#: src/views/section.ts:16213
+#: src/views/section.ts:16318
 #: src/views/section.ts:2789
 msgid "Network Interface"
 msgstr ""
@@ -10811,7 +10811,7 @@ msgstr ""
 msgid "No"
 msgstr ""
 
-#: src/views/section.ts:19856
+#: src/views/section.ts:19961
 msgid "No Custom Rules Matched"
 msgstr ""
 
@@ -11273,7 +11273,7 @@ msgstr ""
 #: src/views/outbounds.ts:1640
 #: src/views/outbounds.ts:1672
 #: src/views/outbounds.ts:1745
-#: src/views/section.ts:19993
+#: src/views/section.ts:20098
 msgid "Not set"
 msgstr ""
 
@@ -11371,7 +11371,7 @@ msgid "OK"
 msgstr ""
 
 #: src/views/conditions.ts:1927
-#: src/views/section.ts:16838
+#: src/views/section.ts:16943
 msgid "OR (any selected condition matches)"
 msgstr ""
 
@@ -11660,7 +11660,7 @@ msgstr ""
 msgid "Option \"%s\" contains an invalid input value."
 msgstr ""
 
-#: src/views/section.ts:16513
+#: src/views/section.ts:16618
 msgid "Optional HTTP/HTTPS URLs probed through this section's outbound/strategy (e.g. https://i.ytimg.com/generate_204). Leave empty to use the global latency test URL. Note: HTTP/HTTPS probes do not validate UDP game traffic or Discord voice."
 msgstr ""
 
@@ -11680,7 +11680,7 @@ msgstr ""
 msgid "Optional additional URLs to probe simultaneously with Testing URL. A server is considered fully healthy only when all configured URLs succeed (unless fallback activates)."
 msgstr ""
 
-#: src/views/section.ts:16848
+#: src/views/section.ts:16953
 msgid "Optional boolean expression combining Condition IDs with AND / OR / NOT, e.g. baned_domains AND my_devices."
 msgstr ""
 
@@ -12029,7 +12029,7 @@ msgstr ""
 msgid "Password and confirmation do not match."
 msgstr ""
 
-#: src/views/section.ts:16770
+#: src/views/section.ts:16875
 msgid "Password cannot be empty"
 msgstr ""
 
@@ -12068,11 +12068,11 @@ msgstr ""
 msgid "Paste from clipboard"
 msgstr ""
 
-#: src/views/section.ts:16077
+#: src/views/section.ts:16182
 msgid "Paste proxy links one per line; they are added to the connection list"
 msgstr ""
 
-#: src/views/section.ts:16090
+#: src/views/section.ts:16195
 msgid "Paste proxy links one per line; they form a URLTest group with automatic fastest selection"
 msgstr ""
 
@@ -12223,7 +12223,7 @@ msgstr ""
 msgid "Pin P2P policy to the torrent client's own ports, comma separated. Each entry is \"proto\", \"proto:port\" or \"proto:port-port\" (tcp/udp). Without a port the whole protocol is matched."
 msgstr ""
 
-#: src/views/section.ts:17819
+#: src/views/section.ts:17924
 msgid "Pin Specific Server to Sites"
 msgstr ""
 
@@ -12392,7 +12392,7 @@ msgstr ""
 msgid "Port (e.g. 443)"
 msgstr ""
 
-#: src/views/section.ts:16678
+#: src/views/section.ts:16783
 msgid "Port cannot be empty"
 msgstr ""
 
@@ -12400,7 +12400,7 @@ msgstr ""
 msgid "Port conflict"
 msgstr ""
 
-#: src/views/section.ts:16668
+#: src/views/section.ts:16773
 msgid "Port for the local mixed proxy of this section"
 msgstr ""
 
@@ -12439,8 +12439,8 @@ msgstr ""
 #: src/views/conditions.ts:246
 #: src/views/outbounds.ts:1807
 #: src/views/outbounds.ts:1809
-#: src/views/section.ts:17656
-#: src/views/section.ts:20058
+#: src/views/section.ts:17761
+#: src/views/section.ts:20163
 #: src/views/section.ts:9552
 msgid "Ports"
 msgstr ""
@@ -12657,8 +12657,8 @@ msgid "Prioritizes interactive DNS, VoIP/WebRTC and gaming via DSCP marking in n
 msgstr ""
 
 #: src/helpers/priorityTiersEditor.ts:751
-#: src/views/section.ts:16347
-#: src/views/section.ts:19798
+#: src/views/section.ts:16452
+#: src/views/section.ts:19903
 msgid "Priority"
 msgstr ""
 
@@ -12832,7 +12832,7 @@ msgstr ""
 msgid "Protocol Version"
 msgstr ""
 
-#: src/views/section.ts:17629
+#: src/views/section.ts:17734
 msgid "Protocol for the routed DNS resolver."
 msgstr ""
 
@@ -13000,8 +13000,8 @@ msgid "QR: Token"
 msgstr ""
 
 #: src/views/conditions.ts:2652
-#: src/views/section.ts:17701
-#: src/views/section.ts:17736
+#: src/views/section.ts:17806
+#: src/views/section.ts:17841
 msgid "QUIC (HTTP/3)"
 msgstr ""
 
@@ -13132,8 +13132,8 @@ msgid "RANDOM • POOL"
 msgstr ""
 
 #: src/views/conditions.ts:2658
-#: src/views/section.ts:17707
-#: src/views/section.ts:17742
+#: src/views/section.ts:17812
+#: src/views/section.ts:17847
 msgid "RDP"
 msgstr ""
 
@@ -13522,7 +13522,7 @@ msgstr ""
 msgid "Removed"
 msgstr ""
 
-#: src/views/section.ts:17494
+#: src/views/section.ts:17599
 msgid "Removed from other sections as global: %s"
 msgstr ""
 
@@ -13550,7 +13550,7 @@ msgstr ""
 msgid "Replace current routes"
 msgstr ""
 
-#: src/views/section.ts:16694
+#: src/views/section.ts:16799
 msgid "Require a username and password for the local mixed proxy"
 msgstr ""
 
@@ -13621,7 +13621,7 @@ msgstr ""
 msgid "Resolve and match real IP addresses instead of FakeIP for this section. Warning: on proxy/desync sections with domain rules, disabling FakeIP makes domain matching rely on TLS SNI sniffing and DNS reverse_mapping; ECH, QUIC, or cached client IPs may miss domain rules."
 msgstr ""
 
-#: src/views/section.ts:16781
+#: src/views/section.ts:16886
 msgid "Resolve domain names before routing so Tachyon Core can use real destination IPs."
 msgstr ""
 
@@ -13629,11 +13629,11 @@ msgstr ""
 msgid "Resolve gateway"
 msgstr ""
 
-#: src/views/section.ts:17601
+#: src/views/section.ts:17706
 msgid "Resolve matched domains through an encrypted DNS server of this section instead of FakeIP. DNS queries traverse the same proxy as the section's outbound."
 msgstr ""
 
-#: src/views/section.ts:16780
+#: src/views/section.ts:16885
 msgid "Resolve real IP for routing"
 msgstr ""
 
@@ -13900,7 +13900,7 @@ msgstr ""
 msgid "Route Decision Explainer"
 msgstr ""
 
-#: src/views/section.ts:17154
+#: src/views/section.ts:17259
 msgid "Route IP subnets associated with built-in community lists (e.g. Discord voice/media). Disable this if community subnets overlap with CDN/Anycast networks (such as Cloudflare/Google Cloud) and interfere with unrelated services (e.g. game launchers)."
 msgstr ""
 
@@ -13916,15 +13916,15 @@ msgstr ""
 msgid "Route Subnets from Community Lists"
 msgstr ""
 
-#: src/views/section.ts:17587
+#: src/views/section.ts:17692
 msgid "Route all matching device traffic and DNS queries through this section without requiring domain or IP lists."
 msgstr ""
 
-#: src/views/section.ts:17586
+#: src/views/section.ts:17691
 msgid "Route all traffic (Global Match All)"
 msgstr ""
 
-#: src/views/section.ts:17768
+#: src/views/section.ts:17873
 msgid "Route all traffic arriving on selected local Inbound Servers (from the Server tab) through this section."
 msgstr ""
 
@@ -13932,7 +13932,7 @@ msgstr ""
 msgid "Route bot API requests through a selected section (e.g. Main), Direct WAN without proxy, or leave Default (auto) to use the internal mixed proxy."
 msgstr ""
 
-#: src/views/section.ts:17153
+#: src/views/section.ts:17258
 msgid "Route community list subnets (IP/CIDR)"
 msgstr ""
 
@@ -13973,7 +13973,7 @@ msgstr ""
 msgid "Route selected services or domains through subscriptions, VLESS, AWG, or balancers"
 msgstr ""
 
-#: src/views/section.ts:17820
+#: src/views/section.ts:17925
 msgid "Route specific domains or sites through an individual server of this section (bypassing the general balancer/selector). Format: ServerName=domain1.com, domain2.com"
 msgstr ""
 
@@ -14001,15 +14001,15 @@ msgstr ""
 msgid "Route: Direct (WAN)"
 msgstr ""
 
-#: src/views/section.ts:17600
+#: src/views/section.ts:17705
 msgid "Routed DNS"
 msgstr ""
 
-#: src/views/section.ts:17628
+#: src/views/section.ts:17733
 msgid "Routed DNS Protocol"
 msgstr ""
 
-#: src/views/section.ts:17644
+#: src/views/section.ts:17749
 msgid "Routed DNS Servers"
 msgstr ""
 
@@ -14128,7 +14128,7 @@ msgstr ""
 msgid "Routing Conditions & Traffic Rules"
 msgstr ""
 
-#: src/views/section.ts:19660
+#: src/views/section.ts:19765
 msgid "Routing Rule Tracer"
 msgstr ""
 
@@ -14182,7 +14182,7 @@ msgstr ""
 #: src/tachyon/tabs/monitoring/dnsBlockStatsPanel.ts:355
 #: src/tachyon/tabs/monitoring/dnsBlockStatsPanel.ts:391
 #: src/tachyon/tabs/monitoring/filters.ts:1099
-#: src/views/section.ts:19751
+#: src/views/section.ts:19856
 msgid "Rule"
 msgstr ""
 
@@ -14194,7 +14194,7 @@ msgstr ""
 msgid "Rule Sets (.trs / .srs / .json / URL)"
 msgstr ""
 
-#: src/views/section.ts:20052
+#: src/views/section.ts:20157
 msgid "Rule Sets (.trs / .srs / .json)"
 msgstr ""
 
@@ -14214,8 +14214,8 @@ msgstr ""
 msgid "Rule set settings"
 msgstr ""
 
-#: src/views/section.ts:17195
-#: src/views/section.ts:17232
+#: src/views/section.ts:17300
+#: src/views/section.ts:17337
 #: src/views/section.ts:9549
 msgid "Rule sets"
 msgstr ""
@@ -14323,7 +14323,7 @@ msgid "Runtime state is not on RAM tmpfs — increased USB/flash wear possible"
 msgstr ""
 
 #: src/views/conditions.ts:2759
-#: src/views/section.ts:16931
+#: src/views/section.ts:17036
 msgid "Russia (ru)"
 msgstr ""
 
@@ -14380,8 +14380,8 @@ msgid "SOCKS mode does not intercept LAN traffic at all."
 msgstr ""
 
 #: src/views/conditions.ts:2657
-#: src/views/section.ts:17706
-#: src/views/section.ts:17741
+#: src/views/section.ts:17811
+#: src/views/section.ts:17846
 msgid "SSH"
 msgstr ""
 
@@ -14402,8 +14402,8 @@ msgid "STOPPED"
 msgstr ""
 
 #: src/views/conditions.ts:2653
-#: src/views/section.ts:17702
-#: src/views/section.ts:17737
+#: src/views/section.ts:17807
+#: src/views/section.ts:17842
 msgid "STUN (P2P Calls)"
 msgstr ""
 
@@ -14597,19 +14597,19 @@ msgstr ""
 msgid "Section"
 msgstr ""
 
-#: src/views/section.ts:15952
+#: src/views/section.ts:16040
 msgid "Section Exclude Country Flags (ISO)"
 msgstr ""
 
-#: src/views/section.ts:15978
+#: src/views/section.ts:16077
 msgid "Section Exclude Name Regex"
 msgstr ""
 
-#: src/views/section.ts:15926
+#: src/views/section.ts:16004
 msgid "Section Exclude Prefixes"
 msgstr ""
 
-#: src/views/section.ts:16489
+#: src/views/section.ts:16594
 msgid "Section Fail Policy"
 msgstr ""
 
@@ -14617,15 +14617,15 @@ msgstr ""
 msgid "Section Icon & Badge"
 msgstr ""
 
-#: src/views/section.ts:15935
+#: src/views/section.ts:16018
 msgid "Section Include Country Flags (ISO)"
 msgstr ""
 
-#: src/views/section.ts:15969
+#: src/views/section.ts:16062
 msgid "Section Include Name Regex"
 msgstr ""
 
-#: src/views/section.ts:15917
+#: src/views/section.ts:15990
 msgid "Section Include Prefixes"
 msgstr ""
 
@@ -14637,11 +14637,11 @@ msgstr ""
 msgid "Section Pool"
 msgstr ""
 
-#: src/views/section.ts:15900
+#: src/views/section.ts:15964
 msgid "Section Pool Narrowing Filter"
 msgstr ""
 
-#: src/views/section.ts:20064
+#: src/views/section.ts:20169
 msgid "Section Rules Content"
 msgstr ""
 
@@ -14649,7 +14649,7 @@ msgstr ""
 msgid "Section Types"
 msgstr ""
 
-#: src/views/section.ts:20035
+#: src/views/section.ts:20140
 msgid "Section action"
 msgstr ""
 
@@ -14758,11 +14758,11 @@ msgstr ""
 msgid "Select a file with .conf extension"
 msgstr ""
 
-#: src/views/section.ts:16224
+#: src/views/section.ts:16329
 msgid "Select a network interface"
 msgstr ""
 
-#: src/views/section.ts:17090
+#: src/views/section.ts:17195
 #: src/views/settings.ts:7649
 msgid "Select a predefined domain list"
 msgstr ""
@@ -14793,7 +14793,7 @@ msgstr ""
 msgid "Select a section for downloading this subscription"
 msgstr ""
 
-#: src/views/section.ts:16429
+#: src/views/section.ts:16534
 msgid "Select a transit section"
 msgstr ""
 
@@ -14813,7 +14813,7 @@ msgstr ""
 msgid "Select an exported .tachyon-profile.json file or paste its JSON contents below."
 msgstr ""
 
-#: src/views/section.ts:16445
+#: src/views/section.ts:16550
 msgid "Select an intermediate section"
 msgstr ""
 
@@ -14845,15 +14845,15 @@ msgstr ""
 msgid "Select matching"
 msgstr ""
 
-#: src/views/section.ts:16810
+#: src/views/section.ts:16915
 msgid "Select one or more Conditions created in the Conditions tab and choose how they work together in this section."
 msgstr ""
 
-#: src/views/section.ts:16927
+#: src/views/section.ts:17032
 msgid "Select one or more country ISO codes (e.g. ru, us, de, nl, fr, fi, se, tr, cn, jp, sg, by, kz, ua)."
 msgstr ""
 
-#: src/views/section.ts:16214
+#: src/views/section.ts:16319
 msgid "Select or add ready-made router network interfaces (wg0, awg0, tun0, tailscale0, wan, eth0, br-lan, etc.) for direct interface routing."
 msgstr ""
 
@@ -15218,11 +15218,11 @@ msgstr ""
 msgid "Server filtering"
 msgstr ""
 
-#: src/views/section.ts:16288
+#: src/views/section.ts:16393
 msgid "Server group for automatic lowest-latency selection"
 msgstr ""
 
-#: src/views/section.ts:16348
+#: src/views/section.ts:16453
 msgid "Server group for priority failover"
 msgstr ""
 
@@ -15338,7 +15338,7 @@ msgstr ""
 msgid "Service availability check"
 msgstr ""
 
-#: src/views/section.ts:17094
+#: src/views/section.ts:17199
 #: src/views/settings.ts:7623
 msgid "Service list"
 msgstr ""
@@ -15444,7 +15444,7 @@ msgstr ""
 msgid "Shaper Profile"
 msgstr ""
 
-#: src/views/section.ts:19840
+#: src/views/section.ts:19945
 msgid "Shared CDN / Anycast Warning"
 msgstr ""
 
@@ -15599,7 +15599,7 @@ msgid "Simultaneous check of your public IP address and upstream DNS resolvers t
 msgstr ""
 
 #: src/views/conditions.ts:2770
-#: src/views/section.ts:16942
+#: src/views/section.ts:17047
 msgid "Singapore (sg)"
 msgstr ""
 
@@ -15722,11 +15722,11 @@ msgstr ""
 msgid "Sort Alphabetically"
 msgstr ""
 
-#: src/views/section.ts:16457
+#: src/views/section.ts:16562
 msgid "Sort by latency"
 msgstr ""
 
-#: src/views/section.ts:16458
+#: src/views/section.ts:16563
 msgid "Sorts servers in this section by lowest latency in the dashboard."
 msgstr ""
 
@@ -15746,7 +15746,7 @@ msgstr ""
 #: src/tachyon/tabs/monitoring/initController.ts:853
 #: src/views/conditions.ts:239
 #: src/views/outbounds.ts:3230
-#: src/views/section.ts:19763
+#: src/views/section.ts:19868
 #: src/views/section.ts:2471
 #: src/views/section.ts:2526
 msgid "Source"
@@ -15760,7 +15760,7 @@ msgstr ""
 msgid "Source Device MAC Addresses"
 msgstr ""
 
-#: src/views/section.ts:20057
+#: src/views/section.ts:20162
 msgid "Source Devices"
 msgstr ""
 
@@ -16200,15 +16200,15 @@ msgstr ""
 msgid "Strip HTTPS/SVCB DNS hints"
 msgstr ""
 
-#: src/views/section.ts:18058
+#: src/views/section.ts:18163
 msgid "Subnet %s belongs to a shared Anycast/CDN range (%s). Third-party websites hosted on this CDN will also be routed through this section."
 msgstr ""
 
-#: src/views/section.ts:19326
+#: src/views/section.ts:19431
 msgid "Subnet %s is a Cloudflare Anycast range used by Discord Voice. Only UDP voice traffic (ports 50000-65535, 3478, 19294-19344, 5000-5020) is routed through this section; web traffic (TCP 80/443) goes direct."
 msgstr ""
 
-#: src/views/section.ts:18050
+#: src/views/section.ts:18155
 msgid "Subnet %s is a shared Anycast/CDN range (%s). Third-party websites hosted on this CDN will also be routed through this section."
 msgstr ""
 
@@ -16243,7 +16243,7 @@ msgstr ""
 #: src/tachyon/studioDeck.ts:1054
 #: src/views/outbounds.ts:3927
 #: src/views/outbounds.ts:4223
-#: src/views/section.ts:16104
+#: src/views/section.ts:16209
 #: src/views/server.ts:7331
 #: src/views/server.ts:7506
 msgid "Subscription URL"
@@ -16269,11 +16269,11 @@ msgstr ""
 msgid "Subscription cache last updated"
 msgstr ""
 
-#: src/views/section.ts:16198
+#: src/views/section.ts:16303
 msgid "Subscription exclude keywords"
 msgstr ""
 
-#: src/views/section.ts:16183
+#: src/views/section.ts:16288
 msgid "Subscription include keywords"
 msgstr ""
 
@@ -16379,7 +16379,7 @@ msgid "Suppress non-critical Telegram notifications during the configured night 
 msgstr ""
 
 #: src/views/conditions.ts:2766
-#: src/views/section.ts:16938
+#: src/views/section.ts:17043
 msgid "Sweden (se)"
 msgstr ""
 
@@ -16527,8 +16527,8 @@ msgstr ""
 msgid "System uptime"
 msgstr ""
 
-#: src/views/section.ts:17708
-#: src/views/section.ts:17743
+#: src/views/section.ts:17813
+#: src/views/section.ts:17848
 msgid "TCP"
 msgstr ""
 
@@ -16627,8 +16627,8 @@ msgid "THROUGHPUT • PEAK BANDWIDTH"
 msgstr ""
 
 #: src/views/conditions.ts:2656
-#: src/views/section.ts:17705
-#: src/views/section.ts:17740
+#: src/views/section.ts:17810
+#: src/views/section.ts:17845
 msgid "TLS / HTTPS"
 msgstr ""
 
@@ -17279,7 +17279,7 @@ msgstr ""
 msgid "The public address must reach this router's subscription endpoint. HTTPS needs a valid certificate. This setting does not open WAN ports or publish LuCI."
 msgstr ""
 
-#: src/views/section.ts:17013
+#: src/views/section.ts:17118
 msgid "The rule applies to the domain and all its subdomains. Use full:, keyword:, or regex: prefixes for exact match, keyword match, or regular expression."
 msgstr ""
 
@@ -17338,7 +17338,7 @@ msgstr ""
 
 #: src/views/section.ts:12983
 #: src/views/section.ts:12987
-#: src/views/section.ts:20555
+#: src/views/section.ts:20660
 #: src/views/server.ts:3603
 #: src/views/server.ts:3622
 #: src/views/server.ts:3627
@@ -17472,7 +17472,7 @@ msgstr ""
 msgid "Timeout"
 msgstr ""
 
-#: src/views/section.ts:16528
+#: src/views/section.ts:16633
 msgid "Timeout in milliseconds for each probe request through this section."
 msgstr ""
 
@@ -17583,7 +17583,7 @@ msgid "Total targets"
 msgstr ""
 
 #: src/views/conditions.ts:553
-#: src/views/section.ts:19664
+#: src/views/section.ts:19769
 msgid "Trace"
 msgstr ""
 
@@ -17599,7 +17599,7 @@ msgstr ""
 msgid "Tracing routing decision pipeline..."
 msgstr ""
 
-#: src/views/section.ts:19708
+#: src/views/section.ts:19813
 msgid "Tracing routing rules..."
 msgstr ""
 
@@ -17656,21 +17656,21 @@ msgstr ""
 msgid "Traffic for this level goes directly."
 msgstr ""
 
-#: src/views/section.ts:17532
+#: src/views/section.ts:17637
 msgid "Traffic from these client IP addresses, CIDRs, or MAC addresses (source_ip_cidr) will never be routed through this section. To exclude destination IPs/subnets, use \"Excluded Destination Subnets (CIDR)\" below."
 msgstr ""
 
 #: src/views/conditions.ts:2696
-#: src/views/section.ts:17696
+#: src/views/section.ts:17801
 msgid "Traffic of specified protocols (e.g. BitTorrent, QUIC, STUN) will bypass this section."
 msgstr ""
 
 #: src/views/conditions.ts:2668
-#: src/views/section.ts:17732
+#: src/views/section.ts:17837
 msgid "Traffic type filter"
 msgstr ""
 
-#: src/views/section.ts:19857
+#: src/views/section.ts:19962
 msgid "Traffic will go through the default route (Direct/Default)."
 msgstr ""
 
@@ -17820,7 +17820,7 @@ msgid "Tunnels & Protocols"
 msgstr ""
 
 #: src/views/conditions.ts:2767
-#: src/views/section.ts:16939
+#: src/views/section.ts:17044
 msgid "Turkey (tr)"
 msgstr ""
 
@@ -17846,8 +17846,8 @@ msgstr ""
 msgid "UBUS response is capped at 56 KiB — showing a partial snapshot."
 msgstr ""
 
-#: src/views/section.ts:17709
-#: src/views/section.ts:17744
+#: src/views/section.ts:17814
+#: src/views/section.ts:17849
 msgid "UDP"
 msgstr ""
 
@@ -17893,7 +17893,7 @@ msgstr ""
 msgid "UDP over TCP"
 msgstr ""
 
-#: src/views/section.ts:16470
+#: src/views/section.ts:16575
 msgid "UDP over TCP (Packet Encoding)"
 msgstr ""
 
@@ -17945,7 +17945,7 @@ msgstr ""
 msgid "URLTEST • FASTEST PING"
 msgstr ""
 
-#: src/views/section.ts:16287
+#: src/views/section.ts:16392
 msgid "URLTest"
 msgstr ""
 
@@ -17980,7 +17980,7 @@ msgstr ""
 msgid "URLTest idle timeout (e.g. 30m)"
 msgstr ""
 
-#: src/views/section.ts:16089
+#: src/views/section.ts:16194
 msgid "URLTest links (text)"
 msgstr ""
 
@@ -18007,7 +18007,7 @@ msgid "UUID / Password"
 msgstr ""
 
 #: src/views/conditions.ts:2773
-#: src/views/section.ts:16945
+#: src/views/section.ts:17050
 msgid "Ukraine (ua)"
 msgstr ""
 
@@ -18088,12 +18088,12 @@ msgid "Unique identifier (letters, digits, underscores)."
 msgstr ""
 
 #: src/views/conditions.ts:2763
-#: src/views/section.ts:16935
+#: src/views/section.ts:17040
 msgid "United Kingdom (gb)"
 msgstr ""
 
 #: src/views/conditions.ts:2760
-#: src/views/section.ts:16932
+#: src/views/section.ts:17037
 msgid "United States (us)"
 msgstr ""
 
@@ -18413,7 +18413,7 @@ msgstr ""
 msgid "Use Full Width Layout"
 msgstr ""
 
-#: src/views/section.ts:17614
+#: src/views/section.ts:17719
 msgid "Use Global DNS Servers"
 msgstr ""
 
@@ -18476,7 +18476,7 @@ msgstr ""
 msgid "Use an IP listen address"
 msgstr ""
 
-#: src/views/section.ts:16388
+#: src/views/section.ts:16493
 msgid "Use another section as an intermediate hop to connect to servers in this section. Does not apply to network interfaces or JSON outbounds."
 msgstr ""
 
@@ -18604,7 +18604,7 @@ msgstr ""
 msgid "Username / UUID"
 msgstr ""
 
-#: src/views/section.ts:16734
+#: src/views/section.ts:16839
 msgid "Username cannot be empty"
 msgstr ""
 
@@ -18738,12 +18738,12 @@ msgstr ""
 msgid "Value must be a positive integer"
 msgstr ""
 
-#: src/views/section.ts:20558
+#: src/views/section.ts:20663
 #: src/views/server.ts:3631
 msgid "Value must not contain control characters"
 msgstr ""
 
-#: src/views/section.ts:17441
+#: src/views/section.ts:17546
 msgid "Values listed here belong to this section alone: every other section stops offering them and loses them on save, and this section gets a \"Global rule enabled\" mark. Only values already used by this section can be claimed."
 msgstr ""
 
@@ -18756,7 +18756,7 @@ msgstr ""
 msgid "Verdict"
 msgstr ""
 
-#: src/views/section.ts:16589
+#: src/views/section.ts:16694
 msgid "Verify Direct Reachability Before Fail-Open"
 msgstr ""
 
@@ -19430,7 +19430,7 @@ msgstr ""
 msgid "e.g. YouTube, Gaming, AI Services, Work VPN"
 msgstr ""
 
-#: src/views/section.ts:15979
+#: src/views/section.ts:16078
 msgid "e.g. \\|WL\\| or Bypass"
 msgstr ""
 
@@ -19438,7 +19438,7 @@ msgstr ""
 msgid "e.g. \\|WL\\|, Bypass"
 msgstr ""
 
-#: src/views/section.ts:19663
+#: src/views/section.ts:19768
 msgid "e.g. google.com, 1.1.1.1, 443"
 msgstr ""
 
