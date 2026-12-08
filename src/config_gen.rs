@@ -9093,6 +9093,7 @@ fn extract_dns_domain_rule_sets(
     (!domain_only.is_empty()).then_some(domain_only)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn collect_condition_aaaa_dns_rules(
     cond: &TrafficCondition,
     cond_map: &HashMap<&str, &TrafficCondition>,
