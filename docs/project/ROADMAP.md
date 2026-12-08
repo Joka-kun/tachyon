@@ -300,7 +300,7 @@ Last updated: 2026-12-08
 - [x] Create one lazy `ServerNameCandidate` per outbound tag and reuse its normalized forms across include and exclude evaluation. Exact and known-prefix matches avoid candidate telemetry normalization.
 - [x] Preserve the existing matching order and identity rules: telemetry is ignored, but numbered server labels and protocol suffix semantics remain distinct. The old unused `server_tag_matches` wrapper was removed.
 - [x] Add regression tests for exact/prefix fast paths, telemetry changes, numbered identities, protocol suffixes and combined include/exclude output.
-- [ ] No throughput or allocation percentage is claimed yet; benchmark against the prior matcher on the same tag/filter corpus after exact-source CI #3007 qualifies.
+- [ ] No throughput or allocation percentage is claimed yet; benchmark against the prior matcher on the same tag/filter corpus after exact-source CI #3008 qualifies.
 
 
 ## Exact rustfmt recovery for cache and outbound matcher — 2026-12-08
