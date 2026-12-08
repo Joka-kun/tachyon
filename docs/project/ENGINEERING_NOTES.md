@@ -630,4 +630,11 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - The beta.4 delta includes KCP/mKCP and QUIC, Shadowsocks SIP003 plugin options, Hysteria2 URI parameters, AI Doctor endpoint/async handling, LuCI behavior, offline device host hints, uplink-route cache/reconciliation and init hardening. Existing fork code already parses Shadowsocks `plugin` and `plugin_opts` in `src/config_gen/proxy_uri.rs`, and already supports QUIC.
 - KCP/mKCP is excluded while Tachyon Core remains unchanged: the current upstream Core tree has `tests/golden/invalid/unknown-transport-type.json` containing `transport.type = "mkcp"`. Do not expose a transport in the fork's parser/UI that the pinned Core rejects. Revisit only if the original Core adds validated support without requiring a forked Core.
 - `src/uplink_route_cache.rs` is absent from the fork. The upstream addition is a separate stateful feature with watchdog integration; do not add it without a demonstrated WAN-failover requirement and a testable lifecycle/rollback contract.
-- The source-module extraction is behavior-preserving and architectural only. CI #2985 reached Clippy after rustfmt passed but stopped on two stale imports; `0b6b3984` removes them. Exact-source CI #2986 is the qualification gate; no runtime percentage or router deployment is claimed.
+- The source-module extraction is behavior-preserving and architectural only. CI #2985 reached Clippy after rustfmt passed but stopped on two stale imports; `0b6b3984` removes them. Exact-source CI #2987 is the qualification gate; no runtime percentage or router deployment is claimed.
+
+
+## Qualification state and next allocation review — 2026-12-08
+
+- CI #2985 stopped at Clippy because the module extraction left two unused imports in `config_gen.rs`; `0b6b3984` removed them. CI #2986 then stopped at `cargo fmt --all --check` because rustfmt wanted the reduced import list on one line; `68303cbe` applies that correction.
+- Exact-source CI #2987 on `68303cbe`: Frontend and ShellCheck/Packager passed; Rust Clippy is running. Unit tests, service-probe checks, Pure-Rust audit, MIPS/musl checks and ARM package qualification are not yet confirmed.
+- Next low-risk allocation candidate: remove the per-tag `.to_ascii_uppercase()` copy after country detection because the matcher already uses `eq_ignore_ascii_case`; add a lowercase regression test. Keep this change gated on #2987 and make no performance percentage claim without same-device measurement.
