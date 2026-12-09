@@ -932,4 +932,11 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 
 - CI #3065 on `61658b7f` completed frontend and ShellCheck/Packager successfully, passed `cargo fmt --all --check`, then failed `cargo clippy --all-targets -- -D warnings` on two diagnostics: `compact_vpn_uri` was only consumed by config_gen tests after the Amnezia extraction, leaving the normal build's re-export unused; `matches_any_ascii_case_insensitive` explicitly dereferenced an `&&str` candidate.
 - Commit `a411c452` removes only the unused `compact_vpn_uri` re-export; the existing test calls `super::amnezia::compact_vpn_uri` directly. `diagnose_amnezia_vpn_uri` remains re-exported. The net-stack matcher passes `candidate` directly to `eq_ignore_ascii_case`, relying on auto-deref.
-- No runtime logic or dependency changed. Exact-source CI #3066 for `a411c452` is running: ShellCheck/Packager passed, Frontend is in progress, Rust/target qualification has not yet started.
+- No runtime logic or dependency changed. Exact-source CI #3066 for `a411c452` failed only at Rustfmt in `config_gen.rs` (import ordering and a multiline test assertion); Clippy and tests were skipped. Commit `e7e3f6d6` applies the exact formatter output. Exact-source CI #3067 for `e7e3f6d6` is running: ShellCheck/Packager passed, Frontend is in progress, Rust checks have not started.
+
+## Exact-source Rustfmt follow-up after Clippy cleanup — 2026-12-09
+
+- CI #3065 for `61658b7f` passed formatting but failed Clippy on two diagnostics: the `compact_vpn_uri` re-export was unused in the normal build, and the net-stack matcher explicitly dereferenced an `&&str` candidate.
+- Commit `a411c452` removes only the unused re-export (tests now address `super::amnezia::compact_vpn_uri` directly) and relies on auto-deref for `eq_ignore_ascii_case`. No runtime behavior changed.
+- CI #3066 for `a411c452` then failed only Rustfmt due to import ordering and one multiline assertion; Clippy and tests were skipped. Commit `e7e3f6d6` applies those exact formatter changes.
+- CI #3067 for `e7e3f6d6` is the current exact-source run. ShellCheck/Packager passed; Frontend is still running and Rust checks have not started. Do not claim qualification until all jobs complete.
