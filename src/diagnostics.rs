@@ -1926,9 +1926,9 @@ fn assemble_doctor_report_with_platform_snapshot(
     }
 
     // 7. System & core resources: RAM, pressure level, FD usage, UDP NAT, inbound cap
-    if sys.mem_total_bytes > 0 {
+    if sys.mem_total_bytes > 0 && !sys.mem_avail_unknown {
         let avail_bytes = sys.mem_total_bytes.saturating_sub(sys.mem_used_bytes);
-        let free_pct = (avail_bytes * 100) / sys.mem_total_bytes;
+        let free_pct = avail_bytes.saturating_mul(100) / sys.mem_total_bytes;
         if free_pct < 12 {
             findings.push(DoctorFinding {
                 id: "low_memory".to_string(),
@@ -3197,7 +3197,13 @@ fn assemble_doctor_report_with_platform_snapshot(
             "9. Память ОЗУ, FD и буферы"
         },
         if resources_bad { "warn" } else { "ok" },
-        if en {
+        if sys.mem_avail_unknown && sys.mem_total_bytes > 0 {
+            if en {
+                format!("RAM: n/a · {pressure} · FD {fd_open}/{fd_limit}")
+            } else {
+                format!("ОЗУ: н/д · {pressure} · FD {fd_open}/{fd_limit}")
+            }
+        } else if en {
             format!(
                 "Free {} MB · {pressure} · FD {fd_open}/{fd_limit}",
                 sys.mem_total_bytes.saturating_sub(sys.mem_used_bytes) / 1048576
@@ -4564,8 +4570,13 @@ pub async fn run_ai_doctor_with_core(
         "rag_docs": rag_hits,
         "system": {
             "hostname": sys.router_model,
-            "mem_available_bytes": sys.mem_total_bytes.saturating_sub(sys.mem_used_bytes),
-            "mem_total_bytes": sys.mem_total_bytes
+            "mem_available_bytes": if sys.mem_avail_unknown {
+                None::<u64>
+            } else {
+                Some(sys.mem_total_bytes.saturating_sub(sys.mem_used_bytes))
+            },
+            "mem_total_bytes": sys.mem_total_bytes,
+            "mem_avail_unknown": sys.mem_avail_unknown
         }
     })
 }

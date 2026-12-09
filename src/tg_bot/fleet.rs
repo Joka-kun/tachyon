@@ -796,7 +796,15 @@ fn apply_telemetry_json(snap: &mut RouterOverviewSnapshot, val: &Value) {
         if let Some(m) = sys.get("router_model").and_then(Value::as_str) {
             snap.model = m.trim().to_string();
         }
-        snap.mem_used_mb = sys.get("memory_used_mb").and_then(Value::as_u64);
+        let mem_avail_unknown = sys
+            .get("mem_avail_unknown")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        snap.mem_used_mb = if mem_avail_unknown {
+            None
+        } else {
+            sys.get("memory_used_mb").and_then(Value::as_u64)
+        };
         snap.mem_total_mb = sys.get("memory_total_mb").and_then(Value::as_u64);
         if snap.uptime_secs.is_none() {
             snap.uptime_secs = sys.get("host_uptime_secs").and_then(Value::as_u64);
@@ -2888,5 +2896,43 @@ pub(crate) async fn handle_fleet_prompt(
             }
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod memory_telemetry_tests {
+    use super::*;
+
+    #[test]
+    fn unknown_remote_memory_is_not_reported_as_zero_used() {
+        let mut snapshot = RouterOverviewSnapshot::default();
+        apply_telemetry_json(
+            &mut snapshot,
+            &serde_json::json!({
+                "system": {
+                    "mem_avail_unknown": true,
+                    "memory_used_mb": 0,
+                    "memory_total_mb": 256
+                }
+            }),
+        );
+        assert_eq!(snapshot.mem_used_mb, None);
+        assert_eq!(snapshot.mem_total_mb, Some(256));
+    }
+
+    #[test]
+    fn legacy_remote_memory_payload_remains_compatible() {
+        let mut snapshot = RouterOverviewSnapshot::default();
+        apply_telemetry_json(
+            &mut snapshot,
+            &serde_json::json!({
+                "system": {
+                    "memory_used_mb": 64,
+                    "memory_total_mb": 256
+                }
+            }),
+        );
+        assert_eq!(snapshot.mem_used_mb, Some(64));
+        assert_eq!(snapshot.mem_total_mb, Some(256));
     }
 }

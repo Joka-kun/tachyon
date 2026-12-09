@@ -76,6 +76,8 @@ pub struct HostSysInfo {
     pub storage_mount: String,
     #[serde(default)]
     pub runtime_tmpfs_ok: bool,
+    #[serde(default)]
+    pub mem_avail_unknown: bool,
 }
 
 /// Triple process identity (`pid` + `/proc/<pid>/stat` `starttime` + `/proc/sys/kernel/random/boot_id`)
@@ -330,32 +332,29 @@ pub fn collect_host_info() -> HostSysInfo {
         storage_fs: storage.fs_type,
         storage_mount: storage.mount_point,
         runtime_tmpfs_ok,
+        mem_avail_unknown: false,
     };
 
     #[cfg(target_os = "linux")]
     {
         if let Ok(meminfo) = std::fs::read_to_string("/proc/meminfo") {
-            let mut total_kb = 0u64;
-            let mut avail_kb = 0u64;
-            let mut swap_total_kb = 0u64;
-            let mut swap_free_kb = 0u64;
-            for line in meminfo.lines() {
-                if let Some(rest) = line.strip_prefix("MemTotal:") {
-                    total_kb = parse_kb(rest);
-                } else if let Some(rest) = line.strip_prefix("MemAvailable:") {
-                    avail_kb = parse_kb(rest);
-                } else if let Some(rest) = line.strip_prefix("SwapTotal:") {
-                    swap_total_kb = parse_kb(rest);
-                } else if let Some(rest) = line.strip_prefix("SwapFree:") {
-                    swap_free_kb = parse_kb(rest);
+            let (total_bytes, available_bytes, swap_total_bytes, swap_used_bytes) =
+                parse_proc_meminfo_bytes(&meminfo);
+            info.mem_total_bytes = total_bytes;
+            match available_bytes {
+                Some(available_bytes) => {
+                    info.mem_used_bytes = total_bytes.saturating_sub(available_bytes);
+                    info.mem_avail_unknown = false;
+                }
+                None => {
+                    info.mem_used_bytes = 0;
+                    info.mem_avail_unknown = total_bytes > 0;
                 }
             }
-            info.mem_total_bytes = total_kb * 1024;
-            info.mem_used_bytes = total_kb.saturating_sub(avail_kb) * 1024;
             info.memory_total_mb = info.mem_total_bytes / 1_048_576;
             info.memory_used_mb = info.mem_used_bytes / 1_048_576;
-            info.zram_total_bytes = swap_total_kb * 1024;
-            info.zram_used_bytes = swap_total_kb.saturating_sub(swap_free_kb) * 1024;
+            info.zram_total_bytes = swap_total_bytes;
+            info.zram_used_bytes = swap_used_bytes;
         }
         for tz in [
             "/sys/class/thermal/thermal_zone0/temp",
@@ -993,8 +992,7 @@ fn read_proc_status_rss_bytes(status_path: &str) -> Option<u64> {
     let raw = std::fs::read_to_string(status_path).ok()?;
     for line in raw.lines() {
         if let Some(rest) = line.strip_prefix("VmRSS:") {
-            let kb = parse_kb(rest);
-            return Some(kb * 1024);
+            return parse_kb(rest).map(|kb| kb.saturating_mul(1024));
         }
     }
     None
@@ -1305,12 +1303,110 @@ pub fn detect_router_ips() -> (String, String) {
     (lan_ip, wan_ip)
 }
 
-#[cfg(target_os = "linux")]
-fn parse_kb(s: &str) -> u64 {
-    s.split_whitespace()
-        .next()
-        .and_then(|v| v.parse::<u64>().ok())
-        .unwrap_or(0)
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+fn parse_kb(s: &str) -> Option<u64> {
+    s.split_whitespace().next()?.parse::<u64>().ok()
+}
+
+/// Parse Linux `/proc/meminfo` into total RAM, available RAM, swap total and swap used bytes.
+/// Older Linux kernels without `MemAvailable:` use a conservative reclaimable-memory estimate.
+/// `None` means the available-memory estimate cannot be trusted.
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+pub(crate) fn parse_proc_meminfo_bytes(raw: &str) -> (u64, Option<u64>, u64, u64) {
+    let mut total_kb = 0u64;
+    let mut has_mem_available = false;
+    let mut avail_kb = 0u64;
+    let mut has_mem_free = false;
+    let mut free_kb = 0u64;
+    let mut buffers_kb = 0u64;
+    let mut cached_kb = 0u64;
+    let mut has_file_lru = false;
+    let mut active_file_kb = 0u64;
+    let mut inactive_file_kb = 0u64;
+    let mut sreclaimable_kb = 0u64;
+    let mut shmem_kb = 0u64;
+    let mut swap_total_kb = 0u64;
+    let mut swap_free_kb = 0u64;
+
+    for line in raw.lines() {
+        if let Some(rest) = line.strip_prefix("MemTotal:") {
+            if let Some(value) = parse_kb(rest) {
+                total_kb = value;
+            }
+        } else if let Some(rest) = line.strip_prefix("MemAvailable:") {
+            if let Some(value) = parse_kb(rest) {
+                has_mem_available = true;
+                avail_kb = value;
+            }
+        } else if let Some(rest) = line.strip_prefix("MemFree:") {
+            if let Some(value) = parse_kb(rest) {
+                has_mem_free = true;
+                free_kb = value;
+            }
+        } else if let Some(rest) = line.strip_prefix("Buffers:") {
+            if let Some(value) = parse_kb(rest) {
+                buffers_kb = value;
+            }
+        } else if let Some(rest) = line.strip_prefix("Cached:") {
+            if let Some(value) = parse_kb(rest) {
+                cached_kb = value;
+            }
+        } else if let Some(rest) = line.strip_prefix("Active(file):") {
+            if let Some(value) = parse_kb(rest) {
+                has_file_lru = true;
+                active_file_kb = value;
+            }
+        } else if let Some(rest) = line.strip_prefix("Inactive(file):") {
+            if let Some(value) = parse_kb(rest) {
+                has_file_lru = true;
+                inactive_file_kb = value;
+            }
+        } else if let Some(rest) = line.strip_prefix("SReclaimable:") {
+            if let Some(value) = parse_kb(rest) {
+                sreclaimable_kb = value;
+            }
+        } else if let Some(rest) = line.strip_prefix("Shmem:") {
+            if let Some(value) = parse_kb(rest) {
+                shmem_kb = value;
+            }
+        } else if let Some(rest) = line.strip_prefix("SwapTotal:") {
+            if let Some(value) = parse_kb(rest) {
+                swap_total_kb = value;
+            }
+        } else if let Some(rest) = line.strip_prefix("SwapFree:") {
+            if let Some(value) = parse_kb(rest) {
+                swap_free_kb = value;
+            }
+        }
+    }
+
+    let available_kb = if has_mem_available {
+        Some(avail_kb.min(total_kb))
+    } else if has_mem_free {
+        let reclaimable_file_kb = if has_file_lru {
+            active_file_kb.saturating_add(inactive_file_kb) / 2
+        } else {
+            cached_kb.saturating_sub(shmem_kb) / 2
+        };
+        Some(
+            free_kb
+                .saturating_add(reclaimable_file_kb)
+                .saturating_add(sreclaimable_kb / 2)
+                .saturating_add(buffers_kb / 2)
+                .min(total_kb),
+        )
+    } else {
+        None
+    };
+
+    (
+        total_kb.saturating_mul(1024),
+        available_kb.map(|kb| kb.saturating_mul(1024)),
+        swap_total_kb.saturating_mul(1024),
+        swap_total_kb
+            .saturating_sub(swap_free_kb)
+            .saturating_mul(1024),
+    )
 }
 
 /// Detect active non-loopback, non-tunnel LAN and WAN global IPv6 addresses plus
@@ -1561,4 +1657,38 @@ config interface 'lan'
             Some("192.168.1.1")
         );
     }
+    #[test]
+    fn test_parse_proc_meminfo_bytes_modern_legacy_and_unknown() {
+        let modern = "MemTotal: 512000 kB\nMemFree: 100000 kB\nMemAvailable: 256000 kB\nSwapTotal: 64000 kB\nSwapFree: 32000 kB\n";
+        let (total, available, swap_total, swap_used) = parse_proc_meminfo_bytes(modern);
+        assert_eq!(total, 512000 * 1024);
+        assert_eq!(available, Some(256000 * 1024));
+        assert_eq!(swap_total, 64000 * 1024);
+        assert_eq!(swap_used, 32000 * 1024);
+
+        let legacy = "MemTotal: 254964 kB\nMemFree: 121940 kB\nBuffers: 2968 kB\nCached: 22164 kB\nActive(file): 10044 kB\nInactive(file): 11044 kB\nShmem: 3884 kB\nSReclaimable: 4000 kB\n";
+        let (total, available, _, _) = parse_proc_meminfo_bytes(legacy);
+        let available = available.expect("legacy MemAvailable fallback");
+        assert!(available > 119 * 1024 * 1024);
+        assert!(available <= total);
+        assert_eq!(available.saturating_mul(100) / total, 53);
+
+        let cached_fallback = "MemTotal: 1000 kB\nMemFree: 100 kB\nBuffers: 50 kB\nCached: 400 kB\nShmem: 100 kB\nSReclaimable: 100 kB\n";
+        let (_, available, _, _) = parse_proc_meminfo_bytes(cached_fallback);
+        assert_eq!(available, Some(325 * 1024));
+
+        let malformed_available = "MemTotal: 1000 kB\nMemAvailable: invalid\nMemFree: 100 kB\nBuffers: 50 kB\nCached: 400 kB\nShmem: 100 kB\nSReclaimable: 100 kB\n";
+        let (_, available, _, _) = parse_proc_meminfo_bytes(malformed_available);
+        assert_eq!(available, Some(325 * 1024));
+
+        let explicit_zero = "MemTotal: 1000 kB\nMemAvailable: 0 kB\nMemFree: 500 kB\n";
+        let (_, available, _, _) = parse_proc_meminfo_bytes(explicit_zero);
+        assert_eq!(available, Some(0));
+
+        let only_total = "MemTotal: 1000 kB\n";
+        let (total, available, _, _) = parse_proc_meminfo_bytes(only_total);
+        assert_eq!(total, 1000 * 1024);
+        assert_eq!(available, None);
+    }
+
 }

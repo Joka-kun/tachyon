@@ -19,11 +19,19 @@ Last updated: 2026-12-09
 - [x] Tree audit at `072b1745`: 660 tracked blobs, 29,154,462 bytes, no empty blobs, duplicate SHA groups or suspicious temporary/backup/cache paths. No files or dependencies added or removed; no safe deletion candidate was proven.
 - [ ] No hardware benchmark or deployment was performed. The MCP Lab interface lists only `capacity-test` and `mcp-lab` workspaces, with no registered VPN/Tachyon workspace or shell execution. No router, mini-PC, Tachyon Core or deployed configuration was changed.
 
+## 2026-12-09 — Legacy MemAvailable compatibility fix
+
+- Added a single `/proc/meminfo` parser with a conservative pre-3.14 fallback: `MemFree` plus bounded reclaimable file pages, half of `SReclaimable`, and half of `Buffers`; modern `MemAvailable` remains authoritative. Malformed/missing values are distinguished from a valid zero.
+- Added serde-defaulted `mem_avail_unknown`; when no trustworthy value exists, used RAM is not fabricated as 100% and the flag propagates through diagnostics/AI payloads. Watchdog and low-memory checks skip only the unavailable host-memory signal; independent Core pressure checks remain active.
+- Updated Telegram fleet rendering to avoid reporting 0 MB used when remote host memory is unknown. Legacy remote payloads without the new flag retain previous parsing behavior; regression tests cover both formats.
+- Added parser tests for modern kernels, legacy file-LRU fallback, Cached/Shmem fallback, malformed and explicit-zero values, and truly unknown availability.
+- [ ] Exact-source CI for this change pending. No new dependencies, files, branches or PRs. No Core changes, router deployment or hardware benchmark. The 12% diagnostics and 85% Watchdog thresholds are unchanged.
+
 ## 2026-12-09 — Legacy MemAvailable consumer audit
 
 - [x] Upstream commit `10aa7e15` contains the Linux pre-3.14 fallback for kernels without `MemAvailable`. The fork currently defaults missing available memory to zero, which makes `mem_used_bytes` equal `MemTotal` and can create false high-memory pressure.
 - [x] Audited consumers: watchdog system-memory threshold; local diagnostics low-memory and RAM/FD status; AI Doctor context; UBUS RAM summary, stability report and diagnostic output; Telegram fleet snapshot and status menus. `core_mgr` and `net_stack` use `MemTotal` only.
-- [ ] Keep this correctness/compatibility port separate from the current performance batch. A safe implementation must distinguish unknown availability from zero free bytes, add a serde-defaulted `mem_avail_unknown` flag, use the conservative `MemFree`/reclaimable estimate only when appropriate, and guard consumers against false pressure. Do not change the low-RAM threshold or Tachyon Core.
+- [x] Implemented as a separate compatibility fix: parser fallback, explicit unknown state, and guards in Watchdog, diagnostics, AI context and Telegram fleet output. Thresholds and original Tachyon Core remain unchanged.
 
 ## 2026-12-09 — Telemetry normalization buffer reuse
 

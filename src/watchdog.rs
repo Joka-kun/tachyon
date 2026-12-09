@@ -1385,7 +1385,10 @@ pub async fn run_watchdog_tick(core: &CoreManager, core_alive: bool, _tick_count
             && core_rss_bytes >= u64::from(limit_for_threshold_mb) * 1024 * 1024 * 80 / 100;
         let rss_over_sys = if !rss_over_configured && core_rss_bytes >= 24 * 1024 * 1024 {
             let sys = Box::pin(crate::sys_info::collect_system_info()).await;
-            sys.mem_total_bytes > 0 && sys.mem_used_bytes * 100 >= sys.mem_total_bytes * 85
+            !sys.mem_avail_unknown
+                && sys.mem_total_bytes > 0
+                && sys.mem_used_bytes.saturating_mul(100)
+                    >= sys.mem_total_bytes.saturating_mul(85)
         } else {
             false
         };
