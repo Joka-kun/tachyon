@@ -1700,6 +1700,12 @@ mod outbound_filter_meta_tests {
 mod filter_country_criteria_tests {
     use super::*;
 
+    fn cached_country_code(value: &str) -> LazyCountryCode<'static> {
+        let mut country_code = LazyCountryCode::new("", "", false, true);
+        country_code.value = Some(value.to_string());
+        country_code
+    }
+
     #[test]
     fn empty_country_entries_do_not_enable_proxy_parameter_base_filter() {
         let countries = vec!["  ".to_string()];
@@ -1719,10 +1725,11 @@ mod filter_country_criteria_tests {
             ports: &[],
         };
 
+        let mut country_code = cached_country_code("");
         assert!(candidate_matches_criteria(
             "node",
             "node",
-            "",
+            &mut country_code,
             &[],
             &mut None,
             None,
@@ -1749,10 +1756,13 @@ mod filter_country_criteria_tests {
             ports: &[],
         };
 
+        let mut de = cached_country_code("DE");
+        let mut nl = cached_country_code("NL");
+        let mut nl_lower = cached_country_code("nl");
         assert!(!candidate_matches_criteria(
             "node",
             "node",
-            "DE",
+            &mut de,
             &[],
             &mut None,
             None,
@@ -1761,7 +1771,7 @@ mod filter_country_criteria_tests {
         assert!(candidate_matches_criteria(
             "node",
             "node",
-            "NL",
+            &mut nl,
             &[],
             &mut None,
             None,
@@ -1770,7 +1780,7 @@ mod filter_country_criteria_tests {
         assert!(candidate_matches_criteria(
             "node",
             "node",
-            "nl",
+            &mut nl_lower,
             &[],
             &mut None,
             None,

@@ -1374,10 +1374,10 @@ pub(crate) fn parse_proc_meminfo_bytes(raw: &str) -> (u64, Option<u64>, u64, u64
             if let Some(value) = parse_kb(rest) {
                 swap_total_kb = value;
             }
-        } else if let Some(rest) = line.strip_prefix("SwapFree:") {
-            if let Some(value) = parse_kb(rest) {
-                swap_free_kb = value;
-            }
+        } else if let Some(rest) = line.strip_prefix("SwapFree:")
+            && let Some(value) = parse_kb(rest)
+        {
+            swap_free_kb = value;
         }
     }
 
