@@ -82,8 +82,8 @@ pub(crate) use self::desync::{
 
 #[cfg(test)]
 use self::amnezia::AMNEZIA_VPN_MAX_PAYLOAD_BYTES;
-pub(crate) use self::amnezia::parse_amnezia_conf_outbounds_with_prefix;
 pub use self::amnezia::diagnose_amnezia_vpn_uri;
+pub(crate) use self::amnezia::parse_amnezia_conf_outbounds_with_prefix;
 use self::amnezia::{
     extract_amnezia_vpn_nodes_inner, is_valid_non_zero_awg_hpk, normalize_awg_jmin_jmax,
     normalize_awg_tag_chain, parse_awg_bool, parse_awg_h_value, parse_awg_int_or_range,
@@ -17194,7 +17194,10 @@ config timeserver 'ntp'
             super::amnezia::compact_vpn_uri("  vpn://AA BB\n\tCC\r\n DD #my node  "),
             "vpn://AABBCCDD#my node"
         );
-        assert_eq!(super::amnezia::compact_vpn_uri("vpn://AA BB\nCC"), "vpn://AABBCC");
+        assert_eq!(
+            super::amnezia::compact_vpn_uri("vpn://AA BB\nCC"),
+            "vpn://AABBCC"
+        );
 
         // 1. Stored DEFLATE block (BTYPE=00)
         let b0_zlib: &[u8] = &[
