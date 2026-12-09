@@ -840,3 +840,10 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - Stability memory metrics `free_kb`, `available_kb`, `used_kb`, and `used_pct` are nullable when the host cannot report a trustworthy availability estimate. The TypeScript contract reflects this and accepts optional `ram_available_unknown` for older daemons.
 - Stability Report uses a neutral unavailable state (`—`) instead of a fabricated zero-percent bar. The diagnostic system card uses host RAM fields as fallback, omits the percentage/progress bar when availability is unknown, and does not render a zero-sized total as a real measurement.
 - The RAM card calculation uses explicit branches for unknown, free, and used values to avoid treating absent telemetry as a valid zero. Regression coverage verifies unknown RAM in Stability Report; exact-source CI is required for the current source.
+
+
+## Shared low-RAM detection cache — 2026-12-09
+
+- `sys_info::read_total_ram_kb` reads `/proc/meminfo` once and caches only a valid positive `MemTotal` in a process-wide `OnceLock`; failed reads are not cached so transient procfs failures can retry.
+- `network_lists::is_low_ram_device` and `CoreManager::read_total_ram_kb/use_low_ram_lists` delegate to this helper. The strict `< 256 MiB` threshold and Core memory-limit policy are unchanged. Unit tests cover the threshold boundary and unknown/zero values.
+- Exact-source CI #3042 is pending; the preceding source passed unit tests, Rustfmt and Clippy. No hardware benchmark or router deployment has been performed.
