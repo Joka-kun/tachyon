@@ -861,3 +861,10 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - The background worker must remain active when any effective DNS/hosts blocker is configured: remote list URLs, static hosts, DoH blocking, enabled block/reject routing sections, enabled parental profiles/schedules (when the feature is compiled), or persisted AdGuard block ruleset artifacts.
 - Keep the existing worker cadence and telemetry pipeline; this is activation correctness, not a new polling subsystem. Do not poll Core when neither an active blocker nor Core telemetry is active.
 - DNS flight-recorder entries with DNS network, reject outbound/status, and `dns(reject)` rule attribution are included in the existing bounded/deduplicated DNS block statistics. Regression tests cover worker activation sources and the reject event.
+
+## Exact-source CI #3048 formatting recovery and #3049 qualification — 2026-12-09
+
+- CI #3048 failed only at `cargo fmt --all --check`. The exact formatter diff was limited to a multiline assertion and one extra blank line in `src/adguard_hosts.rs`, plus a multiline assertion in `src/config_gen.rs`.
+- Commit [`2566b8bd`](https://github.com/Joka-kun/tachyon/commit/2566b8bdca3cbcc9220e1b4bc3b96caed31a7907) applies only those formatting changes; no runtime behavior changed.
+- Exact-source CI [#3049](https://github.com/Joka-kun/tachyon/actions/runs/48344461537) runs against `2566b8bd`. ShellCheck/Packager passed; Frontend is running; Rust and Product ARM64 qualification have not yet completed. Do not mark the source qualified until every required job passes.
+- Continue on `product` only. No new files, dependencies, branches or PRs. No Core edits, router deployment or hardware benchmark.

@@ -4,12 +4,12 @@ Last updated: 2026-12-09
 
 ## Current working checkpoint — 2026-12-09
 
-- Current source: [`9fee513c`](https://github.com/Joka-kun/tachyon/commit/9fee513c03119cba924d62668b866eb7e5bcddb9) on the existing `product` branch; no new branch or PR.
+- Current source: [`2566b8bd`](https://github.com/Joka-kun/tachyon/commit/2566b8bdca3cbcc9220e1b4bc3b96caed31a7907) on the existing `product` branch. It includes the AdGuard telemetry and mapped-IPv4 fixes plus formatting-only CI recovery; no new branch or PR.
 - Low-RAM detection is centralized in `sys_info::read_total_ram_kb()`: successful positive `MemTotal` is cached in a Linux `OnceLock`, failed reads retry, and `CoreManager` plus `config_gen/network_lists.rs` use the same source. The strict 256 MiB threshold and Core memory-limit behavior remain unchanged.
 - `parse_cpu_totals` now preserves procfs field positions when a malformed counter occurs and uses saturating accumulation; regression tests cover malformed tokens and overflow.
 - Server-inbound isolation no longer rejects the entire `::ffff:0:0/96` range. Commit [`65e1a946`](https://github.com/Joka-kun/tachyon/commit/65e1a9460be3335c1c54ace654308ff74200964e) replaces it with eight mapped special/private ranges and tests that the blanket prefix is absent. Existing custom isolation and auth-user scoping are preserved.
 - This pass extends AdGuard/hosts worker activity to active list URLs, static hosts, `block_doh`, enabled `block`/`reject` sections, parental profiles/schedules when compiled, and existing compiled AdGuard block rulesets. It adds focused activation tests and a DNS flight-recorder `reject` regression test.
-- Exact-source CI [#3041](https://github.com/Joka-kun/tachyon/actions/runs/48305885113) for `f505478f`: ShellCheck/Packager, Frontend, Rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust dependency audit and MIPS32 checks passed; ARMv6/ARMv7 packaging status: in_progress. Runs #3042–#3047 were superseded/cancelled as `product` advanced. Exact-source CI [#3048](https://github.com/Joka-kun/tachyon/actions/runs/48308646931) for the tree containing code source `9fee513c` (documentation-only HEAD `eedbd3a4`) is the current qualification gate (pending).
+- Exact-source CI [#3041](https://github.com/Joka-kun/tachyon/actions/runs/48305885113) for predecessor `f505478f` completed successfully. CI [#3048](https://github.com/Joka-kun/tachyon/actions/runs/48308646931) for code source `9fee513c` failed only at `cargo fmt --all --check`; Frontend and ShellCheck/Packager passed, while Rustfmt, Clippy, unit tests, cross-target packaging and Product ARM64 qualification were not all completed. Commit [`2566b8bd`](https://github.com/Joka-kun/tachyon/commit/2566b8bdca3cbcc9220e1b4bc3b96caed31a7907) applies only the exact formatter output in the two affected test files. Exact-source CI [#3049](https://github.com/Joka-kun/tachyon/actions/runs/48344461537) is now running on `2566b8bd`; ShellCheck/Packager passed, Frontend is in progress and Rust/ARM qualification remain pending.
 - Repository remains on 3 refs (`main`, `product`, historical qualification ref) with 0 open PRs. Last tree audit found 660 tracked blobs, no empty/duplicate blobs and no suspicious temporary/backup/cache paths. This pass edits existing files only; no new dependencies or files. No safe deletion candidate was established.
 - Upstream reviewed through [`9d0f3b89`](https://github.com/Dushnilin/tachyon/commit/9d0f3b893e9cedeea134d6ed4f5539d350c16b75) (`2.0.3-beta.1`). Only narrow, relevant fixes are ported; WARP Auto and Tachyon Stream remain deferred. No bulk merge.
 - No Tachyon Core, router configuration, mini-PC service or deployed runtime was changed. No same-device OpenWrt benchmark is available; do not claim measured CPU/RSS/throughput gains.
@@ -24,7 +24,7 @@ Last updated: 2026-12-09
 
 ## Next actions
 
-- [ ] Qualify exact source `9fee513c` through CI #3047, including musl cross-compilation, ARM packaging and Product ARM64 qualification.
+- [ ] Complete exact-source CI #3049 on `2566b8bd`, including Frontend, Rustfmt, Clippy, unit tests, musl cross-compilation, ARM packaging and Product ARM64 qualification.
 - [ ] Resume same-device CPU/RAM/throughput and allocation benchmarks when router execution access is available.
 
 ## 2026-12-09 — Exact-source Rust formatting recovery
