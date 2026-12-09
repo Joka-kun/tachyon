@@ -152,8 +152,7 @@ pub(crate) struct NftCompileOpts {
 pub(crate) fn effective_disable_quic_global(store: &RouterStoreData) -> bool {
     let mode = store.settings.disable_quic_mode.trim();
     mode.eq_ignore_ascii_case("all")
-        || (store.settings.disable_quic
-            && (mode.is_empty() || mode.eq_ignore_ascii_case("off")))
+        || (store.settings.disable_quic && (mode.is_empty() || mode.eq_ignore_ascii_case("off")))
 }
 
 pub(crate) fn effective_disable_quic_tunneled(store: &RouterStoreData) -> bool {
@@ -205,10 +204,7 @@ fn selective_tproxy_has_unmaterialized_targets(store: &RouterStoreData) -> bool 
 
     for sec in store.sections.iter().filter(|sec| sec.enabled) {
         if matches_any_ascii_case_insensitive(&sec.action, SELECTIVE_TPROXY_SKIP_KINDS)
-            || matches_any_ascii_case_insensitive(
-                &sec.connection_type,
-                SELECTIVE_TPROXY_SKIP_KINDS,
-            )
+            || matches_any_ascii_case_insensitive(&sec.connection_type, SELECTIVE_TPROXY_SKIP_KINDS)
         {
             continue;
         }
@@ -816,10 +812,7 @@ pub(crate) fn collect_selective_tproxy_targets_with_ipv6(
 
     for sec in store.sections.iter().filter(|s| s.enabled) {
         if matches_any_ascii_case_insensitive(&sec.action, SELECTIVE_TPROXY_SKIP_KINDS)
-            || matches_any_ascii_case_insensitive(
-                &sec.connection_type,
-                SELECTIVE_TPROXY_SKIP_KINDS,
-            )
+            || matches_any_ascii_case_insensitive(&sec.connection_type, SELECTIVE_TPROXY_SKIP_KINDS)
         {
             continue;
         }

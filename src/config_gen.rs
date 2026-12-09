@@ -3351,10 +3351,7 @@ fn build_fail_closed_dns_exclusion_subrules(
         if other.id == skip_section_id
             || !crate::store::is_fail_closed_section(other)
             || is_section_bypass_or_direct(other)
-            || matches_ascii_case_insensitive(
-                &other.action,
-                &["dns", "block", "reject", "hosts"],
-            )
+            || matches_ascii_case_insensitive(&other.action, &["dns", "block", "reject", "hosts"])
             || matches_ascii_case_insensitive(
                 &other.connection_type,
                 &["dns", "block", "reject", "hosts"],
@@ -13636,10 +13633,7 @@ fn build_condition_rule(
             }
             let mut log_obj = Map::new();
             log_obj.insert("type".into(), json!("logical"));
-            log_obj.insert(
-                "mode".into(),
-                json!(if is_any { "or" } else { "and" }),
-            );
+            log_obj.insert("mode".into(), json!(if is_any { "or" } else { "and" }));
             log_obj.insert("rules".into(), Value::Array(sub_rules));
             if is_not || cond.invert {
                 log_obj.insert("invert".into(), json!(true));
@@ -23676,9 +23670,7 @@ PersistentKeepalive = 25
         );
         let public_keys: Vec<&str> = outbounds
             .iter()
-            .filter_map(|(_, value, _)| {
-                value.get("peer_public_key").and_then(Value::as_str)
-            })
+            .filter_map(|(_, value, _)| value.get("peer_public_key").and_then(Value::as_str))
             .collect();
         assert!(public_keys.contains(&"QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI="));
         assert!(public_keys.contains(&"Q0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0M="));
@@ -28559,8 +28551,14 @@ mod awg_version_gating_tests {
     #[test]
     fn config_mode_matcher_is_trimmed_and_ascii_case_insensitive() {
         assert!(matches_ascii_case_insensitive(" DNS ", &["dns", "block"]));
-        assert!(matches_ascii_case_insensitive("ByPaSs", &["direct", "bypass"]));
-        assert!(!matches_ascii_case_insensitive("directly", &["direct", "bypass"]));
+        assert!(matches_ascii_case_insensitive(
+            "ByPaSs",
+            &["direct", "bypass"]
+        ));
+        assert!(!matches_ascii_case_insensitive(
+            "directly",
+            &["direct", "bypass"]
+        ));
         assert!(!matches_ascii_case_insensitive("", &["direct", "bypass"]));
     }
 }
