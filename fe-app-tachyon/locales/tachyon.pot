@@ -7,8 +7,8 @@ msgid ""
 msgstr ""
 "Project-Id-Version: TACHYON\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-09 12:40+0000\n"
-"PO-Revision-Date: 2026-12-09 12:40+0000\n"
+"POT-Creation-Date: 2026-12-09 12:51+0000\n"
+"PO-Revision-Date: 2026-12-09 12:51+0000\n"
 "Last-Translator: Tachyon <dushnilin@gmail.com>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
 "Language: \n"
@@ -1918,7 +1918,7 @@ msgstr ""
 msgid "Autostart: on"
 msgstr ""
 
-#: src/tachyon/tabs/diagnostic/initController.ts:1968
+#: src/tachyon/tabs/diagnostic/initController.ts:2010
 msgid "Avail"
 msgstr ""
 
@@ -2785,7 +2785,7 @@ msgstr ""
 #: src/tachyon/tabs/diagnostic/checks/runNftCheck.ts:17
 #: src/tachyon/tabs/diagnostic/checks/runSectionsCheck.ts:146
 #: src/tachyon/tabs/diagnostic/checks/runTachyonCoreCheck.ts:16
-#: src/tachyon/tabs/diagnostic/initController.ts:2202
+#: src/tachyon/tabs/diagnostic/initController.ts:2243
 msgid "Checking, please wait"
 msgstr ""
 
@@ -4243,7 +4243,7 @@ msgstr ""
 msgid "DNS & Games / Direct"
 msgstr ""
 
-#: src/tachyon/tabs/diagnostic/initController.ts:2044
+#: src/tachyon/tabs/diagnostic/initController.ts:2085
 msgid "DNS & Intercept"
 msgstr ""
 
@@ -8133,7 +8133,7 @@ msgstr ""
 msgid "IPv4 pool (CIDR)"
 msgstr ""
 
-#: src/tachyon/tabs/diagnostic/initController.ts:2068
+#: src/tachyon/tabs/diagnostic/initController.ts:2109
 msgid "IPv6 & Leak Guard"
 msgstr ""
 
@@ -9641,7 +9641,7 @@ msgstr ""
 msgid "Leak Guard & Flight Recorder"
 msgstr ""
 
-#: src/tachyon/tabs/diagnostic/initController.ts:2077
+#: src/tachyon/tabs/diagnostic/initController.ts:2118
 msgid "Leak Guard off"
 msgstr ""
 
@@ -9802,7 +9802,7 @@ msgstr ""
 msgid "Live preview of how TLS ClientHello and SNI bytes are segmented by the current parameters."
 msgstr ""
 
-#: src/tachyon/tabs/diagnostic/initController.ts:2007
+#: src/tachyon/tabs/diagnostic/initController.ts:2048
 msgid "Load & Uptime"
 msgstr ""
 
@@ -10321,7 +10321,7 @@ msgstr ""
 msgid "Member Conditions"
 msgstr ""
 
-#: src/tachyon/tabs/diagnostic/initController.ts:1960
+#: src/tachyon/tabs/diagnostic/initController.ts:1994
 msgid "Memory (RAM)"
 msgstr ""
 
@@ -10823,7 +10823,7 @@ msgstr ""
 msgid "No DNS resolvers recorded"
 msgstr ""
 
-#: src/tachyon/tabs/diagnostic/initController.ts:2047
+#: src/tachyon/tabs/diagnostic/initController.ts:2088
 msgid "No FakeIP"
 msgstr ""
 
@@ -14696,7 +14696,7 @@ msgstr ""
 msgid "Sections"
 msgstr ""
 
-#: src/tachyon/tabs/diagnostic/initController.ts:2108
+#: src/tachyon/tabs/diagnostic/initController.ts:2149
 msgid "Sections & Sessions"
 msgstr ""
 
@@ -18371,7 +18371,7 @@ msgid "Upstream Provider / ASN"
 msgstr ""
 
 #: src/tachyon/tabs/dashboard/initController.ts:7574
-#: src/tachyon/tabs/diagnostic/initController.ts:1998
+#: src/tachyon/tabs/diagnostic/initController.ts:2039
 #: src/tachyon/tabs/diagnostic/partials/renderStabilityModal.ts:524
 msgid "Uptime"
 msgstr ""
@@ -19235,7 +19235,7 @@ msgstr ""
 #: src/tachyon/tabs/dashboard/inboundServers.ts:962
 #: src/tachyon/tabs/diagnostic/initController.ts:1872
 #: src/tachyon/tabs/diagnostic/initController.ts:1927
-#: src/tachyon/tabs/diagnostic/initController.ts:2122
+#: src/tachyon/tabs/diagnostic/initController.ts:2163
 msgid "active"
 msgstr ""
 
@@ -19298,11 +19298,11 @@ msgstr ""
 msgid "d"
 msgstr ""
 
-#: src/tachyon/tabs/diagnostic/initController.ts:2058
+#: src/tachyon/tabs/diagnostic/initController.ts:2099
 msgid "default"
 msgstr ""
 
-#: src/tachyon/tabs/diagnostic/initController.ts:2118
+#: src/tachyon/tabs/diagnostic/initController.ts:2159
 msgid "deferred"
 msgstr ""
 
@@ -19487,7 +19487,7 @@ msgstr ""
 msgid "endpoints OK"
 msgstr ""
 
-#: src/tachyon/tabs/diagnostic/initController.ts:2036
+#: src/tachyon/tabs/diagnostic/initController.ts:2077
 msgid "entries"
 msgstr ""
 
@@ -19524,7 +19524,7 @@ msgstr ""
 msgid "gRPC service"
 msgstr ""
 
-#: src/tachyon/tabs/diagnostic/initController.ts:2058
+#: src/tachyon/tabs/diagnostic/initController.ts:2099
 msgid "guard on"
 msgstr ""
 
@@ -19550,7 +19550,7 @@ msgstr ""
 msgid "iptables chains"
 msgstr ""
 
-#: src/tachyon/tabs/diagnostic/initController.ts:2076
+#: src/tachyon/tabs/diagnostic/initController.ts:2117
 msgid "ipv6_only warning"
 msgstr ""
 
@@ -19655,7 +19655,7 @@ msgstr ""
 msgid "no devices"
 msgstr ""
 
-#: src/tachyon/tabs/diagnostic/initController.ts:2056
+#: src/tachyon/tabs/diagnostic/initController.ts:2097
 msgid "no prefix"
 msgstr ""
 
@@ -19675,7 +19675,7 @@ msgstr ""
 
 #: src/tachyon/tabs/dashboard/initController.ts:6800
 #: src/tachyon/tabs/dashboard/initController.ts:6801
-#: src/tachyon/tabs/diagnostic/initController.ts:2057
+#: src/tachyon/tabs/diagnostic/initController.ts:2098
 msgid "off"
 msgstr ""
 
@@ -19720,7 +19720,7 @@ msgstr ""
 msgid "profiles"
 msgstr ""
 
-#: src/tachyon/tabs/diagnostic/initController.ts:2113
+#: src/tachyon/tabs/diagnostic/initController.ts:2154
 msgid "quarantine"
 msgstr ""
 
