@@ -3028,10 +3028,7 @@ fn should_trigger_hosts_update(
         .is_some_and(|interval_secs| now_ts.saturating_sub(last_ts) >= interval_secs as i64)
 }
 
-fn has_active_adguard_or_hosts_config(
-    store: &RouterStoreData,
-    has_active_urls: bool,
-) -> bool {
+fn has_active_adguard_or_hosts_config(store: &RouterStoreData, has_active_urls: bool) -> bool {
     if has_active_urls
         || !store.settings.static_hosts.is_empty()
         || store.settings.block_doh
@@ -3113,10 +3110,7 @@ impl CompiledBlockRulesCache {
     }
 }
 
-fn has_active_compiled_block_rules(
-    rt_dir: &Path,
-    cache: &mut CompiledBlockRulesCache,
-) -> bool {
+fn has_active_compiled_block_rules(rt_dir: &Path, cache: &mut CompiledBlockRulesCache) -> bool {
     [TAG_BLOCK_IMPORTANT, TAG_BLOCK].iter().any(|tag| {
         let json_path = rt_dir.join(format!("{tag}.json"));
         if let Some(has_entries) = cache.json_has_entries(&json_path) {
@@ -3143,13 +3137,12 @@ pub fn spawn_adguard_hosts_loop(state: Arc<AppState>, core: Arc<CoreManager>) {
                 let active = has_active_adguard_or_hosts_config(&store, has_urls);
                 (has_urls, auto_update_schedule(&store), active)
             };
-            let hosts_or_adguard_active =
-                config_active || has_active_compiled_block_rules(&rt_dir, &mut compiled_rules_cache);
+            let hosts_or_adguard_active = config_active
+                || has_active_compiled_block_rules(&rt_dir, &mut compiled_rules_cache);
             let last_ts = read_last_update_timestamp_in(&rt_dir);
             let now = unix_now_secs();
 
-            if should_trigger_hosts_update(has_urls, schedule, last_ts, now, next_retry_at)
-            {
+            if should_trigger_hosts_update(has_urls, schedule, last_ts, now, next_retry_at) {
                 match Box::pin(update_hosts_lists_in(&rt_dir, &state, &core, true)).await {
                     Ok(_) => next_retry_at = 0,
                     Err(_) => next_retry_at = now.saturating_add(60),
@@ -3754,7 +3747,10 @@ example.com#%#//scriptlet('noop')
         );
 
         store.sections[0].enabled = false;
-        store.settings.hosts_list_urls.push("https://global.invalid/list".into());
+        store
+            .settings
+            .hosts_list_urls
+            .push("https://global.invalid/list".into());
         assert!(has_active_hosts_list_urls(&store));
         assert_eq!(
             has_active_hosts_list_urls(&store),
@@ -4409,7 +4405,10 @@ example.com#%#//scriptlet('noop')
             &mut compiled_rules_cache
         ));
 
-        store.settings.hosts_list_urls.push("https://example.invalid/hosts.txt".into());
+        store
+            .settings
+            .hosts_list_urls
+            .push("https://example.invalid/hosts.txt".into());
         let has_urls = has_active_hosts_list_urls(&store);
         assert!(has_active_adguard_or_hosts_config(&store, has_urls));
         store.settings.hosts_list_urls.clear();
@@ -4474,7 +4473,10 @@ example.com#%#//scriptlet('noop')
         let rt_dir = temp_rt_dir("flight-dns-adguard-stats");
         let mut store = RouterStoreData::default();
         store.settings.block_doh = true;
-        assert!(has_active_adguard_or_hosts_config(&store, has_active_hosts_list_urls(&store)));
+        assert!(has_active_adguard_or_hosts_config(
+            &store,
+            has_active_hosts_list_urls(&store)
+        ));
 
         let now = 1_700_000_500_i64;
         let flight_json = json!({

@@ -1096,8 +1096,7 @@ fn parse_port_filter_condition(cond: &str) -> Option<PortFilter> {
         return None;
     }
     if let Some((lo_s, hi_s)) = clean.split_once(['-', ':']) {
-        let (Ok(start), Ok(end)) = (lo_s.trim().parse::<u16>(), hi_s.trim().parse::<u16>())
-        else {
+        let (Ok(start), Ok(end)) = (lo_s.trim().parse::<u16>(), hi_s.trim().parse::<u16>()) else {
             return None;
         };
         return Some(PortFilter { start, end });
@@ -1578,22 +1577,18 @@ pub(super) fn apply_server_filter_spec<O: std::borrow::Borrow<Value>>(
     } else {
         Vec::new()
     };
-    let include_port_filters = if evaluate_include
-        && spec.include_proxy_parameters
-        && !spec.include_ports.is_empty()
-    {
-        compile_port_filters(&spec.include_ports)
-    } else {
-        Vec::new()
-    };
-    let exclude_port_filters = if evaluate_exclude
-        && spec.exclude_proxy_parameters
-        && !spec.exclude_ports.is_empty()
-    {
-        compile_port_filters(&spec.exclude_ports)
-    } else {
-        Vec::new()
-    };
+    let include_port_filters =
+        if evaluate_include && spec.include_proxy_parameters && !spec.include_ports.is_empty() {
+            compile_port_filters(&spec.include_ports)
+        } else {
+            Vec::new()
+        };
+    let exclude_port_filters =
+        if evaluate_exclude && spec.exclude_proxy_parameters && !spec.exclude_ports.is_empty() {
+            compile_port_filters(&spec.exclude_ports)
+        } else {
+            Vec::new()
+        };
 
     let mut inc_criteria = FilterCriteria {
         prefixes: &spec.include_prefixes,
@@ -2143,14 +2138,8 @@ mod server_filter_evaluation_tests {
             ..ServerFilterSpec::default()
         };
         assert!(
-            apply_server_filter_spec(
-                &tags,
-                &invalid_spec,
-                &sources,
-                &source_tag_map,
-                &outbounds
-            )
-            .is_empty(),
+            apply_server_filter_spec(&tags, &invalid_spec, &sources, &source_tag_map, &outbounds)
+                .is_empty(),
             "a configured but invalid port filter must not become an unconfigured filter"
         );
     }
