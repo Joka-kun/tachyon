@@ -18,6 +18,7 @@ type KeeneticVersionCacheEntry = (Instant, Option<KeeneticVersionInfo>);
 static DAEMON_START_INSTANT: OnceLock<Instant> = OnceLock::new();
 #[cfg(target_os = "linux")]
 static TOTAL_RAM_KB_CACHE: OnceLock<u64> = OnceLock::new();
+static BOOT_ID_CACHE: OnceLock<String> = OnceLock::new();
 static KEENETIC_VERSION_CACHE: OnceLock<Mutex<Option<KeeneticVersionCacheEntry>>> = OnceLock::new();
 static KEENETIC_VERSION_INFLIGHT: AtomicBool = AtomicBool::new(false);
 static KEENETIC_HOTSPOT_CACHE: OnceLock<Mutex<(Option<Instant>, Vec<KeeneticHostEntry>)>> =
@@ -164,10 +165,28 @@ pub struct LanDevice {
     pub active_sessions: usize,
 }
 
+fn current_boot_id() -> &'static str {
+    if let Some(boot_id) = BOOT_ID_CACHE.get() {
+        return boot_id;
+    }
+
+    let Ok(raw) = std::fs::read_to_string("/proc/sys/kernel/random/boot_id") else {
+        return "host-boot-0";
+    };
+    let boot_id = raw.trim();
+    if boot_id.is_empty() {
+        return "host-boot-0";
+    }
+
+    let _ = BOOT_ID_CACHE.set(boot_id.to_string());
+    BOOT_ID_CACHE
+        .get()
+        .map(String::as_str)
+        .unwrap_or("host-boot-0")
+}
+
 pub fn read_boot_id() -> String {
-    std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
-        .map(|s| s.trim().to_string())
-        .unwrap_or_else(|_| "host-boot-0".to_string())
+    current_boot_id().to_string()
 }
 
 /// Read `/proc/<pid>/stat` field 22 (`starttime` after the last `)`) on Linux.
@@ -205,7 +224,7 @@ pub fn verify_process_identity(id: &ProcessIdentity) -> bool {
     if id.pid == 0 {
         return false;
     }
-    if id.boot_id != read_boot_id() {
+    if id.boot_id.as_str() != current_boot_id() {
         return false;
     }
     match read_pid_starttime(id.pid) {
@@ -1727,6 +1746,14 @@ config interface 'lan'
         let (total, available, _, _) = parse_proc_meminfo_bytes(only_total);
         assert_eq!(total, 1000 * 1024);
         assert_eq!(available, None);
+    }
+
+    #[test]
+    fn boot_id_accessor_returns_stable_nonempty_value() {
+        let first = read_boot_id();
+        assert!(!first.is_empty());
+        assert_eq!(current_boot_id(), first.as_str());
+        assert_eq!(read_boot_id(), first);
     }
 
     #[test]

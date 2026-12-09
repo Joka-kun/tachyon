@@ -3139,7 +3139,11 @@ pub fn spawn_adguard_hosts_loop(state: Arc<AppState>, core: Arc<CoreManager>) {
             };
             let hosts_or_adguard_active = config_active
                 || has_active_compiled_block_rules(&rt_dir, &mut compiled_rules_cache);
-            let last_ts = read_last_update_timestamp_in(&rt_dir);
+            let last_ts = if has_urls {
+                read_last_update_timestamp_in(&rt_dir)
+            } else {
+                0
+            };
             let now = unix_now_secs();
 
             if should_trigger_hosts_update(has_urls, schedule, last_ts, now, next_retry_at) {
