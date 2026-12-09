@@ -911,3 +911,10 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - Recursive traffic-condition generation now classifies `all`/`any`/`not` with borrowed case-insensitive comparisons instead of allocating a normalized `String` at each recursion level. Negation, `any`/`or`, and all/not fail-closed behavior are preserved.
 - Country-group label classification performs one Unicode lowercase pass for both ASCII `auto` and Cyrillic `автовыбор` checks.
 - Added a regression test for trimming and ASCII case matching. No dependency, file, Core, router or runtime change. Exact-source CI #3060 for `870df9e3` is pending; prior CI #3056 passed all checks through musl cross-compilation and is still running ARMv6/ARMv7 packaging.
+
+## Amnezia/WireGuard builder extraction and peer dedup index — 2026-12-09
+
+- Moved the Amnezia source-outbound builder from the main `config_gen.rs` match arm into the existing `config_gen/amnezia.rs` module; no new module file or dependency was needed.
+- Replaced a full scan of all previously emitted outbounds for each WireGuard peer with a `HashMap` keyed by normalized server endpoint and port. Candidate peers are compared only within the matching endpoint bucket, using the exact private-key and peer-public-key equality checks.
+- Source order and first-seen peer retention remain unchanged. Case-only hostname differences deduplicate; different peer public keys at the same endpoint remain distinct. Added a regression test for both cases.
+- Exact-source CI #3063 for `51080d6d` is still running; ShellCheck/Packager passed and Frontend is in progress. CI #3064 for `ed402c7f` is pending. Do not treat either source as fully qualified until Rust, tests and target jobs pass.
