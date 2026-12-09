@@ -4,12 +4,12 @@ Last updated: 2026-12-09
 
 ## Current working checkpoint — 2026-12-09
 
-- Product branch before this pass: [`65e1a946`](https://github.com/Joka-kun/tachyon/commit/65e1a9460be3335c1c54ace654308ff74200964e). Work stays on `product`; no new branch or PR.
+- Current source: [`9fee513c`](https://github.com/Joka-kun/tachyon/commit/9fee513c03119cba924d62668b866eb7e5bcddb9) on the existing `product` branch; no new branch or PR.
 - Low-RAM detection is centralized in `sys_info::read_total_ram_kb()`: successful positive `MemTotal` is cached in a Linux `OnceLock`, failed reads retry, and `CoreManager` plus `config_gen/network_lists.rs` use the same source. The strict 256 MiB threshold and Core memory-limit behavior remain unchanged.
 - `parse_cpu_totals` now preserves procfs field positions when a malformed counter occurs and uses saturating accumulation; regression tests cover malformed tokens and overflow.
 - Server-inbound isolation no longer rejects the entire `::ffff:0:0/96` range. Commit [`65e1a946`](https://github.com/Joka-kun/tachyon/commit/65e1a9460be3335c1c54ace654308ff74200964e) replaces it with eight mapped special/private ranges and tests that the blanket prefix is absent. Existing custom isolation and auth-user scoping are preserved.
 - This pass extends AdGuard/hosts worker activity to active list URLs, static hosts, `block_doh`, enabled `block`/`reject` sections, parental profiles/schedules when compiled, and existing compiled AdGuard block rulesets. It adds focused activation tests and a DNS flight-recorder `reject` regression test.
-- Exact-source CI #3041 for `f505478f`: ShellCheck/Packager, Frontend, Rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust dependency audit and MIPS32 checks passed; musl cross-compilation/packaging was still running at last poll. CI #3046 for `65e1a946` was pending before this pass; this combined source change triggers a fresh full CI run.
+- Exact-source CI [#3041](https://github.com/Joka-kun/tachyon/actions/runs/48305885113) for `f505478f` has passed ShellCheck/Packager, Frontend, Rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust dependency audit and MIPS32 checks; ARMv6/ARMv7 packaging was still running at last poll. Runs #3042–#3046 were superseded/cancelled as `product` advanced. Exact-source CI [#3047](https://github.com/Joka-kun/tachyon/actions/runs/48308313194) for `9fee513c` is the current qualification gate.
 - Repository remains on 3 refs (`main`, `product`, historical qualification ref) with 0 open PRs. Last tree audit found 660 tracked blobs, no empty/duplicate blobs and no suspicious temporary/backup/cache paths. This pass edits existing files only; no new dependencies or files. No safe deletion candidate was established.
 - Upstream reviewed through [`9d0f3b89`](https://github.com/Dushnilin/tachyon/commit/9d0f3b893e9cedeea134d6ed4f5539d350c16b75) (`2.0.3-beta.1`). Only narrow, relevant fixes are ported; WARP Auto and Tachyon Stream remain deferred. No bulk merge.
 - No Tachyon Core, router configuration, mini-PC service or deployed runtime was changed. No same-device OpenWrt benchmark is available; do not claim measured CPU/RSS/throughput gains.
@@ -18,13 +18,13 @@ Last updated: 2026-12-09
 
 - Already present in the fork: DNS block-stat ingestion, bounded/deduplicated statistics and flight-recorder aggregation. The fork's inbound isolation and JSON inbound handling remain custom implementations.
 - The IPv4-mapped isolation correction is complete in `src/config_gen.rs`; it blocks only the mapped special/private ranges rather than all IPv4-mapped IPv6 destinations.
-- AdGuard/hosts worker activation is the remaining narrow upstream compatibility change. The worker must stay active for DNS blockers and compiled AdGuard block rules even when there are no remote hosts-list URLs.
+- AdGuard/hosts worker activation and DNS flight-recorder `reject` telemetry are now ported in [`9fee513c`](https://github.com/Joka-kun/tachyon/commit/9fee513c03119cba924d62668b866eb7e5bcddb9). The worker remains active for configured DNS blockers and compiled AdGuard rules even when no remote hosts-list URLs exist.
 - Deferred: priority/Desync automatic failover and threshold recalibration (no same-router measurements); WARP Auto and its transport subsystem (not part of the minimal target); inbound wizard, favicon-provider chain and UI refresh-race work (not current performance priorities). The upstream `clients_managed` login patch is not portable because the fork's inbound schema does not expose that field. Do not modify Tachyon Core.
 - Do not bulk-merge upstream; preserve the fork's minimal architecture and review only focused, tested changes.
 
 ## Next actions
 
-- [ ] Qualify the combined source with the complete CI matrix, including musl cross-compilation, ARM packaging and Product ARM64 qualification.
+- [ ] Qualify exact source `9fee513c` through CI #3047, including musl cross-compilation, ARM packaging and Product ARM64 qualification.
 - [ ] Resume same-device CPU/RAM/throughput and allocation benchmarks when router execution access is available.
 
 ## 2026-12-09 — Exact-source Rust formatting recovery
