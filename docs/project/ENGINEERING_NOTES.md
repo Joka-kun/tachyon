@@ -886,3 +886,11 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - `collect_active_hosts_list_urls` now stores borrowed `&str` keys in its deduplication set, cloning each unique URL only once into the returned vector.
 - The worker's refresh cadence and actual URL collection on refresh are unchanged. No dependency, file, Core, router or runtime change. Regression tests compare the new predicate with the canonical collector.
 - Exact-source CI #3056 for `5a0ae9e5` is running after the Rustfmt correction. No same-device allocation/CPU benchmark has been run; the improvement is structural, not a measured percentage.
+
+## Shared low-RAM, boot-ID and AdGuard idle-path reads — 2026-12-09
+
+- `apply_tcp_tuning_with_paths` now uses `crate::sys_info::is_low_ram_device()` instead of a duplicate `/proc/meminfo` parser. The strict 256 MiB threshold and existing TCP buffer sizes remain unchanged; low-RAM policy has one source of truth.
+- `current_boot_id()` caches only a valid, non-empty `/proc/sys/kernel/random/boot_id` value in `OnceLock`. Process identity verification compares against the borrowed cached value and avoids the prior `String` allocation and procfs read. If procfs is unavailable or empty, the established fallback remains and later calls retry.
+- The 10-second AdGuard worker skips `read_last_update_timestamp_in` when no active remote list URLs exist. The timestamp is still read on the update path; no cadence or refresh semantics change.
+- These are structural idle-path reductions; no same-device CPU/allocation benchmark has been run. No dependency, file, Core, router or deployed runtime changes.
+- Exact-source CI #3056 for `5a0ae9e5` passed Frontend, ShellCheck/Packager, Rustfmt, Clippy, Full/Light tests, service-probe prerequisites, Pure-Rust audit, MIPS32 and musl cross-compilation; ARMv6/ARMv7 packaging is still running. CI #3058 for `81d36e01` is pending.
