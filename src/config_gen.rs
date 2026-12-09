@@ -86,7 +86,7 @@ pub(crate) use self::amnezia::parse_amnezia_conf_outbounds_with_prefix;
 pub use self::amnezia::{compact_vpn_uri, diagnose_amnezia_vpn_uri};
 use self::amnezia::{
     extract_amnezia_vpn_nodes_inner, is_valid_non_zero_awg_hpk, normalize_awg_jmin_jmax,
-    normalize_awg_tag_chain, parse_amnezia_conf_outbounds, parse_awg_bool, parse_awg_h_value,
+    normalize_awg_tag_chain, parse_awg_bool, parse_awg_h_value,
     parse_awg_int_or_range,
 };
 pub(crate) use self::fptn::parse_fptn_token_nodes;
@@ -847,172 +847,8 @@ fn build_source_outbounds_inner(
             out.push((tag, Value::Object(obj)));
         }
         "amnezia_config" => {
-            let mut parsed_any = false;
-            let mut texts: Vec<std::borrow::Cow<'_, str>> =
-                Vec::with_capacity(src.amnezia_configs.len().saturating_add(1));
-            for block in src
-                .amnezia_configs
-                .iter()
-                .map(String::as_str)
-                .chain(std::iter::once(src.amnezia_conf_text.as_str()))
-            {
-                let bt = block.trim();
-                if bt.is_empty() {
-                    continue;
-                }
-                let has_wireguard_section = ["[interface]", "[peer]"].iter().any(|needle| {
-                    let needle = needle.as_bytes();
-                    bt.as_bytes().windows(needle.len()).any(|window| {
-                        window
-                            .iter()
-                            .zip(needle)
-                            .all(|(left, right)| left.eq_ignore_ascii_case(right))
-                    })
-                });
-                if bt.starts_with('{') || has_wireguard_section {
-                    texts.push(std::borrow::Cow::Borrowed(bt));
-                    continue;
-                }
-                if bt.starts_with("vpn://") {
-                    let mut current = String::new();
-                    for line in bt.lines() {
-                        let lt = line.trim();
-                        if lt.is_empty() {
-                            continue;
-                        }
-                        if lt.starts_with("vpn://")
-                            || lt.starts_with("awg://")
-                            || lt.starts_with("wg://")
-                            || lt.starts_with("phobos://")
-                        {
-                            if !current.is_empty() {
-                                texts.push(std::borrow::Cow::Owned(compact_vpn_uri(&current)));
-                                current.clear();
-                            }
-                            current.push_str(lt);
-                        } else if current.starts_with("vpn://") {
-                            current.push_str(lt);
-                        } else {
-                            texts.push(std::borrow::Cow::Borrowed(lt));
-                        }
-                    }
-                    if !current.is_empty() {
-                        texts.push(std::borrow::Cow::Owned(compact_vpn_uri(&current)));
-                    }
-                } else {
-                    texts.push(std::borrow::Cow::Borrowed(bt));
-                }
-            }
-            for (idx, conf_text) in texts.iter().enumerate() {
-                let conf_text = conf_text.as_ref();
-                let trimmed = conf_text.trim();
-                let mut batch: Vec<(String, Value)> = Vec::new();
-                if trimmed.starts_with("vpn://") || trimmed.starts_with('{') {
-                    let def_prefix = if idx == 0 {
-                        format!("awgconf-{}", src.id)
-                    } else {
-                        format!("awgconf-{}-{idx}", src.id)
-                    };
-                    if let Ok(nodes) = extract_amnezia_vpn_nodes_inner(trimmed, idx, &def_prefix, 0)
-                        && !nodes.is_empty()
-                    {
-                        for node in nodes {
-                            batch.push((node.tag, node.outbound_json));
-                        }
-                        parsed_any = true;
-                    }
-                }
-                if batch.is_empty()
-                    && (trimmed.starts_with("awg://")
-                        || trimmed.starts_with("wg://")
-                        || trimmed.starts_with("phobos://"))
-                    && let Some(node) = parse_proxy_uri(trimmed, idx)
-                {
-                    batch.push((node.tag, node.outbound_json));
-                    parsed_any = true;
-                }
-                if batch.is_empty() {
-                    let peers = parse_amnezia_conf_outbounds(&src.id, idx, conf_text);
-                    if !peers.is_empty() {
-                        batch.extend(peers);
-                        parsed_any = true;
-                    }
-                }
-                for (tag, val) in batch {
-                    if val.get("type").and_then(Value::as_str) == Some("wireguard") {
-                        let server = val
-                            .get("server")
-                            .and_then(Value::as_str)
-                            .unwrap_or("")
-                            .trim()
-                            .to_ascii_lowercase();
-                        let port = val.get("server_port").and_then(Value::as_u64).unwrap_or(0);
-                        let priv_key = val
-                            .get("private_key")
-                            .and_then(Value::as_str)
-                            .unwrap_or("")
-                            .trim()
-                            .to_string();
-                        let peer_pub = val
-                            .get("peer_public_key")
-                            .and_then(Value::as_str)
-                            .unwrap_or("")
-                            .trim()
-                            .to_string();
-                        let dup = !server.is_empty()
-                            && !priv_key.is_empty()
-                            && out.iter().any(|(_, existing)| {
-                                existing.get("type").and_then(Value::as_str) == Some("wireguard")
-                                    && existing
-                                        .get("server")
-                                        .and_then(Value::as_str)
-                                        .unwrap_or("")
-                                        .trim()
-                                        .to_ascii_lowercase()
-                                        == server
-                                    && existing
-                                        .get("server_port")
-                                        .and_then(Value::as_u64)
-                                        .unwrap_or(0)
-                                        == port
-                                    && existing
-                                        .get("private_key")
-                                        .and_then(Value::as_str)
-                                        .unwrap_or("")
-                                        .trim()
-                                        == priv_key
-                                    && existing
-                                        .get("peer_public_key")
-                                        .and_then(Value::as_str)
-                                        .unwrap_or("")
-                                        .trim()
-                                        == peer_pub
-                            });
-                        if dup {
-                            continue;
-                        }
-                    }
-                    out.push((tag, val));
-                }
-            }
-            if !parsed_any && !src.wg_private_key.is_empty() {
-                let tag = format!("awg-{}", src.id);
-                let (host, port) = split_host_port(&src.wg_endpoint, 51820)
-                    .unwrap_or_else(|| ("127.0.0.1".to_string(), 51820));
-                out.push((
-                    tag.clone(),
-                    json!({
-                        "type": "wireguard",
-                        "tag": tag,
-                        "server": host,
-                        "server_port": port,
-                        "private_key": src.wg_private_key,
-                        "peer_public_key": src.wg_peer_public_key,
-                        "local_address": [if src.wg_local_address.is_empty() { "10.8.0.2/32" } else { &src.wg_local_address }],
-                    }),
-                ));
-            }
-        }
+            out.extend(amnezia::build_amnezia_config_outbounds(src));
+        },
         "warp" => {
             let tag = format!("warp-{}", src.id);
             let server = if src.warp_server.trim().is_empty() {
@@ -23805,6 +23641,45 @@ PersistentKeepalive = 25
         );
         assert_eq!(outs[0].0, "awgconf-src_rtest");
         assert!(!outs.iter().any(|(tag, _, _)| tag == "awgconf-src_rtest-1"));
+    }
+
+    #[test]
+    fn test_amnezia_config_deduplicates_case_insensitive_endpoint_and_keeps_distinct_peers() {
+        let ini = "\\
+[Interface]
+PrivateKey = cGFzc3dvcmRwYXNzd29yZHBhc3N3b3JkcGFzc3dvcmQ=
+Address = 10.8.0.2/32
+
+[Peer]
+PublicKey = QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI=
+Endpoint = Node.Example:51820
+PersistentKeepalive = 25
+";
+        let duplicate_endpoint = ini.replace("Node.Example", "node.example");
+        let distinct_peer = ini.replace(
+            "PublicKey = QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI=",
+            "PublicKey = Q0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0M=",
+        );
+        let src = OutboundSource {
+            id: "src_peer_dedup".to_string(),
+            enabled: true,
+            source_type: "amnezia_config".to_string(),
+            amnezia_configs: vec![ini.to_string(), duplicate_endpoint, distinct_peer],
+            ..Default::default()
+        };
+
+        let outbounds = build_source_outbounds(&src);
+        assert_eq!(
+            outbounds.len(),
+            2,
+            "case-only endpoint duplicates should collapse while distinct peers remain: {outbounds:?}"
+        );
+        let public_keys: Vec<&str> = outbounds
+            .iter()
+            .filter_map(|(_, value, _)| value.get("peer_public_key").and_then(Value::as_str))
+            .collect();
+        assert!(public_keys.contains(&"QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI="));
+        assert!(public_keys.contains(&"Q0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0M="));
     }
 
     #[test]
