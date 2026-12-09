@@ -2400,7 +2400,8 @@ impl CoreManager {
         } else {
             None
         };
-        let effective_limit_mb = Self::effective_core_memory_limit_mb(memory_limit_mb, total_ram_kb);
+        let effective_limit_mb =
+            Self::effective_core_memory_limit_mb(memory_limit_mb, total_ram_kb);
         if effective_limit_mb > 0 {
             cmd.env("TACHYON_MEMLIMIT_MB", effective_limit_mb.to_string());
         }
