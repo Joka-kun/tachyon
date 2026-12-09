@@ -169,7 +169,7 @@ fn matches_any_ascii_case_insensitive(value: &str, candidates: &[&str]) -> bool 
     let value = value.trim();
     candidates
         .iter()
-        .any(|candidate| value.eq_ignore_ascii_case(*candidate))
+        .any(|candidate| value.eq_ignore_ascii_case(candidate))
 }
 
 /// True when a subnet ruleset can be represented by the kernel CIDR collector.
