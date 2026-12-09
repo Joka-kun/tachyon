@@ -825,11 +825,11 @@ pub fn parse_list_content(content: &str, source: &str) -> ParsedListResult {
 /// Collect unique, enabled remote list URLs from global settings and enabled routing sections.
 pub fn collect_active_hosts_list_urls(store: &RouterStoreData) -> Vec<String> {
     let mut out = Vec::new();
-    let mut seen = HashSet::new();
+    let mut seen: HashSet<&str> = HashSet::new();
 
     for raw in &store.settings.hosts_list_urls {
         let u = raw.trim();
-        if !u.is_empty() && seen.insert(u.to_string()) {
+        if !u.is_empty() && seen.insert(u) {
             out.push(u.to_string());
         }
     }
@@ -846,13 +846,32 @@ pub fn collect_active_hosts_list_urls(store: &RouterStoreData) -> Vec<String> {
             .collect();
         for raw in &sec.hosts_list_urls {
             let u = raw.trim();
-            if !u.is_empty() && !disabled.contains(u) && seen.insert(u.to_string()) {
+            if !u.is_empty() && !disabled.contains(u) && seen.insert(u) {
                 out.push(u.to_string());
             }
         }
     }
 
     out
+}
+
+fn has_active_hosts_list_urls(store: &RouterStoreData) -> bool {
+    store
+        .settings
+        .hosts_list_urls
+        .iter()
+        .any(|raw| !raw.trim().is_empty())
+        || store.sections.iter().any(|section| {
+            section.enabled
+                && section.hosts_list_urls.iter().any(|raw| {
+                    let url = raw.trim();
+                    !url.is_empty()
+                        && !section
+                            .hosts_list_disabled
+                            .iter()
+                            .any(|disabled| disabled.trim() == url)
+                })
+        })
 }
 
 /// Parse inline hosts and AdGuard rules from a detached snapshot of only the
@@ -3011,9 +3030,9 @@ fn should_trigger_hosts_update(
 
 fn has_active_adguard_or_hosts_config(
     store: &RouterStoreData,
-    active_urls: &[String],
+    has_active_urls: bool,
 ) -> bool {
-    if !active_urls.is_empty()
+    if has_active_urls
         || !store.settings.static_hosts.is_empty()
         || store.settings.block_doh
         || store.sections.iter().any(|s| {
@@ -3024,8 +3043,7 @@ fn has_active_adguard_or_hosts_config(
                     || s.action == "reject"
                     || s.connection_type == "block"
                     || s.connection_type == "reject"
-                    || !s.hosts_list_urls.is_empty()
-                    || !s.dns_hosts.is_empty())
+                    || !s.dns_hosts.trim().is_empty())
         })
     {
         return true;
@@ -3119,18 +3137,18 @@ pub fn spawn_adguard_hosts_loop(state: Arc<AppState>, core: Arc<CoreManager>) {
         let mut compiled_rules_cache = CompiledBlockRulesCache::default();
         loop {
             let rt_dir = runtime_state_dir();
-            let (urls, schedule, config_active) = {
+            let (has_urls, schedule, config_active) = {
                 let store = state.data.read().await;
-                let active_urls = collect_active_hosts_list_urls(&store);
-                let active = has_active_adguard_or_hosts_config(&store, &active_urls);
-                (active_urls, auto_update_schedule(&store), active)
+                let has_urls = has_active_hosts_list_urls(&store);
+                let active = has_active_adguard_or_hosts_config(&store, has_urls);
+                (has_urls, auto_update_schedule(&store), active)
             };
             let hosts_or_adguard_active =
                 config_active || has_active_compiled_block_rules(&rt_dir, &mut compiled_rules_cache);
             let last_ts = read_last_update_timestamp_in(&rt_dir);
             let now = unix_now_secs();
 
-            if should_trigger_hosts_update(!urls.is_empty(), schedule, last_ts, now, next_retry_at)
+            if should_trigger_hosts_update(has_urls, schedule, last_ts, now, next_retry_at)
             {
                 match Box::pin(update_hosts_lists_in(&rt_dir, &state, &core, true)).await {
                     Ok(_) => next_retry_at = 0,
@@ -3713,6 +3731,35 @@ example.com#%#//scriptlet('noop')
         sec1.hosts_list_update_interval = "6h".into();
         store.sections[0] = sec1;
         assert_eq!(auto_update_schedule(&store), Some(21_600));
+    }
+
+    #[test]
+    fn active_url_presence_matches_collector_without_building_url_list() {
+        let mut store = RouterStoreData::default();
+        store.settings.hosts_list_urls = vec!["  ".into()];
+        store.sections = vec![crate::store::RoutingSection {
+            enabled: true,
+            hosts_list_urls: vec!["https://section.invalid/list".into()],
+            hosts_list_disabled: vec![" https://section.invalid/list ".into()],
+            ..Default::default()
+        }];
+        assert!(!has_active_hosts_list_urls(&store));
+        assert!(collect_active_hosts_list_urls(&store).is_empty());
+
+        store.sections[0].hosts_list_disabled.clear();
+        assert!(has_active_hosts_list_urls(&store));
+        assert_eq!(
+            has_active_hosts_list_urls(&store),
+            !collect_active_hosts_list_urls(&store).is_empty()
+        );
+
+        store.sections[0].enabled = false;
+        store.settings.hosts_list_urls.push("https://global.invalid/list".into());
+        assert!(has_active_hosts_list_urls(&store));
+        assert_eq!(
+            has_active_hosts_list_urls(&store),
+            !collect_active_hosts_list_urls(&store).is_empty()
+        );
     }
 
     #[test]
@@ -4347,6 +4394,7 @@ example.com#%#//scriptlet('noop')
         let rt_dir = temp_rt_dir("active-config");
         let mut store = RouterStoreData::default();
         store.sections.clear();
+        store.settings.hosts_list_urls.clear();
         store.settings.static_hosts.clear();
         store.settings.block_doh = false;
         #[cfg(feature = "parental")]
@@ -4355,21 +4403,23 @@ example.com#%#//scriptlet('noop')
             store.schedules.clear();
         }
         let mut compiled_rules_cache = CompiledBlockRulesCache::default();
-        assert!(!has_active_adguard_or_hosts_config(&store, &[]));
+        assert!(!has_active_adguard_or_hosts_config(&store, false));
         assert!(!has_active_compiled_block_rules(
             &rt_dir,
             &mut compiled_rules_cache
         ));
 
-        let active_urls = vec!["https://example.invalid/hosts.txt".to_string()];
-        assert!(has_active_adguard_or_hosts_config(&store, &active_urls));
+        store.settings.hosts_list_urls.push("https://example.invalid/hosts.txt".into());
+        let has_urls = has_active_hosts_list_urls(&store);
+        assert!(has_active_adguard_or_hosts_config(&store, has_urls));
+        store.settings.hosts_list_urls.clear();
 
         store.settings.static_hosts.push("||ads.example^".into());
-        assert!(has_active_adguard_or_hosts_config(&store, &[]));
+        assert!(has_active_adguard_or_hosts_config(&store, false));
         store.settings.static_hosts.clear();
 
         store.settings.block_doh = true;
-        assert!(has_active_adguard_or_hosts_config(&store, &[]));
+        assert!(has_active_adguard_or_hosts_config(&store, false));
         store.settings.block_doh = false;
 
         for action in ["block", "reject"] {
@@ -4380,7 +4430,7 @@ example.com#%#//scriptlet('noop')
                 ..Default::default()
             }];
             assert!(
-                has_active_adguard_or_hosts_config(&store, &[]),
+                has_active_adguard_or_hosts_config(&store, false),
                 "active {action} section must keep DNS telemetry enabled"
             );
         }
@@ -4424,7 +4474,7 @@ example.com#%#//scriptlet('noop')
         let rt_dir = temp_rt_dir("flight-dns-adguard-stats");
         let mut store = RouterStoreData::default();
         store.settings.block_doh = true;
-        assert!(has_active_adguard_or_hosts_config(&store, &[]));
+        assert!(has_active_adguard_or_hosts_config(&store, has_active_hosts_list_urls(&store)));
 
         let now = 1_700_000_500_i64;
         let flight_json = json!({
