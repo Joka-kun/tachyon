@@ -3327,11 +3327,17 @@ async fn build_pure_rust_system_info(state: &Arc<AppState>) -> Value {
         obj.insert("byedpi_installed".to_string(), json!(0));
         obj.insert("wdtt_installed".to_string(), json!(0));
         obj.insert("olcrtc_installed".to_string(), json!(0));
+        let ram_unknown = sys.mem_avail_unknown || sys.mem_total_bytes == 0;
         obj.insert("ram_total_mb".to_string(), json!(sys.memory_total_mb));
         obj.insert(
             "ram_free_mb".to_string(),
-            json!(sys.memory_total_mb.saturating_sub(sys.memory_used_mb)),
+            if ram_unknown {
+                Value::Null
+            } else {
+                json!(sys.memory_total_mb.saturating_sub(sys.memory_used_mb))
+            },
         );
+        obj.insert("ram_available_unknown".to_string(), json!(ram_unknown));
         {
             // Read-lock only for the sync field fill; the whole store is never cloned.
             let d = state.data.read().await;
@@ -10051,15 +10057,17 @@ async fn execute_cli_store_projection_methods(
                 state.data.read().await.outbound_sources.len()
             };
             let healthy_srv = live.node_latency_summary.healthy_count;
-            let used_pct = (sys.memory_used_mb * 100)
-                .checked_div(sys.memory_total_mb)
-                .unwrap_or(0) as u32;
-            let pressure = if used_pct >= 90 {
-                "critical"
-            } else if used_pct >= 75 {
-                "elevated"
-            } else {
-                "normal"
+            let ram_unknown = sys.mem_avail_unknown || sys.mem_total_bytes == 0;
+            let used_pct = (!ram_unknown).then(|| {
+                (sys.memory_used_mb * 100)
+                    .checked_div(sys.memory_total_mb)
+                    .unwrap_or(0) as u32
+            });
+            let pressure = match used_pct {
+                Some(pct) if pct >= 90 => "critical",
+                Some(pct) if pct >= 75 => "elevated",
+                Some(_) => "normal",
+                None => "unknown",
             };
             let uptime_pretty = format_uptime_pretty(sys.host_uptime_secs);
             let avg_lat = live.node_latency_summary.average_ms;
@@ -10075,7 +10083,7 @@ async fn execute_cli_store_projection_methods(
                 score -= 15;
                 penalties.push("nft_inactive");
             }
-            if used_pct >= 90 {
+            if used_pct.is_some_and(|pct| pct >= 90) {
                 score -= 15;
                 penalties.push("high_memory_pressure");
             }
@@ -10100,6 +10108,7 @@ async fn execute_cli_store_projection_methods(
                     "config_rollbacks": config_rollbacks,
                     "memory_used_pct": used_pct,
                     "memory_pressure": pressure,
+                    "ram_available_unknown": ram_unknown,
                     "healthy_servers": healthy_srv,
                     "total_servers": total_srv,
                     "avg_latency_ms": avg_lat
@@ -10124,8 +10133,8 @@ async fn execute_cli_store_projection_methods(
                             })
                         });
                 let total_kb = sys.memory_total_mb * 1024;
-                let used_kb = sys.memory_used_mb * 1024;
-                let free_kb = total_kb.saturating_sub(used_kb);
+                let used_kb = (!ram_unknown).then_some(sys.memory_used_mb * 1024);
+                let free_kb = used_kb.map(|used| total_kb.saturating_sub(used));
                 let core_fds = sys_info::count_open_fds(live.core_pid);
                 let daemon_fds = sys_info::count_open_fds(None);
                 let (sys_fd_alloc, sys_fd_max) = std::fs::read_to_string("/proc/sys/fs/file-nr")
@@ -10218,6 +10227,7 @@ async fn execute_cli_store_projection_methods(
                             "used_kb": used_kb,
                             "used_pct": used_pct,
                             "pressure_level": pressure,
+                            "ram_available_unknown": ram_unknown,
                             "swap_total_kb": sys.zram_total_bytes / 1024,
                             "swap_free_kb": sys.zram_total_bytes.saturating_sub(sys.zram_used_bytes) / 1024,
                             "swap_used_kb": sys.zram_used_bytes / 1024,
@@ -11257,10 +11267,17 @@ async fn execute_cli_part_early(
                 sys.router_model, sys.openwrt_release
             ));
             report.push_str(&format!("Kernel: {} ({})\n", sys.os, sys.arch));
-            report.push_str(&format!(
-                "Memory: {} MB used / {} MB total\n",
-                sys.memory_used_mb, sys.memory_total_mb
-            ));
+            if sys.mem_avail_unknown || sys.mem_total_bytes == 0 {
+                report.push_str(&format!(
+                    "Memory: n/a / {} MB total\n",
+                    sys.memory_total_mb
+                ));
+            } else {
+                report.push_str(&format!(
+                    "Memory: {} MB used / {} MB total\n",
+                    sys.memory_used_mb, sys.memory_total_mb
+                ));
+            }
             report.push_str(&format!(
                 "Engine: tachyon-core {} (running: {})\n",
                 live.core_version, live.core_running

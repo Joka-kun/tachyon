@@ -1373,13 +1373,13 @@ pub async fn run_ai_doctor_v4_with_endpoint(
             "storage_fs": sys.storage_fs,
             "storage_mount": sys.storage_mount,
             "runtime_tmpfs_ok": sys.runtime_tmpfs_ok,
-            "mem_available_bytes": if sys.mem_avail_unknown {
+            "mem_available_bytes": if sys.mem_avail_unknown || sys.mem_total_bytes == 0 {
                 None::<u64>
             } else {
                 Some(sys.mem_total_bytes.saturating_sub(sys.mem_used_bytes))
             },
             "mem_total_bytes": sys.mem_total_bytes,
-            "mem_avail_unknown": sys.mem_avail_unknown
+            "mem_avail_unknown": sys.mem_avail_unknown || sys.mem_total_bytes == 0
         }
     })
 }

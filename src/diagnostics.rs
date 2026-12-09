@@ -3197,7 +3197,7 @@ fn assemble_doctor_report_with_platform_snapshot(
             "9. Память ОЗУ, FD и буферы"
         },
         if resources_bad { "warn" } else { "ok" },
-        if sys.mem_avail_unknown && sys.mem_total_bytes > 0 {
+        if sys.mem_avail_unknown || sys.mem_total_bytes == 0 {
             if en {
                 format!("RAM: n/a · {pressure} · FD {fd_open}/{fd_limit}")
             } else {
@@ -4570,13 +4570,13 @@ pub async fn run_ai_doctor_with_core(
         "rag_docs": rag_hits,
         "system": {
             "hostname": sys.router_model,
-            "mem_available_bytes": if sys.mem_avail_unknown {
+            "mem_available_bytes": if sys.mem_avail_unknown || sys.mem_total_bytes == 0 {
                 None::<u64>
             } else {
                 Some(sys.mem_total_bytes.saturating_sub(sys.mem_used_bytes))
             },
             "mem_total_bytes": sys.mem_total_bytes,
-            "mem_avail_unknown": sys.mem_avail_unknown
+            "mem_avail_unknown": sys.mem_avail_unknown || sys.mem_total_bytes == 0
         }
     })
 }

@@ -1140,7 +1140,11 @@ async fn render_main_menu(state: &Arc<AppState>) -> BotReply {
             sys.host_uptime_secs
         }),
         cpu,
-        sys.memory_used_mb,
+        if sys.mem_avail_unknown || sys.mem_total_bytes == 0 {
+            "n/a".to_string()
+        } else {
+            sys.memory_used_mb.to_string()
+        },
         sys.memory_total_mb,
         tr(ru, "Сессии", "Sessions"),
         active_connections,
@@ -1363,7 +1367,11 @@ async fn render_system_status(state: &Arc<AppState>, notice: Option<String>) -> 
         cpu,
         temp_str,
         escape_html(&sys.load_avg),
-        sys.memory_used_mb,
+        if sys.mem_avail_unknown || sys.mem_total_bytes == 0 {
+            "n/a".to_string()
+        } else {
+            sys.memory_used_mb.to_string()
+        },
         sys.memory_total_mb,
         zram_used_mb,
         zram_total_mb,
