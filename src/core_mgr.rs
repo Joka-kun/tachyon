@@ -2361,21 +2361,11 @@ impl CoreManager {
     }
 
     pub(crate) fn read_total_ram_kb() -> Option<u64> {
-        let content = std::fs::read_to_string("/proc/meminfo").ok()?;
-        for line in content.lines() {
-            if let Some(rest) = line.strip_prefix("MemTotal:") {
-                let kb = rest.split_whitespace().next()?.parse::<u64>().ok()?;
-                if kb > 0 {
-                    return Some(kb);
-                }
-            }
-        }
-        None
+        crate::sys_info::read_total_ram_kb()
     }
 
     pub(crate) fn use_low_ram_lists() -> bool {
-        cfg!(target_os = "linux")
-            && Self::read_total_ram_kb().is_some_and(|kb| kb > 0 && kb < 256 * 1024)
+        cfg!(target_os = "linux") && crate::sys_info::is_low_ram_device()
     }
 
     /// Resolve effective `TACHYON_MEMLIMIT_MB` (MiB): explicit setting wins; otherwise auto-cap routers (< 640 MiB).

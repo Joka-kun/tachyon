@@ -16,6 +16,8 @@ use crate::platform_keenetic::{self, KeeneticHostEntry, KeeneticVersionInfo};
 type KeeneticVersionCacheEntry = (Instant, Option<KeeneticVersionInfo>);
 
 static DAEMON_START_INSTANT: OnceLock<Instant> = OnceLock::new();
+#[cfg(target_os = "linux")]
+static TOTAL_RAM_KB_CACHE: OnceLock<u64> = OnceLock::new();
 static KEENETIC_VERSION_CACHE: OnceLock<Mutex<Option<KeeneticVersionCacheEntry>>> = OnceLock::new();
 static KEENETIC_VERSION_INFLIGHT: AtomicBool = AtomicBool::new(false);
 static KEENETIC_HOTSPOT_CACHE: OnceLock<Mutex<(Option<Instant>, Vec<KeeneticHostEntry>)>> =
@@ -36,6 +38,38 @@ pub fn daemon_uptime_secs() -> u64 {
         .as_secs()
         .max(1)
 }
+
+/// Read physical RAM once per process; cache only successful reads so transient procfs failures can retry.
+pub(crate) fn read_total_ram_kb() -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(total_kb) = TOTAL_RAM_KB_CACHE.get() {
+            return Some(*total_kb);
+        }
+
+        let meminfo = std::fs::read_to_string("/proc/meminfo").ok()?;
+        let total_kb = parse_proc_meminfo_bytes(&meminfo).0 / 1024;
+        if total_kb == 0 {
+            return None;
+        }
+
+        let _ = TOTAL_RAM_KB_CACHE.set(total_kb);
+        Some(*TOTAL_RAM_KB_CACHE.get().unwrap_or(&total_kb))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
+fn is_low_ram_total_kb(total_kb: Option<u64>) -> bool {
+    total_kb.is_some_and(|kb| kb > 0 && kb < 256 * 1024)
+}
+
+pub(crate) fn is_low_ram_device() -> bool {
+    is_low_ram_total_kb(read_total_ram_kb())
+}
+
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct DnsmasqStatus {
@@ -1691,4 +1725,13 @@ config interface 'lan'
         assert_eq!(total, 1000 * 1024);
         assert_eq!(available, None);
     }
+    #[test]
+    fn test_low_ram_total_kb_threshold_is_exclusive_and_unknown_is_not_low_ram() {
+        assert!(is_low_ram_total_kb(Some(1)));
+        assert!(is_low_ram_total_kb(Some(256 * 1024 - 1)));
+        assert!(!is_low_ram_total_kb(Some(256 * 1024)));
+        assert!(!is_low_ram_total_kb(Some(0)));
+        assert!(!is_low_ram_total_kb(None));
+    }
+
 }

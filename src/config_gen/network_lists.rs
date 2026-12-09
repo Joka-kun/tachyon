@@ -7,22 +7,7 @@ use serde_json::Value;
 pub(super) type IpOnlyRulesetCache = HashMap<String, bool>;
 
 pub(crate) fn is_low_ram_device() -> bool {
-    #[cfg(target_os = "linux")]
-    {
-        if let Ok(meminfo) = std::fs::read_to_string("/proc/meminfo") {
-            for line in meminfo.lines() {
-                if let Some(rest) = line.strip_prefix("MemTotal:") {
-                    let kb: u64 = rest
-                        .split_whitespace()
-                        .next()
-                        .and_then(|s| s.parse().ok())
-                        .unwrap_or(0);
-                    return kb > 0 && kb < 256 * 1024;
-                }
-            }
-        }
-    }
-    false
+    crate::sys_info::is_low_ram_device()
 }
 
 pub fn resolve_tachyon_list_canonical_name(raw: &str, low_ram: bool) -> String {
