@@ -543,13 +543,17 @@ export async function renderStabilityModal(): Promise<void> {
     );
 
     // Flaps & Resources Grid
-    const memoryUsedPct = mem?.used_pct ?? 0;
-    const memoryTotalStr = mem?.total_kb
-      ? prettyBytes(mem.total_kb * 1024)
-      : '—';
-    const memoryFreeStr = mem?.available_kb
-      ? prettyBytes(mem.available_kb * 1024)
-      : '—';
+    const memoryAvailableUnknown =
+      mem?.ram_available_unknown === true || mem?.used_pct == null;
+    const memoryUsedPct = memoryAvailableUnknown ? null : mem.used_pct;
+    const memoryUsedPctLabel =
+      memoryUsedPct == null ? '—' : `${memoryUsedPct}%`;
+    const memoryTotalStr =
+      mem?.total_kb != null ? prettyBytes(mem.total_kb * 1024) : '—';
+    const memoryFreeStr =
+      memoryAvailableUnknown || mem?.available_kb == null
+        ? '—'
+        : prettyBytes(mem.available_kb * 1024);
 
     const metricRowStyle =
       'display: flex; justify-content: space-between; align-items: center; font-size: 12px; padding: 3px 0;';
@@ -638,7 +642,7 @@ export async function renderStabilityModal(): Promise<void> {
               },
               [
                 E('span', {}, _('RAM usage:')),
-                E('b', {}, `${memoryUsedPct}% (${memoryTotalStr} total)`),
+                E('b', {}, `${memoryUsedPctLabel} (${memoryTotalStr} total)`),
               ],
             ),
             E(
@@ -649,7 +653,7 @@ export async function renderStabilityModal(): Promise<void> {
               },
               [
                 E('div', {
-                  style: `width: ${Math.min(100, Math.max(0, memoryUsedPct))}%; height: 100%; background: ${memoryUsedPct > 85 ? '#f85149' : memoryUsedPct > 65 ? '#d29922' : '#2ea043'};`,
+                  style: `width: ${memoryUsedPct == null ? 0 : Math.min(100, Math.max(0, memoryUsedPct))}%; height: 100%; background: ${memoryUsedPct == null ? 'rgba(128,128,128,0.35)' : memoryUsedPct > 85 ? '#f85149' : memoryUsedPct > 65 ? '#d29922' : '#2ea043'};`,
                 }),
               ],
             ),
