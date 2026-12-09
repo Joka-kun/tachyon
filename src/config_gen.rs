@@ -86,8 +86,7 @@ pub(crate) use self::amnezia::parse_amnezia_conf_outbounds_with_prefix;
 pub use self::amnezia::{compact_vpn_uri, diagnose_amnezia_vpn_uri};
 use self::amnezia::{
     extract_amnezia_vpn_nodes_inner, is_valid_non_zero_awg_hpk, normalize_awg_jmin_jmax,
-    normalize_awg_tag_chain, parse_awg_bool, parse_awg_h_value,
-    parse_awg_int_or_range,
+    normalize_awg_tag_chain, parse_awg_bool, parse_awg_h_value, parse_awg_int_or_range,
 };
 pub(crate) use self::fptn::parse_fptn_token_nodes;
 #[cfg(all(test, feature = "light"))]
@@ -848,7 +847,7 @@ fn build_source_outbounds_inner(
         }
         "amnezia_config" => {
             out.extend(amnezia::build_amnezia_config_outbounds(src));
-        },
+        }
         "warp" => {
             let tag = format!("warp-{}", src.id);
             let server = if src.warp_server.trim().is_empty() {
