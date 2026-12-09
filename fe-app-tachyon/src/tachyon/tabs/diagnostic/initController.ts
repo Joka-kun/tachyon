@@ -1954,27 +1954,41 @@ function renderDiagnosticSystemInfoWidget() {
     const memoryAvailableUnknown =
       diagnosticsSystemInfo.ram_available_unknown === true ||
       diagnosticsSystemInfo.mem_avail_unknown === true ||
-      (diagnosticsSystemInfo.ram_free_mb === null &&
-        diagnosticsSystemInfo.ram_free_mb !== undefined);
-    const freeMb = memoryAvailableUnknown
-      ? null
-      : diagnosticsSystemInfo.mem_free_mb ??
-        diagnosticsSystemInfo.ram_free_mb ??
-        (typeof diagnosticsSystemInfo.mem_used_mb === 'number'
-          ? totalMb - diagnosticsSystemInfo.mem_used_mb
-          : null);
-    const usedMb = memoryAvailableUnknown
-      ? null
-      : diagnosticsSystemInfo.mem_used_mb ??
-        (freeMb == null ? null : totalMb - freeMb);
-    const pct =
-      memoryAvailableUnknown || usedMb == null
-        ? null
-        : diagnosticsSystemInfo.mem_used_pct ??
+      diagnosticsSystemInfo.ram_free_mb === null;
+    let freeMb: number | null = null;
+    let usedMb: number | null = null;
+    let pct: number | null = null;
+
+    if (!memoryAvailableUnknown) {
+      if (typeof diagnosticsSystemInfo.mem_free_mb === 'number') {
+        freeMb = diagnosticsSystemInfo.mem_free_mb;
+      } else if (typeof diagnosticsSystemInfo.ram_free_mb === 'number') {
+        freeMb = diagnosticsSystemInfo.ram_free_mb;
+      } else if (typeof diagnosticsSystemInfo.mem_used_mb === 'number') {
+        freeMb = totalMb - diagnosticsSystemInfo.mem_used_mb;
+      }
+
+      if (typeof diagnosticsSystemInfo.mem_used_mb === 'number') {
+        usedMb = diagnosticsSystemInfo.mem_used_mb;
+      } else if (freeMb != null) {
+        usedMb = totalMb - freeMb;
+      }
+
+      if (usedMb != null) {
+        pct =
+          diagnosticsSystemInfo.mem_used_pct ??
           Math.round((usedMb * 100) / totalMb);
-    const usedLabel =
-      usedMb == null ? `n/a / ${totalMb} MB` : `${usedMb} / ${totalMb} MB`;
-    const freeLabel = freeMb == null ? 'n/a' : `${freeMb} MB`;
+      }
+    }
+
+    let usedLabel = `n/a / ${totalMb} MB`;
+    if (usedMb != null) {
+      usedLabel = `${usedMb} / ${totalMb} MB`;
+    }
+    let freeLabel = 'n/a';
+    if (freeMb != null) {
+      freeLabel = `${freeMb} MB`;
+    }
 
     items.push({
       key: tr('Память (RAM)', 'Memory (RAM)'),
@@ -1996,7 +2010,6 @@ function renderDiagnosticSystemInfoWidget() {
       subvalue: `${tr('Доступно', 'Avail')}: ${freeLabel}`,
     });
   }
-
   if (
     diagnosticsSystemInfo.load_avg ||
     diagnosticsSystemInfo.uptime_seconds ||
