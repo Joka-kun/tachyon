@@ -2373,6 +2373,11 @@ impl CoreManager {
         None
     }
 
+    pub(crate) fn use_low_ram_lists() -> bool {
+        cfg!(target_os = "linux")
+            && Self::read_total_ram_kb().is_some_and(|kb| kb > 0 && kb < 256 * 1024)
+    }
+
     /// Resolve effective `TACHYON_MEMLIMIT_MB` (MiB): explicit setting wins; otherwise auto-cap routers (< 640 MiB).
     pub(crate) fn effective_core_memory_limit_mb(
         configured_mb: u32,
@@ -2390,8 +2395,12 @@ impl CoreManager {
 
     fn configure_core_spawn_command(cmd: &mut Command, daemon_mode: bool, memory_limit_mb: u32) {
         cmd.stdin(Stdio::null());
-        let effective_limit_mb =
-            Self::effective_core_memory_limit_mb(memory_limit_mb, Self::read_total_ram_kb());
+        let total_ram_kb = if memory_limit_mb == 0 {
+            Self::read_total_ram_kb()
+        } else {
+            None
+        };
+        let effective_limit_mb = Self::effective_core_memory_limit_mb(memory_limit_mb, total_ram_kb);
         if effective_limit_mb > 0 {
             cmd.env("TACHYON_MEMLIMIT_MB", effective_limit_mb.to_string());
         }
@@ -7431,6 +7440,7 @@ impl CoreManager {
                 json!({ "ok": true, "component": component, "action": action, "updated_subscriptions": cnt, "message": format!("Обновлено подписок: {cnt}") })
             }
             ("lists" | "rulesets", _) => {
+                let low_ram = Self::use_low_ram_lists();
                 let (
                     rulesets_dir,
                     github_mirror,
@@ -7438,30 +7448,11 @@ impl CoreManager {
                     subnet_services,
                     remote_plain_urls,
                     proxy_opt,
-                    low_ram,
                 ) = {
                     let d = self.state.data.read().await;
                     let (names, subnets) = crate::updater::collect_community_sync_targets(&d);
                     let plain_urls = crate::updater::collect_remote_plain_list_urls(&d);
                     let px = Self::resolve_lists_download_proxy_url(&self.state, &d);
-                    let low_ram = {
-                        #[cfg(target_os = "linux")]
-                        {
-                            std::fs::read_to_string("/proc/meminfo")
-                                .ok()
-                                .and_then(|raw| {
-                                    raw.lines()
-                                        .find_map(|l| l.strip_prefix("MemTotal:"))
-                                        .and_then(|rest| rest.split_whitespace().next())
-                                        .and_then(|tok| tok.parse::<u64>().ok())
-                                })
-                                .is_some_and(|kb| kb > 0 && kb < 256 * 1024)
-                        }
-                        #[cfg(not(target_os = "linux"))]
-                        {
-                            false
-                        }
-                    };
                     (
                         crate::updater::effective_rulesets_dir(&d.settings),
                         d.settings.github_mirror.clone(),
@@ -7469,7 +7460,6 @@ impl CoreManager {
                         subnets,
                         plain_urls,
                         px,
-                        low_ram,
                     )
                 };
                 let mut any_changed = false;

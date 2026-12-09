@@ -5321,24 +5321,7 @@ pub(crate) async fn sync_missing_remote_plain_lists(
 }
 
 async fn perform_list_update(core: &Arc<CoreManager>) -> Value {
-    let low_ram = {
-        #[cfg(target_os = "linux")]
-        {
-            std::fs::read_to_string("/proc/meminfo")
-                .ok()
-                .and_then(|raw| {
-                    raw.lines()
-                        .find_map(|l| l.strip_prefix("MemTotal:"))
-                        .and_then(|rest| rest.split_whitespace().next())
-                        .and_then(|tok| tok.parse::<u64>().ok())
-                })
-                .is_some_and(|kb| kb > 0 && kb < 256 * 1024)
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            false
-        }
-    };
+    let low_ram = CoreManager::use_low_ram_lists();
     let (rulesets_dir, github_mirror, list_names, subnet_services, remote_plain_urls, proxy_opt) = {
         let d = core.state.data.read().await;
         let (names, subnets) = collect_community_sync_targets(&d);

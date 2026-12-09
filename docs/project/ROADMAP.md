@@ -367,3 +367,11 @@ Last updated: 2026-12-09
 - Add a mixed-mode regression covering interleaved accepted and rejected candidates with a reused exclusion regex. Exact-source CI for this change and hardware benchmarks remain pending.
 - Tree audit at 131622a8: 660 blobs, 29,141,041 bytes; no empty blobs, identical blob duplicates or obvious backup/cache paths. No deletion justified by this audit.
 - No new dependencies, files, branches, Core changes or router deployment. Performance gains are not measured; benchmark target resolution and server filtering with identical fixtures and hardware before claiming percentages.
+
+## Shared low-RAM list selection — 2026-12-09
+
+- [x] Reuse the existing total-RAM reader for manual and scheduled list refresh via one `CoreManager::use_low_ram_lists` helper. Preserve the Linux-only threshold (positive physical RAM below 256 MiB) and normal-list behavior if memory information is unavailable.
+- [x] Move manual refresh's procfs read before the Store read lock, and avoid reading procfs when a nonzero Core memory limit is already configured. This removes one unnecessary file read on that spawn path and removes duplicated parsing code; no data-plane throughput gain is claimed.
+- [x] Re-audit the previous exact tree `131622a8`: 660 tracked blobs, 29,141,041 bytes, zero empty files or duplicate blob groups and no suspicious temporary/backup/build paths. No safe deletion candidate identified by this inventory; no files or dependencies added or deleted.
+- [ ] Qualify the new source in CI and measure on the same target hardware before reporting CPU/RSS/latency/throughput improvements. The legacy MemAvailable telemetry fix remains separate because unknown availability must be handled across consumers.
+- [ ] MCP Lab lists only its capacity-test and mcp-lab workspaces; VPN is not registered, and the exposed interface does not provide workspace registration or shell execution. No router or mini-PC runtime changes were performed.
