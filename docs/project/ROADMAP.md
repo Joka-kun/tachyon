@@ -2,6 +2,13 @@
 
 Last updated: 2026-12-09
 
+## 2026-12-09 — CPU telemetry consolidation
+
+- [x] Source commit [1c7a1600](https://github.com/Joka-kun/tachyon/commit/1c7a1600c273726bed0fefb12cfe10e5890056b8) consolidates the aggregate /proc/stat parsers in existing `src/sys_info.rs` into one allocation-free pass and removes an extra owned PID-name string in the dnsmasq scan. Regression assertions cover optional iowait, malformed tokens and minimum counter count. No files or dependencies added or removed.
+- [x] Prior exact-source [CI #3013](https://github.com/Joka-kun/tachyon/actions/runs/48159242958) for `32f22c90` completed successfully (verified 2026-12-09); this does not qualify subsequent commits.
+- [ ] New exact-source [CI](https://github.com/Joka-kun/tachyon/actions/runs/48284308479) for `1c7a1600` was pending at inspection. No local Rust toolchain or registered VPN workspace was available in this session; no runtime benchmark or deployment was performed. Performance benefit is structural, not a measured percentage.
+- Continue on `product` only. Preserve original Tachyon Core, Full/Light behavior and historical refs. No new PRs or branches; delete files only with reference evidence.
+
 ## Current baseline
 
 - 2026-12-09 checkpoint: code HEAD `f55d5954` removes temporary heap-backed token vectors in host load-average, DHCP lease and ARP parsing through a single borrowed fixed-prefix helper in `src/sys_info.rs`. Added regression coverage for all three field widths, extra fields, incomplete rows and whitespace. No new files, dependencies or changes to Tachyon Core. The reduction is structural; runtime CPU/RSS gains are not measured. Exact-source CI [#3015](https://github.com/Joka-kun/tachyon/actions/runs/48284247393): in_progress. Local Rust toolchain and registered VPN workspace are unavailable in this session. Previous exact-source CI [#3013](https://github.com/Joka-kun/tachyon/actions/runs/48159242958) and [subsequent CI](https://github.com/Joka-kun/tachyon/actions/runs/48160453712) both completed successfully; these results supersede the historical pending status below, but do not qualify the new source. Tree audit at `f55d5954`: 660 tracked blobs, 29,141,991 bytes, zero empty blobs, duplicate SHA groups or suspicious temporary/backup names. No safe deletion candidate established. Upstream PR #751 could not be retrieved through the connector (404); available-RAM policy is unchanged. Continue in `product` only.
