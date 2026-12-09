@@ -150,14 +150,27 @@ pub(crate) struct NftCompileOpts {
 }
 
 pub(crate) fn effective_disable_quic_global(store: &RouterStoreData) -> bool {
-    let mode = store.settings.disable_quic_mode.trim().to_ascii_lowercase();
-    mode == "all" || (store.settings.disable_quic && (mode.is_empty() || mode == "off"))
+    let mode = store.settings.disable_quic_mode.trim();
+    mode.eq_ignore_ascii_case("all")
+        || (store.settings.disable_quic
+            && (mode.is_empty() || mode.eq_ignore_ascii_case("off")))
 }
 
 pub(crate) fn effective_disable_quic_tunneled(store: &RouterStoreData) -> bool {
-    let mode = store.settings.disable_quic_mode.trim().to_ascii_lowercase();
-    matches!(mode.as_str(), "tunneled" | "proxied")
+    let mode = store.settings.disable_quic_mode.trim();
+    (mode.eq_ignore_ascii_case("tunneled") || mode.eq_ignore_ascii_case("proxied"))
         || (store.settings.disable_quic && !effective_disable_quic_global(store))
+}
+
+const SELECTIVE_TPROXY_SKIP_KINDS: &[&str] =
+    &["direct", "bypass", "hosts", "block", "reject", "dns"];
+const SELECTIVE_TPROXY_MATCH_ALL_EXEMPT_KINDS: &[&str] = &["direct", "bypass", "hosts"];
+
+fn matches_any_ascii_case_insensitive(value: &str, candidates: &[&str]) -> bool {
+    let value = value.trim();
+    candidates
+        .iter()
+        .any(|candidate| value.eq_ignore_ascii_case(*candidate))
 }
 
 /// True when a subnet ruleset can be represented by the kernel CIDR collector.
@@ -191,15 +204,12 @@ fn selective_tproxy_has_unmaterialized_targets(store: &RouterStoreData) -> bool 
     let mut stack_conds: Vec<&str> = Vec::new();
 
     for sec in store.sections.iter().filter(|sec| sec.enabled) {
-        let action = sec.action.trim().to_ascii_lowercase();
-        let connection_type = sec.connection_type.trim().to_ascii_lowercase();
-        if matches!(
-            action.as_str(),
-            "direct" | "bypass" | "hosts" | "block" | "reject" | "dns"
-        ) || matches!(
-            connection_type.as_str(),
-            "direct" | "bypass" | "hosts" | "block" | "reject" | "dns"
-        ) {
+        if matches_any_ascii_case_insensitive(&sec.action, SELECTIVE_TPROXY_SKIP_KINDS)
+            || matches_any_ascii_case_insensitive(
+                &sec.connection_type,
+                SELECTIVE_TPROXY_SKIP_KINDS,
+            )
+        {
             continue;
         }
 
@@ -261,13 +271,13 @@ fn selective_tproxy_requested(store: &RouterStoreData) -> bool {
     !store.sections.iter().any(|sec| {
         sec.enabled
             && sec.match_all
-            && !matches!(
-                sec.action.trim().to_ascii_lowercase().as_str(),
-                "direct" | "bypass" | "hosts"
+            && !matches_any_ascii_case_insensitive(
+                &sec.action,
+                SELECTIVE_TPROXY_MATCH_ALL_EXEMPT_KINDS,
             )
-            && !matches!(
-                sec.connection_type.trim().to_ascii_lowercase().as_str(),
-                "direct" | "bypass" | "hosts"
+            && !matches_any_ascii_case_insensitive(
+                &sec.connection_type,
+                SELECTIVE_TPROXY_MATCH_ALL_EXEMPT_KINDS,
             )
     }) && !selective_tproxy_has_unmaterialized_targets(store)
 }
@@ -805,15 +815,12 @@ pub(crate) fn collect_selective_tproxy_targets_with_ipv6(
     let mut seen_conds: std::collections::HashSet<&str> = std::collections::HashSet::new();
 
     for sec in store.sections.iter().filter(|s| s.enabled) {
-        let act = sec.action.trim().to_ascii_lowercase();
-        let ctype = sec.connection_type.trim().to_ascii_lowercase();
-        if matches!(
-            act.as_str(),
-            "direct" | "bypass" | "hosts" | "block" | "reject" | "dns"
-        ) || matches!(
-            ctype.as_str(),
-            "direct" | "bypass" | "hosts" | "block" | "reject" | "dns"
-        ) {
+        if matches_any_ascii_case_insensitive(&sec.action, SELECTIVE_TPROXY_SKIP_KINDS)
+            || matches_any_ascii_case_insensitive(
+                &sec.connection_type,
+                SELECTIVE_TPROXY_SKIP_KINDS,
+            )
+        {
             continue;
         }
         if !sec.asn_list.is_empty() || !sec.geoip_codes.is_empty() {
@@ -907,16 +914,19 @@ pub(crate) fn collect_selective_tproxy_targets_with_ipv6(
             out.complete = false;
         }
         let cond_ports = normalize_nft_port_tokens(&cond.ports);
-        let cond_l4 = match cond.l4_proto.trim().to_ascii_lowercase().as_str() {
-            "tcp" => "tcp".to_string(),
-            "udp" => "udp".to_string(),
-            _ => String::new(),
+        let cond_l4 = cond.l4_proto.trim();
+        let cond_l4 = if cond_l4.eq_ignore_ascii_case("tcp") {
+            "tcp"
+        } else if cond_l4.eq_ignore_ascii_case("udp") {
+            "udp"
+        } else {
+            ""
         };
         let is_port_or_proto_scoped = !cond_ports.is_empty() || !cond_l4.is_empty();
 
         if is_port_or_proto_scoped {
             let mut rule = SelectiveScopedRule {
-                l4_proto: cond_l4,
+                l4_proto: cond_l4.to_string(),
                 ports: cond_ports,
                 ..Default::default()
             };
@@ -7145,7 +7155,11 @@ fn build_firewall_sync_commands(store: &RouterStoreData, uci_show: &str) -> Vec<
                 continue;
             }
             let proto_key = eff_proto.trim().to_ascii_lowercase();
-            if !seen_listeners.insert((eff_port, proto_key.clone())) {
+            let is_udp_only = matches!(
+                proto_key.as_str(),
+                "awg" | "wireguard" | "wg" | "hysteria2" | "hysteria" | "tuic" | "masque" | "wdtt"
+            ) || (proto_key == "trusttunnel" && srv.trusttunnel_quic);
+            if !seen_listeners.insert((eff_port, proto_key)) {
                 continue;
             }
             let sec_name = match array_index {
@@ -7156,28 +7170,20 @@ fn build_firewall_sync_commands(store: &RouterStoreData, uci_show: &str) -> Vec<
                 ),
                 None => format!("tachyon_srv_{}", sanitize_firewall_section_id(&srv.id)),
             };
-            let proto = if matches!(
-                proto_key.as_str(),
-                "awg" | "wireguard" | "wg" | "hysteria2" | "hysteria" | "tuic" | "masque" | "wdtt"
-            ) || (proto_key == "trusttunnel" && srv.trusttunnel_quic)
-            {
-                "udp"
-            } else {
-                "tcp udp"
-            }
-            .to_string();
+            let proto = if is_udp_only { "udp" } else { "tcp udp" }.to_string();
 
             let range_clean = srv.listen_port_range.trim();
+            let listen_port = eff_port.to_string();
             let mut port_spec = if !is_json_inbound
                 && !range_clean.is_empty()
-                && range_clean != eff_port.to_string()
+                && range_clean != listen_port.as_str()
                 && range_clean
                     .chars()
                     .all(|c| c.is_ascii_digit() || matches!(c, '-' | ' '))
             {
-                format!("{eff_port} {range_clean}")
+                format!("{listen_port} {range_clean}")
             } else {
-                eff_port.to_string()
+                listen_port
             };
             if !is_json_inbound
                 && srv.protocol == "wdtt"
@@ -7198,11 +7204,13 @@ fn build_firewall_sync_commands(store: &RouterStoreData, uci_show: &str) -> Vec<
         }
     }
 
-    let mut desired_keys: Vec<String> = desired_rules.keys().cloned().collect();
-    desired_keys.sort();
+    let mut desired_keys: Vec<&str> = desired_rules.keys().map(String::as_str).collect();
+    desired_keys.sort_unstable();
     for sec_name in desired_keys {
-        let (disp_name, port_spec, proto) = &desired_rules[&sec_name];
-        let matches = existing.get(&sec_name).is_some_and(|(sec_type, opts)| {
+        let (disp_name, port_spec, proto) = desired_rules
+            .get(sec_name)
+            .expect("desired firewall rule key came from map");
+        let matches = existing.get(sec_name).is_some_and(|(sec_type, opts)| {
             sec_type == "rule"
                 && opts.get("target").map(String::as_str) == Some("ACCEPT")
                 && opts.get("dest_port").map(String::as_str) == Some(port_spec.as_str())
@@ -7233,12 +7241,12 @@ fn build_firewall_sync_commands(store: &RouterStoreData, uci_show: &str) -> Vec<
         }
     }
 
-    let mut stale_keys: Vec<String> = existing
+    let mut stale_keys: Vec<&str> = existing
         .keys()
-        .filter(|k| k.starts_with("tachyon_srv_") && !desired_rules.contains_key(*k))
-        .cloned()
+        .filter(|k| k.starts_with("tachyon_srv_") && !desired_rules.contains_key(k.as_str()))
+        .map(String::as_str)
         .collect();
-    stale_keys.sort();
+    stale_keys.sort_unstable();
     for stale in stale_keys {
         cmds.push(vec!["delete".into(), format!("firewall.{stale}")]);
     }
@@ -9107,6 +9115,38 @@ fd001122334455660000000000000001 05 40 00 80   br-lan
 
     #[cfg(feature = "server-inbounds")]
     #[test]
+    fn firewall_sync_commands_keep_server_rules_sorted_by_section_name() {
+        let mut store = RouterStoreData::default();
+        for (id, port) in [("zeta", 8447), ("alpha", 8445), ("mu", 8446)] {
+            store.servers.push(crate::store::InboundServer {
+                id: id.into(),
+                enabled: true,
+                protocol: "vless".into(),
+                listen: "0.0.0.0".into(),
+                listen_port: port,
+                open_firewall_port: true,
+                ..Default::default()
+            });
+        }
+
+        let cmds = build_firewall_sync_commands(&store, "");
+        let rules: Vec<&str> = cmds
+            .iter()
+            .filter_map(|cmd| cmd.get(1).map(String::as_str))
+            .filter(|arg| arg.starts_with("firewall.tachyon_srv_") && arg.ends_with("=rule"))
+            .collect();
+        assert_eq!(
+            rules,
+            vec![
+                "firewall.tachyon_srv_alpha=rule",
+                "firewall.tachyon_srv_mu=rule",
+                "firewall.tachyon_srv_zeta=rule"
+            ]
+        );
+    }
+
+    #[cfg(feature = "server-inbounds")]
+    #[test]
     fn test_build_firewall_sync_commands_opens_enabled_ports_and_skips_unchanged() {
         let mut store = RouterStoreData::default();
         store.servers.push(crate::store::InboundServer {
@@ -10695,6 +10735,44 @@ dhcp.cfg01411c.tachyon_prev_server='1.1.1.1 8.8.8.8'
     }
 
     #[test]
+    fn selective_tproxy_route_kind_matching_is_trimmed_and_ascii_case_insensitive() {
+        for kind in ["DIRECT", " bypass ", "Hosts", "BLOCK", "Reject", "DNS"] {
+            assert!(matches_any_ascii_case_insensitive(
+                kind,
+                SELECTIVE_TPROXY_SKIP_KINDS
+            ));
+        }
+        for kind in ["DIRECT", " bypass ", "Hosts"] {
+            assert!(matches_any_ascii_case_insensitive(
+                kind,
+                SELECTIVE_TPROXY_MATCH_ALL_EXEMPT_KINDS
+            ));
+        }
+        assert!(!matches_any_ascii_case_insensitive(
+            "BLOCK",
+            SELECTIVE_TPROXY_MATCH_ALL_EXEMPT_KINDS
+        ));
+        assert!(!matches_any_ascii_case_insensitive(
+            "directly",
+            SELECTIVE_TPROXY_SKIP_KINDS
+        ));
+    }
+
+    #[test]
+    fn disable_quic_mode_checks_are_trimmed_and_ascii_case_insensitive() {
+        let mut store = RouterStoreData::default();
+        store.settings.disable_quic_mode = " ALL ".into();
+        assert!(effective_disable_quic_global(&store));
+
+        store.settings.disable_quic_mode = " PROXIED ".into();
+        assert!(effective_disable_quic_tunneled(&store));
+
+        store.settings.disable_quic_mode = " off ".into();
+        store.settings.disable_quic = true;
+        assert!(effective_disable_quic_global(&store));
+    }
+
+    #[test]
     fn test_selective_tproxy_ports_only_and_client_scoped_udp_rules() {
         let mut store = RouterStoreData::default();
         store.settings.proxy_mode = "tproxy".to_string();
@@ -10706,7 +10784,7 @@ dhcp.cfg01411c.tachyon_prev_server='1.1.1.1 8.8.8.8'
                 id: "cond_game".to_string(),
                 enabled: true,
                 client_ips: vec!["192.168.1.5".to_string()],
-                l4_proto: "udp".to_string(),
+                l4_proto: " UDP ".to_string(),
                 ports: vec!["3074".to_string(), "27015:27030".to_string()],
                 ..Default::default()
             },
