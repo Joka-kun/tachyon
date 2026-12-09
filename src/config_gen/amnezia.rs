@@ -1775,25 +1775,23 @@ pub(super) fn build_amnezia_config_outbounds(src: &OutboundSource) -> Vec<(Strin
                     .trim();
                 if !server.is_empty() && !private_key.is_empty() {
                     let endpoint = (server, port);
-                    let duplicate = wireguard_by_endpoint
-                        .get(&endpoint)
-                        .is_some_and(|indices| {
-                            indices.iter().any(|&index| {
-                                let existing = &out[index].1;
-                                existing
-                                    .get("private_key")
+                    let duplicate = wireguard_by_endpoint.get(&endpoint).is_some_and(|indices| {
+                        indices.iter().any(|&index| {
+                            let existing = &out[index].1;
+                            existing
+                                .get("private_key")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .trim()
+                                == private_key
+                                && existing
+                                    .get("peer_public_key")
                                     .and_then(Value::as_str)
                                     .unwrap_or("")
                                     .trim()
-                                    == private_key
-                                    && existing
-                                        .get("peer_public_key")
-                                        .and_then(Value::as_str)
-                                        .unwrap_or("")
-                                        .trim()
-                                        == peer_public_key
-                            })
-                        });
+                                    == peer_public_key
+                        })
+                    });
                     if duplicate {
                         continue;
                     }
