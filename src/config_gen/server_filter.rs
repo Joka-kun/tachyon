@@ -1591,24 +1591,18 @@ pub(super) fn apply_server_filter_spec<O: std::borrow::Borrow<Value>>(
                     ob_meta,
                     &mut inc_criteria,
                 );
-            let is_excluded = evaluate_exclude
-                && candidate_matches_criteria(
-                    tag,
-                    display_name,
-                    &country_code,
-                    tag_srcs,
-                    &mut name_match,
-                    ob_meta,
-                    &mut exc_criteria,
-                );
-
-            if include_mode {
-                is_included
-            } else if exclude_mode {
-                !is_excluded
-            } else {
-                is_included && !is_excluded
-            }
+            // Rejected candidates cannot be restored by exclusion rules.
+            is_included
+                && (!evaluate_exclude
+                    || !candidate_matches_criteria(
+                        tag,
+                        display_name,
+                        &country_code,
+                        tag_srcs,
+                        &mut name_match,
+                        ob_meta,
+                        &mut exc_criteria,
+                    ))
         })
         .cloned()
         .collect()
@@ -1813,6 +1807,31 @@ mod server_filter_evaluation_tests {
                 &["EU good", "US node", "EU bad node"]
             ),
             vec!["EU good".to_string()]
+        );
+    }
+
+    #[test]
+    fn mixed_mode_applies_exclusion_regex_after_include_filter() {
+        let spec = ServerFilterSpec {
+            filter_mode: "mixed".to_string(),
+            include_prefixes: vec!["EU".to_string()],
+            exclude_regex: vec!["blocked".to_string()],
+            ..ServerFilterSpec::default()
+        };
+        let tags = vec![
+            "US blocked".to_string(),
+            "EU good".to_string(),
+            "EU blocked".to_string(),
+            "US good".to_string(),
+            "EU backup".to_string(),
+        ];
+        let sources: Vec<OutboundSource> = Vec::new();
+        let source_tag_map: HashMap<String, Vec<String>> = HashMap::new();
+        let outbounds: Vec<Value> = Vec::new();
+
+        assert_eq!(
+            apply_server_filter_spec(&tags, &spec, &sources, &source_tag_map, &outbounds),
+            vec!["EU good".to_string(), "EU backup".to_string()]
         );
     }
 

@@ -352,3 +352,11 @@ Last updated: 2026-12-09
 
 - Confirmed the corrected concurrency behavior: #3013 remains active while #3014 (run `48160453712`) waits in `pending`.
 - This verifies that a newer product push no longer cancels the active qualification. Only pull-request runs are configured as cancellable.
+
+## Server filter short-circuit and qualification — 2026-12-09
+
+- CI #3013 (32f22c90) and #3014 (1eab7765) completed successfully; these runs do not qualify subsequent source changes.
+- Simplify final server-filter evaluation to inclusion AND NOT exclusion, with lazy evaluation: candidates rejected by inclusion skip exclusion regex/name/parameter matching. Include-only, exclude-only and mixed semantics and output order remain unchanged.
+- Add a mixed-mode regression covering interleaved accepted and rejected candidates with a reused exclusion regex. Exact-source CI for this change and hardware benchmarks remain pending.
+- Tree audit at 131622a8: 660 blobs, 29,141,041 bytes; no empty blobs, identical blob duplicates or obvious backup/cache paths. No deletion justified by this audit.
+- No new dependencies, files, branches, Core changes or router deployment. Performance gains are not measured; benchmark target resolution and server filtering with identical fixtures and hardware before claiming percentages.

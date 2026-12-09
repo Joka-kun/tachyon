@@ -777,3 +777,11 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 ## Product-run queue verification — 2026-12-08
 
 - Confirmed by GitHub run state: #3013 remains `in_progress`; #3014 (run `48160453712`) is `pending`. The product-branch concurrency correction behaves as intended.
+
+## Server filter short-circuit and qualification — 2026-12-09
+
+- CI #3013 (32f22c90) and #3014 (1eab7765) completed successfully; these runs do not qualify subsequent source changes.
+- Simplify final server-filter evaluation to inclusion AND NOT exclusion, with lazy evaluation: candidates rejected by inclusion skip exclusion regex/name/parameter matching. Include-only, exclude-only and mixed semantics and output order remain unchanged.
+- Add a mixed-mode regression covering interleaved accepted and rejected candidates with a reused exclusion regex. Exact-source CI for this change and hardware benchmarks remain pending.
+- Tree audit at 131622a8: 660 blobs, 29,141,041 bytes; no empty blobs, identical blob duplicates or obvious backup/cache paths. No deletion justified by this audit.
+- No new dependencies, files, branches, Core changes or router deployment. Performance gains are not measured; benchmark target resolution and server filtering with identical fixtures and hardware before claiming percentages.
