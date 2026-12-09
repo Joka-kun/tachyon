@@ -853,7 +853,7 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 
 - `sys_info::read_total_ram_kb` reads `/proc/meminfo` once and caches only a valid positive `MemTotal` in a process-wide `OnceLock`; failed reads are not cached so transient procfs failures can retry.
 - `network_lists::is_low_ram_device` and `CoreManager::read_total_ram_kb/use_low_ram_lists` delegate to this helper. The strict `< 256 MiB` threshold and Core memory-limit policy are unchanged. Unit tests cover the threshold boundary and unknown/zero values.
-- Exact-source runs #3042–#3046 were superseded/cancelled while the product branch advanced. CI #3041 for `f505478f` is still completing ARMv6/ARMv7 packaging; CI #3047 for the current source `9fee513c` is pending. No hardware benchmark or router deployment has been performed.
+- Exact-source runs #3042–#3047 were superseded/cancelled while the product branch advanced. CI #3041 for `f505478f` is in_progress at ARMv6/ARMv7 packaging; CI #3048 for the current code source `9fee513c` (documentation-only HEAD `eedbd3a4`) is pending. No hardware benchmark or router deployment has been performed.
 
 
 ## 2026-12-09 — AdGuard worker activation and DNS reject telemetry
