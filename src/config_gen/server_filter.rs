@@ -900,7 +900,8 @@ struct FilterCriteria<'a> {
     protocols: &'a [String],
     transports: &'a [String],
     securities: &'a [String],
-    ports: &'a [String],
+    ports: &'a [PortFilter],
+    ports_configured: bool,
 }
 
 pub(super) fn push_unique_trimmed(target: &mut Vec<String>, items: &[String]) {
@@ -1077,20 +1078,42 @@ impl ServerFilterSpec {
     }
 }
 
-fn port_matches_filter_condition(port: u16, cond: &str) -> bool {
-    if port == 0 {
-        return false;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PortFilter {
+    start: u16,
+    end: u16,
+}
+
+impl PortFilter {
+    fn matches(self, port: u16) -> bool {
+        port > 0 && (self.start..=self.end).contains(&port)
     }
+}
+
+fn parse_port_filter_condition(cond: &str) -> Option<PortFilter> {
     let clean = cond.trim();
     if clean.is_empty() {
-        return false;
+        return None;
     }
-    if let Some((lo_s, hi_s)) = clean.split_once(['-', ':'])
-        && let (Ok(lo), Ok(hi)) = (lo_s.trim().parse::<u16>(), hi_s.trim().parse::<u16>())
-    {
-        return (lo..=hi).contains(&port);
+    if let Some((lo_s, hi_s)) = clean.split_once(['-', ':']) {
+        let (Ok(start), Ok(end)) = (lo_s.trim().parse::<u16>(), hi_s.trim().parse::<u16>())
+        else {
+            return None;
+        };
+        return Some(PortFilter { start, end });
     }
-    clean.parse::<u16>().is_ok_and(|exact| exact == port)
+    let port = clean.parse::<u16>().ok()?;
+    Some(PortFilter {
+        start: port,
+        end: port,
+    })
+}
+
+fn compile_port_filters(filters: &[String]) -> Vec<PortFilter> {
+    filters
+        .iter()
+        .filter_map(|filter| parse_port_filter_condition(filter))
+        .collect()
 }
 
 fn build_outbound_filter_meta_map<'a, O: std::borrow::Borrow<Value>>(
@@ -1405,11 +1428,11 @@ fn candidate_matches_criteria(
             !val.is_empty() && selected.iter().any(|s| s.eq_ignore_ascii_case(val))
         }
     };
-    let port_matches = |p: u16, selected: &[String]| -> bool {
-        if selected.is_empty() {
+    let port_matches = |p: u16| -> bool {
+        if !criteria.ports_configured {
             true
         } else {
-            p > 0 && selected.iter().any(|c| port_matches_filter_condition(p, c))
+            p > 0 && criteria.ports.iter().any(|filter| filter.matches(p))
         }
     };
 
@@ -1417,7 +1440,7 @@ fn candidate_matches_criteria(
         let any_param = (!criteria.protocols.is_empty() && attr_matches(proto, criteria.protocols))
             || (!criteria.transports.is_empty() && attr_matches(trans, criteria.transports))
             || (!criteria.securities.is_empty() && attr_matches(sec, criteria.securities))
-            || (!criteria.ports.is_empty() && port_matches(port, criteria.ports));
+            || (criteria.ports_configured && port_matches(port));
         return base_matches || any_param;
     }
 
@@ -1425,7 +1448,7 @@ fn candidate_matches_criteria(
     let all_params = attr_matches(proto, criteria.protocols)
         && attr_matches(trans, criteria.transports)
         && attr_matches(sec, criteria.securities)
-        && port_matches(port, criteria.ports);
+        && port_matches(port);
     eff_base && all_params
 }
 
@@ -1555,6 +1578,17 @@ pub(super) fn apply_server_filter_spec<O: std::borrow::Borrow<Value>>(
     } else {
         Vec::new()
     };
+    let include_port_filters = if evaluate_include {
+        compile_port_filters(&spec.include_ports)
+    } else {
+        Vec::new()
+    };
+    let exclude_port_filters = if evaluate_exclude {
+        compile_port_filters(&spec.exclude_ports)
+    } else {
+        Vec::new()
+    };
+
     let mut inc_criteria = FilterCriteria {
         prefixes: &spec.include_prefixes,
         outbounds_filter: &include_outbounds_filter,
@@ -1567,7 +1601,8 @@ pub(super) fn apply_server_filter_spec<O: std::borrow::Borrow<Value>>(
         protocols: &spec.include_protocols,
         transports: &spec.include_transports,
         securities: &spec.include_securities,
-        ports: &spec.include_ports,
+        ports: &include_port_filters,
+        ports_configured: evaluate_include && !spec.include_ports.is_empty(),
     };
     let mut exc_criteria = FilterCriteria {
         prefixes: &spec.exclude_prefixes,
@@ -1581,7 +1616,8 @@ pub(super) fn apply_server_filter_spec<O: std::borrow::Borrow<Value>>(
         protocols: &spec.exclude_protocols,
         transports: &spec.exclude_transports,
         securities: &spec.exclude_securities,
-        ports: &spec.exclude_ports,
+        ports: &exclude_port_filters,
+        ports_configured: evaluate_exclude && !spec.exclude_ports.is_empty(),
     };
 
     let has_proxy_parameters =
@@ -1723,6 +1759,7 @@ mod filter_country_criteria_tests {
             transports: &[],
             securities: &[],
             ports: &[],
+            ports_configured: false,
         };
 
         let mut country_code = cached_country_code("");
@@ -2039,6 +2076,65 @@ mod server_filter_evaluation_tests {
         assert_eq!(
             apply_server_filter_spec(&tags, &spec, &sources, &source_tag_map, &outbounds),
             vec!["DE Berlin (#1) [151.02 GiB]".to_string()]
+        );
+    }
+
+    #[test]
+    fn compiled_port_filters_preserve_exact_range_and_invalid_semantics() {
+        let raw = vec![
+            "443".to_string(),
+            "8000-8100".to_string(),
+            "9000:9010".to_string(),
+            "bad".to_string(),
+            "8100-8000".to_string(),
+            "0".to_string(),
+        ];
+        let filters = compile_port_filters(&raw);
+        assert_eq!(filters.len(), 5);
+        assert!(filters.iter().any(|filter| filter.matches(443)));
+        assert!(filters.iter().any(|filter| filter.matches(8080)));
+        assert!(filters.iter().any(|filter| filter.matches(9005)));
+        assert!(!filters.iter().any(|filter| filter.matches(8500)));
+        assert!(!filters.iter().any(|filter| filter.matches(0)));
+        assert!(!filters.iter().any(|filter| filter.matches(8050) && filter.start > filter.end));
+    }
+
+    #[test]
+    fn proxy_port_filters_are_precompiled_and_invalid_config_stays_rejecting() {
+        let spec = ServerFilterSpec {
+            filter_mode: "include".to_string(),
+            include_proxy_parameters: true,
+            include_ports: vec!["8000:8100".to_string()],
+            ..ServerFilterSpec::default()
+        };
+        let tags = vec!["inside".to_string(), "outside".to_string()];
+        let sources: Vec<OutboundSource> = Vec::new();
+        let source_tag_map: HashMap<String, Vec<String>> = HashMap::new();
+        let outbounds = vec![
+            serde_json::json!({"tag": "inside", "type": "vless", "server_port": 8080}),
+            serde_json::json!({"tag": "outside", "type": "vless", "server_port": 9000}),
+        ];
+        assert_eq!(
+            apply_server_filter_spec(&tags, &spec, &sources, &source_tag_map, &outbounds),
+            vec!["inside".to_string()]
+        );
+
+        let invalid_spec = ServerFilterSpec {
+            filter_mode: "include".to_string(),
+            include_proxy_parameters: true,
+            include_ports: vec!["not-a-port".to_string()],
+            ..ServerFilterSpec::default()
+        };
+        assert!(
+            apply_server_filter_spec(
+                &tags,
+                &invalid_spec,
+                &sources,
+                &source_tag_map,
+                &outbounds
+            )
+            .is_empty(),
+            "a configured but invalid port filter must not become an unconfigured filter"
         );
     }
 
