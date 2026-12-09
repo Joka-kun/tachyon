@@ -35,11 +35,12 @@ export interface RestartsAndFlapsReport {
 
 export interface MemoryPressureReport {
   total_kb: number;
-  free_kb: number;
-  available_kb: number;
-  used_kb: number;
-  used_pct: number;
+  free_kb: number | null;
+  available_kb: number | null;
+  used_kb: number | null;
+  used_pct: number | null;
   pressure_level: 'normal' | 'warning' | 'critical' | string;
+  ram_available_unknown?: boolean;
   swap_total_kb: number;
   swap_free_kb: number;
   swap_used_kb: number;
@@ -111,8 +112,9 @@ export interface StabilityStatus {
   system_uptime: string;
   wan_flaps: number;
   watchdog_restarts: number;
-  memory_used_pct: number;
+  memory_used_pct: number | null;
   memory_pressure: string;
+  ram_available_unknown?: boolean;
   healthy_servers: number;
   total_servers: number;
   avg_latency_ms: number;

@@ -545,7 +545,7 @@ export async function renderStabilityModal(): Promise<void> {
     // Flaps & Resources Grid
     const memoryAvailableUnknown =
       mem?.ram_available_unknown === true || mem?.used_pct == null;
-    const memoryUsedPct = memoryAvailableUnknown ? null : mem.used_pct;
+    const memoryUsedPct = memoryAvailableUnknown ? null : (mem?.used_pct ?? null);
     const memoryUsedPctLabel =
       memoryUsedPct == null ? '—' : `${memoryUsedPct}%`;
     const memoryTotalStr =

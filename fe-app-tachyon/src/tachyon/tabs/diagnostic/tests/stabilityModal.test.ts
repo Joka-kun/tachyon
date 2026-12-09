@@ -241,6 +241,7 @@ vi.mock('../../../services/serverStatsClient', () => ({
 }));
 
 import { renderStabilityModal } from '../partials/renderStabilityModal';
+import { stabilityClient } from '../../../services/stabilityClient';
 
 describe('renderStabilityModal', () => {
   beforeEach(() => {
@@ -259,4 +260,31 @@ describe('renderStabilityModal', () => {
     expect(modalContent).toBeDefined();
     expect(modalContent.classList).toBeDefined();
   });
+  it('renders unknown RAM availability as unavailable instead of 0%', async () => {
+    const report = await stabilityClient.getReport();
+    if (!report) throw new Error('expected mocked stability report');
+    report.resources.memory = {
+      ...report.resources.memory,
+      free_kb: null,
+      available_kb: null,
+      used_kb: null,
+      used_pct: null,
+      ram_available_unknown: true,
+    };
+    vi.mocked(stabilityClient.getReport).mockResolvedValueOnce(report);
+
+    await renderStabilityModal();
+
+    const modalContent = mocks.showModal.mock.calls[0][1];
+    const collectText = (node: any): string => {
+      if (typeof node === 'string') return node;
+      if (!node) return '';
+      return `${node.textContent ?? ''}${(node.children ?? []).map(collectText).join('')}`;
+    };
+    const renderedText = collectText(modalContent);
+    expect(renderedText).toContain('RAM usage:');
+    expect(renderedText).not.toContain('0%');
+    expect(renderedText).toContain('—');
+  });
+
 });
