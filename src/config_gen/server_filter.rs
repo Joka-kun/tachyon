@@ -1578,12 +1578,18 @@ pub(super) fn apply_server_filter_spec<O: std::borrow::Borrow<Value>>(
     } else {
         Vec::new()
     };
-    let include_port_filters = if evaluate_include {
+    let include_port_filters = if evaluate_include
+        && spec.include_proxy_parameters
+        && !spec.include_ports.is_empty()
+    {
         compile_port_filters(&spec.include_ports)
     } else {
         Vec::new()
     };
-    let exclude_port_filters = if evaluate_exclude {
+    let exclude_port_filters = if evaluate_exclude
+        && spec.exclude_proxy_parameters
+        && !spec.exclude_ports.is_empty()
+    {
         compile_port_filters(&spec.exclude_ports)
     } else {
         Vec::new()
@@ -1602,7 +1608,9 @@ pub(super) fn apply_server_filter_spec<O: std::borrow::Borrow<Value>>(
         transports: &spec.include_transports,
         securities: &spec.include_securities,
         ports: &include_port_filters,
-        ports_configured: evaluate_include && !spec.include_ports.is_empty(),
+        ports_configured: evaluate_include
+            && spec.include_proxy_parameters
+            && !spec.include_ports.is_empty(),
     };
     let mut exc_criteria = FilterCriteria {
         prefixes: &spec.exclude_prefixes,
@@ -1617,7 +1625,9 @@ pub(super) fn apply_server_filter_spec<O: std::borrow::Borrow<Value>>(
         transports: &spec.exclude_transports,
         securities: &spec.exclude_securities,
         ports: &exclude_port_filters,
-        ports_configured: evaluate_exclude && !spec.exclude_ports.is_empty(),
+        ports_configured: evaluate_exclude
+            && spec.exclude_proxy_parameters
+            && !spec.exclude_ports.is_empty(),
     };
 
     let has_proxy_parameters =
@@ -1791,6 +1801,8 @@ mod filter_country_criteria_tests {
             transports: &[],
             securities: &[],
             ports: &[],
+
+            ports_configured: false,
         };
 
         let mut de = cached_country_code("DE");
@@ -1965,6 +1977,8 @@ mod server_filter_evaluation_tests {
             transports: &[],
             securities: &[],
             ports: &[],
+
+            ports_configured: false,
         };
         let mut country_code = LazyCountryCode::new("EU Berlin", "EU Berlin", false, true);
         let mut name_match = None;
@@ -1998,6 +2012,8 @@ mod server_filter_evaluation_tests {
             transports: &[],
             securities: &[],
             ports: &[],
+
+            ports_configured: false,
         };
         let mut country_code = LazyCountryCode::new("DE Berlin", "DE Berlin", false, false);
         let mut name_match = None;
@@ -2096,7 +2112,11 @@ mod server_filter_evaluation_tests {
         assert!(filters.iter().any(|filter| filter.matches(9005)));
         assert!(!filters.iter().any(|filter| filter.matches(8500)));
         assert!(!filters.iter().any(|filter| filter.matches(0)));
-        assert!(!filters.iter().any(|filter| filter.matches(8050) && filter.start > filter.end));
+        let reversed = filters
+            .iter()
+            .find(|filter| filter.start > filter.end)
+            .expect("reversed range is retained with its original never-match semantics");
+        assert!(!reversed.matches(8050));
     }
 
     #[test]
