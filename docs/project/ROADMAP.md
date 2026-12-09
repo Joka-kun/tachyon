@@ -2,6 +2,12 @@
 
 Last updated: 2026-12-09
 
+## 2026-12-09 — Telemetry normalization buffer reuse
+
+- [x] Source [2a460d80](https://github.com/Joka-kun/tachyon/commit/2a460d808fc98305be8886a516275001c2d38dff) returns the existing owned string if whitespace is normalized, truncates removed telemetry suffixes in place, and eliminates redundant final whitespace normalization in `src/config_gen/server_filter.rs`. Added two regression tests covering buffer reuse, repeated telemetry, Unicode whitespace, static speed labels and all-telemetry fallback. Earlier concurrent changes were preserved.
+- [ ] Exact-source [CI #3019](https://github.com/Joka-kun/tachyon/actions/runs/48284584692) was pending at inspection. Previous [CI #3013](https://github.com/Joka-kun/tachyon/actions/runs/48159242958) succeeded but does not qualify subsequent code. No local Rust toolchain or registered VPN workspace was available; no measured CPU/RSS/throughput claim.
+- [ ] Next: qualify exact source and benchmark representative server filters/config generation on identical hardware before more speculative optimization. No new files, dependencies, branches or PRs; no additional safe deletion candidate established. No Core changes, release or router deployment.
+
 ## 2026-12-09 — CPU telemetry consolidation
 
 - [x] Source commit [1c7a1600](https://github.com/Joka-kun/tachyon/commit/1c7a1600c273726bed0fefb12cfe10e5890056b8) consolidates the aggregate /proc/stat parsers in existing `src/sys_info.rs` into one allocation-free pass and removes an extra owned PID-name string in the dnsmasq scan. Regression assertions cover optional iowait, malformed tokens and minimum counter count. No files or dependencies added or removed.
