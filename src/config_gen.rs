@@ -23676,7 +23676,9 @@ PersistentKeepalive = 25
         );
         let public_keys: Vec<&str> = outbounds
             .iter()
-            .filter_map(|(_, value, _)| value.get("peer_public_key").and_then(Value::as_str))
+            .filter_map(|(_, value, _)| {
+                value.get("peer_public_key").and_then(Value::as_str)
+            })
             .collect();
         assert!(public_keys.contains(&"QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI="));
         assert!(public_keys.contains(&"Q0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0M="));
