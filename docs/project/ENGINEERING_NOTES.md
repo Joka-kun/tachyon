@@ -807,3 +807,12 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - Manual and scheduled community-list refresh use `CoreManager::use_low_ram_lists` as the single policy boundary: Linux only, positive physical RAM below 256 MiB. Missing or invalid memory information keeps the normal-list path; never treat unknown memory as low RAM.
 - Compute the manual refresh decision before taking the Store read lock. When an explicit nonzero Core memory limit is configured, it wins and the spawn path must not read `/proc/meminfo` solely to derive an automatic limit.
 - Keep the legacy `MemAvailable` telemetry fallback separate until all consumers and their unknown-value behavior are audited.
+
+
+## Legacy Linux memory-availability semantics — 2026-12-09
+
+- On Linux kernels without `MemAvailable`, the current fork's zero-initialized `avail_kb` makes `mem_used_bytes = MemTotal`. That is not evidence that all RAM is used; it is missing information and can falsely trip watchdog/diagnostic pressure thresholds.
+- Upstream `10aa7e15` supplies a conservative estimate from `MemFree`, file-LRU/cache, `SReclaimable` and `Buffers`, capped at `MemTotal`. If neither `MemAvailable` nor `MemFree` exists, availability remains unknown.
+- The fork consumer boundary includes watchdog, diagnostics, AI Doctor, UBUS summary/stability/report outputs and Telegram fleet/status views. `core_mgr` and `net_stack` consume total RAM only. Any port must propagate an explicit unknown flag and must not interpret unknown as either zero free memory or all memory free.
+- Keep this separate from allocation/performance changes. Preserve the existing low-RAM policy and thresholds, guard automated pressure actions and user-facing reports, and do not modify Tachyon Core.
+
