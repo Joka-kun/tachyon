@@ -420,8 +420,11 @@ pub fn is_dynamic_telemetry_segment(seg: &str) -> bool {
     has_value_unit || (has_telemetry_word && has_percent)
 }
 
-fn collapse_ascii_spaces_trim(s: &str) -> String {
+fn collapse_ascii_spaces_trim(s: String) -> String {
     let trimmed = s.trim();
+    if trimmed.len() == s.len() && !s.contains('\t') && !s.contains("  ") {
+        return s;
+    }
     let mut out = String::with_capacity(trimmed.len());
     for part in trimmed.split([' ', '\t']).filter(|part| !part.is_empty()) {
         if !out.is_empty() {
@@ -484,13 +487,14 @@ pub fn strip_dynamic_server_telemetry(name: &str) -> String {
         }
     }
 
-    out = collapse_ascii_spaces_trim(&out);
+    out = collapse_ascii_spaces_trim(out);
     if removed_bracket {
         for d_tail in [" |", " \u{2022}", " \u{2014}", " \u{2013}", " -"] {
             if out.len() > d_tail.len()
                 && let Some(stripped) = out.strip_suffix(d_tail)
             {
-                out = stripped.trim().to_string();
+                let end = stripped.trim_end().len();
+                out.truncate(end);
                 break;
             }
         }
@@ -514,10 +518,10 @@ pub fn strip_dynamic_server_telemetry(name: &str) -> String {
         if !is_dynamic_telemetry_segment(tail) {
             break;
         }
-        out = out[..best_idx].trim().to_string();
+        let end = out[..best_idx].trim_end().len();
+        out.truncate(end);
     }
 
-    out = collapse_ascii_spaces_trim(&out);
     if out.is_empty() {
         orig.to_string()
     } else {
@@ -1741,6 +1745,30 @@ mod filter_country_criteria_tests {
 #[cfg(test)]
 mod server_filter_evaluation_tests {
     use super::*;
+
+    #[test]
+    fn telemetry_normalization_reuses_clean_string() {
+        let original = String::from("Berlin (#1)");
+        let original_ptr = original.as_ptr();
+        let normalized = collapse_ascii_spaces_trim(original);
+        assert_eq!(normalized, "Berlin (#1)");
+        assert_eq!(normalized.as_ptr(), original_ptr);
+    }
+
+    #[test]
+    fn telemetry_normalization_preserves_whitespace_and_suffix_semantics() {
+        for (input, expected) in [
+            ("  Berlin\t  (#1)  ", "Berlin (#1)"),
+            ("Berlin [12 GiB] | 3 days", "Berlin"),
+            ("Berlin | 12 GiB | 3 days", "Berlin"),
+            ("Berlin\u{2003} | 12 GiB", "Berlin"),
+            ("Berlin | [12 GiB]", "Berlin"),
+            ("[12 GiB]", "[12 GiB]"),
+            ("Berlin [10 Gbps]", "Berlin [10 Gbps]"),
+        ] {
+            assert_eq!(strip_dynamic_server_telemetry(input), expected, "{input}");
+        }
+    }
 
     fn run_prefix_filter(
         mode: &str,
