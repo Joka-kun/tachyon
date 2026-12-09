@@ -2298,12 +2298,19 @@ pub(crate) fn is_usable_sub_node(node: &ParsedProxyNode) -> bool {
     !is_info_banner
 }
 
+fn matches_ascii_case_insensitive(value: &str, candidates: &[&str]) -> bool {
+    let value = value.trim();
+    candidates
+        .iter()
+        .any(|candidate| value.eq_ignore_ascii_case(candidate))
+}
+
 fn is_specific_country_group(label: &str) -> bool {
     if label.trim().is_empty() || detect_country_code(label).is_empty() {
         return false;
     }
-    let lc = label.to_ascii_lowercase();
-    !lc.contains("auto") && !label.to_lowercase().contains("автовыбор")
+    let lower = label.to_lowercase();
+    !lower.contains("auto") && !lower.contains("автовыбор")
 }
 
 #[cfg(test)]
@@ -3508,13 +3515,13 @@ fn build_fail_closed_dns_exclusion_subrules(
         if other.id == skip_section_id
             || !crate::store::is_fail_closed_section(other)
             || is_section_bypass_or_direct(other)
-            || matches!(
-                other.action.trim().to_ascii_lowercase().as_str(),
-                "dns" | "block" | "reject" | "hosts"
+            || matches_ascii_case_insensitive(
+                &other.action,
+                &["dns", "block", "reject", "hosts"],
             )
-            || matches!(
-                other.connection_type.trim().to_ascii_lowercase().as_str(),
-                "dns" | "block" | "reject" | "hosts"
+            || matches_ascii_case_insensitive(
+                &other.connection_type,
+                &["dns", "block", "reject", "hosts"],
             )
         {
             continue;
@@ -4735,27 +4742,24 @@ pub(crate) fn resolve_dns_inbound_bind(
 }
 
 fn section_effective_builtin_outbound(sec: &RoutingSection) -> Option<&'static str> {
-    let act = sec.action.trim().to_ascii_lowercase();
-    match act.as_str() {
-        "bypass" | "direct" | "hosts" => return Some("direct"),
-        "block" | "reject" => return Some("block"),
-        _ => {}
+    if matches_ascii_case_insensitive(&sec.action, &["bypass", "direct", "hosts"]) {
+        return Some("direct");
     }
-    match sec.connection_type.trim().to_ascii_lowercase().as_str() {
-        "bypass" | "direct" | "hosts" => Some("direct"),
-        "block" | "reject" => Some("block"),
-        _ => None,
+    if matches_ascii_case_insensitive(&sec.action, &["block", "reject"]) {
+        return Some("block");
+    }
+    if matches_ascii_case_insensitive(&sec.connection_type, &["bypass", "direct", "hosts"]) {
+        Some("direct")
+    } else if matches_ascii_case_insensitive(&sec.connection_type, &["block", "reject"]) {
+        Some("block")
+    } else {
+        None
     }
 }
 
 fn is_section_bypass_or_direct(sec: &RoutingSection) -> bool {
-    matches!(
-        sec.action.trim().to_ascii_lowercase().as_str(),
-        "bypass" | "direct"
-    ) || matches!(
-        sec.connection_type.trim().to_ascii_lowercase().as_str(),
-        "bypass" | "direct"
-    )
+    matches_ascii_case_insensitive(&sec.action, &["bypass", "direct"])
+        || matches_ascii_case_insensitive(&sec.connection_type, &["bypass", "direct"])
 }
 
 fn rule_matches_ip_criteria(
@@ -8041,14 +8045,8 @@ fn compile_core_config_with_rt_dir(
                 if sec.disable_fakeip
                     || sec.routed_dns_enabled
                     || is_section_bypass_or_direct(sec)
-                    || matches!(
-                        sec.action.trim().to_ascii_lowercase().as_str(),
-                        "hosts" | "dns"
-                    )
-                    || matches!(
-                        sec.connection_type.trim().to_ascii_lowercase().as_str(),
-                        "hosts" | "dns"
-                    )
+                    || matches_ascii_case_insensitive(&sec.action, &["hosts", "dns"])
+                    || matches_ascii_case_insensitive(&sec.connection_type, &["hosts", "dns"])
                 {
                     continue;
                 }
@@ -9142,8 +9140,11 @@ fn collect_condition_aaaa_dns_rules(
     if depth > 8 || !cond.enabled {
         return;
     }
-    let ctype = cond.condition_type.trim().to_ascii_lowercase();
-    if matches!(ctype.as_str(), "all" | "any" | "not") && !cond.children.is_empty() {
+    let ctype = cond.condition_type.trim();
+    let is_all = ctype.eq_ignore_ascii_case("all");
+    let is_any = ctype.eq_ignore_ascii_case("any");
+    let is_not = ctype.eq_ignore_ascii_case("not");
+    if (is_all || is_any || is_not) && !cond.children.is_empty() {
         let mut child_matchers = Vec::new();
         for cid in &cond.children {
             if let Some(child) = cond_map.get(cid.as_str()).copied() {
@@ -9178,7 +9179,7 @@ fn collect_condition_aaaa_dns_rules(
             return;
         }
         let parent_src = parent_parts.scope.get("source_ip_cidr").cloned();
-        if ctype == "any" && !cond.invert {
+        if is_any && !cond.invert {
             for mut m in child_matchers {
                 if let Some(ref psrc) = parent_src
                     && let Some(obj) = m.as_object_mut()
@@ -9206,10 +9207,10 @@ fn collect_condition_aaaa_dns_rules(
         if !stripped_children.is_empty() {
             let mut logical = json!({
                 "type": "logical",
-                "mode": if ctype == "any" { "or" } else { "and" },
+                "mode": if is_any { "or" } else { "and" },
                 "rules": stripped_children,
             });
-            if ctype == "not" || cond.invert {
+            if is_not || cond.invert {
                 logical["invert"] = json!(true);
             }
             let mut and_rules = vec![json!({ "query_type": ["AAAA"] }), logical];
@@ -13728,9 +13729,12 @@ fn build_condition_rule(
     if depth > 8 {
         return None;
     }
-    let ctype = cond.condition_type.trim().to_ascii_lowercase();
-    let effective_negation = in_negation || ctype == "not" || cond.invert;
-    if matches!(ctype.as_str(), "all" | "any" | "not") && !cond.children.is_empty() {
+    let ctype = cond.condition_type.trim();
+    let is_all = ctype.eq_ignore_ascii_case("all");
+    let is_any = ctype.eq_ignore_ascii_case("any");
+    let is_not = ctype.eq_ignore_ascii_case("not");
+    let effective_negation = in_negation || is_not || cond.invert;
+    if (is_all || is_any || is_not) && !cond.children.is_empty() {
         let mut sub_rules = Vec::new();
         let mut enabled_child_count = 0usize;
         let mut missing_child = false;
@@ -13773,7 +13777,7 @@ fn build_condition_rule(
                 }
             }
         }
-        if (matches!(ctype.as_str(), "all" | "not") || effective_negation)
+        if ((is_all || is_not) || effective_negation)
             && (sub_rules.len() < enabled_child_count || missing_child)
         {
             return None;
@@ -13798,10 +13802,10 @@ fn build_condition_rule(
             log_obj.insert("type".into(), json!("logical"));
             log_obj.insert(
                 "mode".into(),
-                json!(if ctype == "any" { "or" } else { "and" }),
+                json!(if is_any { "or" } else { "and" }),
             );
             log_obj.insert("rules".into(), Value::Array(sub_rules));
-            if ctype == "not" || cond.invert {
+            if is_not || cond.invert {
                 log_obj.insert("invert".into(), json!(true));
             }
             if !parent_parts.branches.is_empty()
@@ -13868,8 +13872,11 @@ fn build_condition_rules(
 ) -> Vec<Value> {
     let (cond_exc_dom_subs, cond_exc_subs) =
         collect_condition_exclusion_subrules(cond, enable_ipv6);
-    let ctype = cond.condition_type.trim().to_ascii_lowercase();
-    if matches!(ctype.as_str(), "all" | "any" | "not") && !cond.children.is_empty() {
+    let ctype = cond.condition_type.trim();
+    let is_logical = ctype.eq_ignore_ascii_case("all")
+        || ctype.eq_ignore_ascii_case("any")
+        || ctype.eq_ignore_ascii_case("not");
+    if is_logical && !cond.children.is_empty() {
         return build_condition_rule(
             cond,
             cond_map,
@@ -28670,5 +28677,13 @@ mod awg_version_gating_tests {
                 "v2.0 share URI must not emit {forbidden}"
             );
         }
+    }
+
+    #[test]
+    fn config_mode_matcher_is_trimmed_and_ascii_case_insensitive() {
+        assert!(matches_ascii_case_insensitive(" DNS ", &["dns", "block"]));
+        assert!(matches_ascii_case_insensitive("ByPaSs", &["direct", "bypass"]));
+        assert!(!matches_ascii_case_insensitive("directly", &["direct", "bypass"]));
+        assert!(!matches_ascii_case_insensitive("", &["direct", "bypass"]));
     }
 }
