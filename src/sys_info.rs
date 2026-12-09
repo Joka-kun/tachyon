@@ -1009,6 +1009,24 @@ struct LiteBusySampleState {
     cache_val: bool,
 }
 
+fn parse_cpu_totals(cpu_line: &str) -> Option<(u64, u64)> {
+    let mut total = 0u64;
+    let mut idle = 0u64;
+    let mut count = 0usize;
+    for value in cpu_line
+        .split_whitespace()
+        .skip(1)
+        .filter_map(|v| v.parse::<u64>().ok())
+    {
+        total += value;
+        if count == 3 || count == 4 {
+            idle = idle.saturating_add(value);
+        }
+        count += 1;
+    }
+    (count >= 4).then_some((total, idle))
+}
+
 #[allow(dead_code)]
 fn count_proc_stat_cpus_and_totals(stat_raw: &str) -> (usize, Option<(u64, u64)>) {
     let mut ncpu = 0usize;
@@ -1016,16 +1034,7 @@ fn count_proc_stat_cpus_and_totals(stat_raw: &str) -> (usize, Option<(u64, u64)>
     for (idx, line) in stat_raw.lines().enumerate() {
         let trimmed = line.trim();
         if idx == 0 && trimmed.starts_with("cpu ") {
-            let vals: Vec<u64> = trimmed
-                .split_whitespace()
-                .skip(1)
-                .filter_map(|v| v.parse::<u64>().ok())
-                .collect();
-            if vals.len() >= 4 {
-                let idle = vals[3].saturating_add(vals.get(4).copied().unwrap_or(0));
-                let total: u64 = vals.iter().copied().sum();
-                agg = Some((total, idle));
-            }
+            agg = parse_cpu_totals(trimmed);
         } else if let Some(rest) = trimmed.strip_prefix("cpu") {
             let digits_end = rest
                 .find(|c: char| !c.is_ascii_digit())
@@ -1116,16 +1125,9 @@ pub fn sample_cpu_load_percent() -> u8 {
         let Some(cpu_line) = stat.lines().find(|l| l.starts_with("cpu ")) else {
             return 0;
         };
-        let vals: Vec<u64> = cpu_line
-            .split_whitespace()
-            .skip(1)
-            .filter_map(|v| v.parse::<u64>().ok())
-            .collect();
-        if vals.len() < 4 {
+        let Some((total, idle)) = parse_cpu_totals(cpu_line) else {
             return 0;
-        }
-        let idle = vals[3].saturating_add(vals.get(4).copied().unwrap_or(0));
-        let total: u64 = vals.iter().copied().sum();
+        };
         let Ok(mut guard) = lock.lock() else {
             return 0;
         };
@@ -1186,7 +1188,8 @@ pub fn collect_dnsmasq_status() -> DnsmasqStatus {
 
         if let Ok(entries) = std::fs::read_dir("/proc") {
             for entry in entries.flatten() {
-                let Some(pid_str) = entry.file_name().to_str().map(String::from) else {
+                let fname = entry.file_name();
+                let Some(pid_str) = fname.to_str() else {
                     continue;
                 };
                 let Ok(pid) = pid_str.parse::<u32>() else {
@@ -1352,6 +1355,18 @@ mod tests {
         assert_eq!(first_fields::<4>("0 aa:bb:cc:dd:ee:ff 192.168.1.2"), None);
         assert_eq!(first_fields::<6>("192.168.1.2 0x1 0x0 * *"), None);
         assert_eq!(first_fields::<3>(" \t "), None);
+    }
+
+    #[test]
+    fn test_parse_cpu_totals_preserves_counter_semantics() {
+        assert_eq!(parse_cpu_totals("cpu  100 2 3 400"), Some((505, 400)));
+        assert_eq!(
+            parse_cpu_totals("cpu 100 2 3 400 5 6 7 8 9 10"),
+            Some((550, 405))
+        );
+        assert_eq!(parse_cpu_totals("cpu 1 bad 2 3 4 5"), Some((15, 9)));
+        assert_eq!(parse_cpu_totals("cpu 1 2 3"), None);
+        assert_eq!(parse_cpu_totals("cpu"), None);
     }
 
     #[test]
