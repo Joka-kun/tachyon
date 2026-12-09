@@ -1045,13 +1045,12 @@ fn parse_cpu_totals(cpu_line: &str) -> Option<(u64, u64)> {
     let mut total = 0u64;
     let mut idle = 0u64;
     let mut count = 0usize;
-    for value in cpu_line
-        .split_whitespace()
-        .skip(1)
-        .filter_map(|v| v.parse::<u64>().ok())
-    {
-        total += value;
-        if count == 3 || count == 4 {
+    for (field_index, token) in cpu_line.split_whitespace().skip(1).enumerate() {
+        let Ok(value) = token.parse::<u64>() else {
+            continue;
+        };
+        total = total.saturating_add(value);
+        if field_index == 3 || field_index == 4 {
             idle = idle.saturating_add(value);
         }
         count += 1;
@@ -1501,7 +1500,12 @@ mod tests {
             parse_cpu_totals("cpu 100 2 3 400 5 6 7 8 9 10"),
             Some((550, 405))
         );
-        assert_eq!(parse_cpu_totals("cpu 1 bad 2 3 4 5"), Some((15, 9)));
+        assert_eq!(parse_cpu_totals("cpu 1 bad 2 3 4 5"), Some((15, 7)));
+        assert_eq!(parse_cpu_totals("cpu 1 2 3 bad 5 6"), Some((17, 5)));
+        assert_eq!(
+            parse_cpu_totals("cpu 18446744073709551615 1 2 3"),
+            Some((u64::MAX, 3))
+        );
         assert_eq!(parse_cpu_totals("cpu 1 2 3"), None);
         assert_eq!(parse_cpu_totals("cpu"), None);
     }

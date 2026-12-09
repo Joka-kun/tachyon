@@ -2365,7 +2365,7 @@ impl CoreManager {
     }
 
     pub(crate) fn use_low_ram_lists() -> bool {
-        cfg!(target_os = "linux") && crate::sys_info::is_low_ram_device()
+        crate::sys_info::is_low_ram_device()
     }
 
     /// Resolve effective `TACHYON_MEMLIMIT_MB` (MiB): explicit setting wins; otherwise auto-cap routers (< 640 MiB).
