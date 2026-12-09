@@ -4,11 +4,11 @@ Last updated: 2026-12-09
 
 ## Current working checkpoint — 2026-12-09
 
-- Latest code source: [`69d18e70`](https://github.com/Joka-kun/tachyon/commit/69d18e7067887d86d85d1720c315eeae3e5eb295) on the existing `product` branch. It includes lazy server-filter predicate evaluation/country caching, the legacy Linux MemAvailable fallback, and unknown-memory propagation through diagnostics, AI context, Telegram status and UBUS system/stability reports.
-- Exact-source CI [#3027](https://github.com/Joka-kun/tachyon/actions/runs/48302466457) for `69d18e70` is pending. CI #3026 for predecessor `a40ea0c8` is in progress. CI #3025 for `bb6d83c6` was cancelled when the branch advanced; CI #3024 failed only Rust formatting on `c41a49fb`, and the formatter correction is included in `a40ea0c8`. CI #3022 passed for the previous qualified baseline but does not qualify newer code.
+- Latest code source: [`d12bddf7`](https://github.com/Joka-kun/tachyon/commit/d12bddf73083686a14e3a8a72aed2ac719bd62e3) on the existing `product` branch. It includes lazy server-filter predicate evaluation/country caching, the legacy Linux MemAvailable fallback, explicit unknown-memory propagation through watchdog, diagnostics, AI context, Telegram local/fleet status and UBUS system/stability reports, plus exact Rustfmt corrections.
+- Exact-source CI [#3030](https://github.com/Joka-kun/tachyon/actions/runs/48302924478) for `d12bddf7` is pending. CI #3028 for predecessor `d86434d3` is queued; CI #3029 for `a40ea0c8` was cancelled after the watchdog formatting correction. CI #3026 found only the watchdog Rustfmt line wrap; corrected in `64ce7c61`. CI #3024 also found only a Rustfmt mismatch in the earlier server-filter source, corrected in subsequent commits. CI #3022 passed for the previous qualified baseline but does not qualify newer code.
 - Repository remains at 3 refs (`main`, `product`, historical qualification ref) and 0 open PRs. No new branches, PRs or dependencies.
 - MCP Lab Core/Broker are Ready, but only `capacity-test` and `mcp-lab` are registered. `project/VPN/` is not registered, and the exposed MCP Lab actions do not provide workspace registration or shell execution. No local Rust toolchain or same-device OpenWrt benchmark is available through this session.
-- Tree audit at `69d18e70`: 660 tracked blobs / 29,175,017 bytes; zero empty blobs, duplicate SHA groups or suspicious temporary/backup/cache paths. No safe deletion candidate established. No files were added or removed.
+- Tree audit at `d12bddf7`: 660 tracked blobs / 29,176,338 bytes; 0 empty blobs, 0 duplicate SHA groups and 0 suspicious temporary/backup/cache paths. No safe deletion candidate established. No files were added or removed.
 - No Tachyon Core, router configuration, mini-PC service or deployed runtime was changed.
 
 
@@ -21,7 +21,7 @@ Last updated: 2026-12-09
 - [x] Tree audit at `072b1745`: 660 tracked blobs, 29,154,462 bytes, no empty blobs, duplicate SHA groups or suspicious temporary/backup/cache paths. No files or dependencies added or removed; no safe deletion candidate was proven.
 - [ ] No hardware benchmark or deployment was performed. The MCP Lab interface lists only `capacity-test` and `mcp-lab` workspaces, with no registered VPN/Tachyon workspace or shell execution. No router, mini-PC, Tachyon Core or deployed configuration was changed.
 
-## 2026-12-09 — Legacy MemAvailable compatibility fix
+## 2026-12-09 — Legacy MemAvailable compatibility fix and complete consumer propagation
 
 - Added a single `/proc/meminfo` parser with a conservative pre-3.14 fallback: `MemFree` plus bounded reclaimable file pages, half of `SReclaimable`, and half of `Buffers`; modern `MemAvailable` remains authoritative. Malformed/missing values are distinguished from a valid zero.
 - Added serde-defaulted `mem_avail_unknown`; when no trustworthy value exists, used RAM is not fabricated as 100% and the flag propagates through diagnostics/AI payloads. Watchdog and low-memory checks skip only the unavailable host-memory signal; independent Core pressure checks remain active.
