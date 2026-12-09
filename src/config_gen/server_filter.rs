@@ -1299,10 +1299,44 @@ impl<'a> ServerNameCandidate<'a> {
     }
 }
 
+struct LazyCountryCode<'a> {
+    tag: &'a str,
+    display_name: &'a str,
+    use_flag_only: bool,
+    value: Option<String>,
+}
+
+impl<'a> LazyCountryCode<'a> {
+    fn new(tag: &'a str, display_name: &'a str, use_flag_only: bool) -> Self {
+        Self {
+            tag,
+            display_name,
+            use_flag_only,
+            value: None,
+        }
+    }
+
+    fn get(&mut self) -> &str {
+        if self.value.is_none() {
+            let value = if self.use_flag_only {
+                let mut country = extract_flag_emoji_country_code(self.display_name);
+                if country.is_empty() {
+                    country = extract_flag_emoji_country_code(self.tag);
+                }
+                country
+            } else {
+                detect_country_code(self.tag)
+            };
+            self.value = Some(value);
+        }
+        self.value.as_deref().unwrap_or("")
+    }
+}
+
 fn candidate_matches_criteria(
     tag: &str,
     display_name: &str,
-    country_code: &str,
+    country_code: &mut LazyCountryCode<'_>,
     tag_srcs: &[&OutboundSource],
     name_match: &mut Option<ServerNameCandidate<'_>>,
     ob_meta: Option<&OutboundFilterMeta>,
@@ -1313,23 +1347,29 @@ fn candidate_matches_criteria(
             .prefixes
             .iter()
             .any(|p| prefix_matches_tag(tag, tag_srcs, p));
-    let name_matched = (!criteria.outbounds_filter.is_empty()
-        && name_match.as_mut().is_some_and(|candidate| {
-            criteria
-                .outbounds_filter
-                .iter()
-                .any(|filter| candidate.matches_filter(filter))
-        }))
-        || criteria
-            .regexes
-            .iter_mut()
-            .any(|regex| regex.is_match(tag) || regex.is_match(display_name));
-    let country_matched = !country_code.is_empty()
+    let name_matched = !prefix_matched
+        && ((!criteria.outbounds_filter.is_empty()
+            && name_match.as_mut().is_some_and(|candidate| {
+                criteria
+                    .outbounds_filter
+                    .iter()
+                    .any(|filter| candidate.matches_filter(filter))
+            }))
+            || criteria
+                .regexes
+                .iter_mut()
+                .any(|regex| regex.is_match(tag) || regex.is_match(display_name)));
+    let country_matched = !prefix_matched
+        && !name_matched
         && criteria.countries_configured
-        && criteria
-            .countries
-            .iter()
-            .any(|country| country.trim().eq_ignore_ascii_case(country_code));
+        && {
+            let country_code = country_code.get();
+            !country_code.is_empty()
+                && criteria
+                    .countries
+                    .iter()
+                    .any(|country| country.trim().eq_ignore_ascii_case(country_code))
+        };
     let base_configured = !criteria.prefixes.is_empty()
         || !criteria.outbounds_filter.is_empty()
         || criteria.regex_configured
@@ -1338,6 +1378,13 @@ fn candidate_matches_criteria(
 
     if !criteria.proxy_params_enabled {
         return base_matches;
+    }
+    if criteria.proxy_operator_or {
+        if base_matches {
+            return true;
+        }
+    } else if base_configured && !base_matches {
+        return false;
     }
 
     let proto = ob_meta.map(|m| m.protocol).unwrap_or("");
@@ -1573,14 +1620,7 @@ pub(super) fn apply_server_filter_spec<O: std::borrow::Borrow<Value>>(
             };
             let mut name_match =
                 needs_outbound_name_match.then(|| ServerNameCandidate::new(tag, &known_prefixes));
-            let country_code = if !needs_country {
-                String::new()
-            } else if use_flag_only {
-                extract_flag_emoji_country_code(display_name)
-                    .if_empty_then(|| extract_flag_emoji_country_code(tag))
-            } else {
-                detect_country_code(tag)
-            };
+            let mut country_code = LazyCountryCode::new(tag, display_name, use_flag_only);
             let ob_meta = outbound_meta
                 .as_ref()
                 .and_then(|meta| meta.get(tag.as_str()));
@@ -1589,7 +1629,7 @@ pub(super) fn apply_server_filter_spec<O: std::borrow::Borrow<Value>>(
                 || candidate_matches_criteria(
                     tag,
                     display_name,
-                    &country_code,
+                    &mut country_code,
                     tag_srcs,
                     &mut name_match,
                     ob_meta,
@@ -1601,7 +1641,7 @@ pub(super) fn apply_server_filter_spec<O: std::borrow::Borrow<Value>>(
                     || !candidate_matches_criteria(
                         tag,
                         display_name,
-                        &country_code,
+                        &mut country_code,
                         tag_srcs,
                         &mut name_match,
                         ob_meta,
@@ -1861,6 +1901,40 @@ mod server_filter_evaluation_tests {
             apply_server_filter_spec(&tags, &spec, &sources, &source_tag_map, &outbounds),
             vec!["EU good".to_string(), "EU backup".to_string()]
         );
+    }
+
+    #[test]
+    fn prefix_match_skips_country_detection() {
+        let prefixes = vec!["EU".to_string()];
+        let countries = vec!["DE".to_string()];
+        let mut regexes = Vec::new();
+        let mut criteria = FilterCriteria {
+            prefixes: &prefixes,
+            outbounds_filter: &[],
+            regexes: &mut regexes,
+            regex_configured: false,
+            countries: &countries,
+            countries_configured: true,
+            proxy_params_enabled: false,
+            proxy_operator_or: false,
+            protocols: &[],
+            transports: &[],
+            securities: &[],
+            ports: &[],
+        };
+        let mut country_code = LazyCountryCode::new("EU Berlin", "EU Berlin", false);
+        let mut name_match = None;
+
+        assert!(candidate_matches_criteria(
+            "EU Berlin",
+            "EU Berlin",
+            &mut country_code,
+            &[],
+            &mut name_match,
+            None,
+            &mut criteria,
+        ));
+        assert!(country_code.value.is_none());
     }
 
     #[test]

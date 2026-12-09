@@ -816,3 +816,10 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - The fork consumer boundary includes watchdog, diagnostics, AI Doctor, UBUS summary/stability/report outputs and Telegram fleet/status views. `core_mgr` and `net_stack` consume total RAM only. Any port must propagate an explicit unknown flag and must not interpret unknown as either zero free memory or all memory free.
 - Keep this separate from allocation/performance changes. Preserve the existing low-RAM policy and thresholds, guard automated pressure actions and user-facing reports, and do not modify Tachyon Core.
 
+## Lazy server-filter predicate evaluation — 2026-12-09
+
+- Evaluate the cheap prefix predicate first. If it matches, skip name and country matching; otherwise evaluate name/regex matching before country detection.
+- Cache country detection per candidate and reuse it across include/exclude evaluation. This avoids country parsing when an earlier OR predicate already decides the base filter, and avoids duplicate parsing when both sides need country.
+- For proxy-parameter AND mode, reject a candidate as soon as configured base criteria fail. For OR mode, accept as soon as base criteria match; only inspect protocol/transport/security/port metadata when needed.
+- Preserve include/exclude/mixed semantics, the existing proxy_operator_or behavior, and candidate output order. Regression coverage asserts prefix matches do not trigger country detection; existing mixed-mode and proxy-parameter tests remain required.
+- Structural work reduction only. No router throughput, CPU, RSS or latency percentage is claimed without same-device benchmarks.

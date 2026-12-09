@@ -395,3 +395,12 @@ Last updated: 2026-12-09
 - [x] Re-audit the previous exact tree `131622a8`: 660 tracked blobs, 29,141,041 bytes, zero empty files or duplicate blob groups and no suspicious temporary/backup/build paths. No safe deletion candidate identified by this inventory; no files or dependencies added or deleted.
 - [ ] CI #3018 was superseded/cancelled by later product pushes; the helper remains in the current branch and is covered by CI #3022. Measure on the same target hardware before reporting CPU/RSS/latency/throughput improvements. The legacy MemAvailable telemetry fix remains separate because unknown availability must be handled across consumers.
 - [ ] MCP Lab lists only its capacity-test and mcp-lab workspaces; VPN is not registered, and the exposed interface does not provide workspace registration or shell execution. No router or mini-PC runtime changes were performed.
+
+## 2026-12-09 — Lazy server-filter predicate evaluation
+
+- [x] Inspect the latest qualified server-filter path and identify repeated work: country detection occurred before include/exclude evaluation, and prefix/name/country OR predicates were all evaluated eagerly.
+- [x] Change evaluation to prefix → name/regex → country, lazily cache the country result per candidate, and short-circuit proxy-parameter AND/OR evaluation when the result is already determined.
+- [x] Add a regression test confirming a prefix match does not invoke country detection. Preserve existing mixed-mode, name-filter and proxy-parameter regression coverage.
+- [ ] Exact-source CI required for this source change. No local Rust toolchain or same-device router benchmark is available through the current session.
+- [ ] After CI, benchmark representative server-filter configurations with country, prefix, regex and proxy-parameter combinations on the same OpenWrt hardware. Report allocations, CPU, p50/p95 and peak RSS; do not infer throughput gains from source inspection.
+- No new dependencies, files, branches or PRs. Tachyon Core, router configuration and deployed services remain untouched.
