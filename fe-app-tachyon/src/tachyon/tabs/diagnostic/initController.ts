@@ -1972,11 +1972,13 @@ function renderDiagnosticSystemInfoWidget() {
         ? null
         : diagnosticsSystemInfo.mem_used_pct ??
           Math.round((usedMb * 100) / totalMb);
+    const usedLabel =
+      usedMb == null ? `n/a / ${totalMb} MB` : `${usedMb} / ${totalMb} MB`;
+    const freeLabel = freeMb == null ? 'n/a' : `${freeMb} MB`;
 
     items.push({
       key: tr('Память (RAM)', 'Memory (RAM)'),
-      value:
-        usedMb == null ? `n/a / ${totalMb} MB` : `${usedMb} / ${totalMb} MB`,
+      value: usedLabel,
       ...(pct == null
         ? {}
         : {
@@ -1991,9 +1993,7 @@ function renderDiagnosticSystemInfoWidget() {
               label: `${pct}%`,
               kind: pct >= 85 ? 'warning' : 'success',
             },
-      subvalue: `${tr('Доступно', 'Avail')}: ${
-        freeMb == null ? 'n/a' : `${freeMb} MB`
-      }`,
+      subvalue: `${tr('Доступно', 'Avail')}: ${freeLabel}`,
     });
   }
 
