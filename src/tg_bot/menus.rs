@@ -1145,7 +1145,11 @@ async fn render_main_menu(state: &Arc<AppState>) -> BotReply {
         } else {
             sys.memory_used_mb.to_string()
         },
-        sys.memory_total_mb,
+        if sys.mem_total_bytes == 0 {
+            "n/a".to_string()
+        } else {
+            sys.memory_total_mb.to_string()
+        },
         tr(ru, "Сессии", "Sessions"),
         active_connections,
         tr(ru, "Секции", "Sections"),
@@ -1372,7 +1376,11 @@ async fn render_system_status(state: &Arc<AppState>, notice: Option<String>) -> 
         } else {
             sys.memory_used_mb.to_string()
         },
-        sys.memory_total_mb,
+        if sys.mem_total_bytes == 0 {
+            "n/a".to_string()
+        } else {
+            sys.memory_total_mb.to_string()
+        },
         zram_used_mb,
         zram_total_mb,
         escape_html(&lan_ip),

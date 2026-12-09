@@ -11268,7 +11268,11 @@ async fn execute_cli_part_early(
             ));
             report.push_str(&format!("Kernel: {} ({})\n", sys.os, sys.arch));
             if sys.mem_avail_unknown || sys.mem_total_bytes == 0 {
-                report.push_str(&format!("Memory: n/a / {} MB total\n", sys.memory_total_mb));
+                if sys.mem_total_bytes == 0 {
+                    report.push_str("Memory: n/a\n");
+                } else {
+                    report.push_str(&format!("Memory: n/a / {} MB total\n", sys.memory_total_mb));
+                }
             } else {
                 report.push_str(&format!(
                     "Memory: {} MB used / {} MB total\n",

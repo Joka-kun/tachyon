@@ -265,6 +265,7 @@ describe('renderStabilityModal', () => {
     if (!report) throw new Error('expected mocked stability report');
     report.resources.memory = {
       ...report.resources.memory,
+      total_kb: 0,
       free_kb: null,
       available_kb: null,
       used_kb: null,

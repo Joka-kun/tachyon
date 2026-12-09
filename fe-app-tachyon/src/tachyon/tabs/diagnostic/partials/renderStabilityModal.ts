@@ -549,7 +549,9 @@ export async function renderStabilityModal(): Promise<void> {
     const memoryUsedPctLabel =
       memoryUsedPct == null ? '—' : `${memoryUsedPct}%`;
     const memoryTotalStr =
-      mem?.total_kb != null ? prettyBytes(mem.total_kb * 1024) : '—';
+      mem?.total_kb != null && mem.total_kb > 0
+        ? prettyBytes(mem.total_kb * 1024)
+        : '—';
     const memoryFreeStr =
       memoryAvailableUnknown || mem?.available_kb == null
         ? '—'
