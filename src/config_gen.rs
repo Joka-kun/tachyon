@@ -21034,7 +21034,10 @@ PersistentKeepalive = 25
                 "::ffff:192.168.0.0/112",
                 "::ffff:198.18.0.0/111",
             ] {
-                assert!(cidrs.contains(&json!(cidr)), "missing mapped private range {cidr}");
+                assert!(
+                    cidrs.contains(&json!(cidr)),
+                    "missing mapped private range {cidr}"
+                );
             }
         }
 

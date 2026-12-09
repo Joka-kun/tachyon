@@ -4302,7 +4302,11 @@ example.com#%#//scriptlet('noop')
         assert!(!has_active_adguard_or_hosts_config(&store, &[], &rt_dir));
 
         let active_urls = vec!["https://example.invalid/hosts.txt".to_string()];
-        assert!(has_active_adguard_or_hosts_config(&store, &active_urls, &rt_dir));
+        assert!(has_active_adguard_or_hosts_config(
+            &store,
+            &active_urls,
+            &rt_dir
+        ));
 
         store.settings.static_hosts.push("||ads.example^".into());
         assert!(has_active_adguard_or_hosts_config(&store, &[], &rt_dir));
@@ -4378,5 +4382,4 @@ example.com#%#//scriptlet('noop')
         assert_eq!(stats.clients[0].blocked_count, 1);
         let _ = std::fs::remove_dir_all(&rt_dir);
     }
-
 }
