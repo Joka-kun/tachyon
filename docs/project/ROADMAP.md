@@ -9,7 +9,7 @@ Last updated: 2026-12-09
 - Exact-source CI [#3041](https://github.com/Joka-kun/tachyon/actions/runs/48305885113) for `f505478f`: ShellCheck/Packager, Frontend CI, Rust formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust dependency audit and MIPS32 atomic checks passed; musl cross-compilation/packaging was still running at last poll. CI #3042 for the initial cache commit was cancelled before starting when the formatting follow-up superseded it. Exact-source CI [#3043](https://github.com/Joka-kun/tachyon/actions/runs/48307124580) for `e8bdccb3` is pending.
 - Repository refs: `main`, `product`, and the historical qualification ref (3 total); 0 open PRs. No new branches, PRs or dependencies.
 - Tree audit at `e8bdccb3`: 660 tracked blobs / 29,187,390 bytes; 0 empty blobs, 0 duplicate SHA groups and 0 suspicious temporary/backup/cache paths. No safe deletion candidate established.
-- The upstream review remains scoped to two follow-ups: correct IPv4-mapped server-isolation CIDRs and extend AdGuard/hosts worker detection plus DNS reject telemetry. Do not bulk-merge upstream.
+- The upstream review now has one remaining code follow-up: extend AdGuard/hosts worker detection plus DNS reject telemetry. IPv4-mapped classification in `fe-app-tachyon/src/views/server.ts` is already byte-for-byte identical to upstream; no port is needed. Do not bulk-merge upstream.
 - `project/VPN/` remains unregistered in MCP Lab; available MCP Lab actions still do not provide workspace registration or shell execution. GitHub repository work is available directly.
 - No Tachyon Core, router configuration, mini-PC service or deployed runtime was changed. No same-device OpenWrt benchmark is available; do not claim measured CPU/RSS/throughput gains.
 
@@ -17,16 +17,15 @@ Last updated: 2026-12-09
 
 - Reviewed upstream `Dushnilin/tachyon/main` through [`9d0f3b89`](https://github.com/Dushnilin/tachyon/commit/9d0f3b893e9cedeea134d6ed4f5539d350c16b75) (`2.0.3-beta.1)), including the intervening beta.7–beta.10 changes.
 - Already present in the fork: DNS block-stat ingestion and flight-recorder aggregation. The fork's existing inbound isolation and JSON inbound handling are custom implementations; do not overwrite them with upstream versions.
-- Selected, narrowly scoped candidates for the next product pass:
-  - Replace the blanket `::ffff:0:0/96` server-isolation CIDR with the specific IPv4-mapped special/private ranges used upstream, so public IPv4-mapped destinations are not overblocked. Add a regression assertion to the existing isolation test.
-  - Extend AdGuard/hosts worker activity detection to include `block_doh`, enabled `block`/`reject` sections, parental rules where compiled, and existing AdGuard block rulesets. Add coverage for DNS flight-recorder `reject` events.
+- The mapped-IPv4 classification in `fe-app-tachyon/src/views/server.ts` is already byte-for-byte identical to upstream; close this candidate without a code change.
+- Remaining selected candidate: extend AdGuard/hosts worker activity detection to include `block_doh`, enabled `block`/`reject` sections, parental rules where compiled, and existing AdGuard block rulesets. Add coverage for DNS flight-recorder `reject` events.
 - Deferred: priority/Desync automatic failover and threshold recalibration (new runtime behavior; no same-router measurements yet); WARP Auto and its transport subsystem (not part of the minimal target); inbound wizard, favicon-provider chain and UI refresh-race work (not current performance priorities). The upstream `clients_managed` login patch is not directly portable because the fork's inbound schema does not expose that field. The upstream Light-only stub has no matching function in this fork.
 - Do not bulk-merge upstream or change Tachyon Core. Review and port only the two selected candidates with focused tests.
 
 ## Next actions
 
 - [ ] Qualify the exact `e8bdccb3` source with all CI jobs; do not treat the RAM cache as complete until CI #3043 passes.
-- [ ] Port and test the mapped-IPv4 server-isolation correction without changing existing custom inbound isolation.
+- [x] Verify the historical qualification branch's two unique commits are already represented in `product` (`startup_projection` for `/api/diagnostics/config-plan` and projection-parity tests); no cherry-pick is required.
 - [ ] Extend AdGuard/hosts active-config detection and DNS flight-recorder `reject` telemetry coverage.
 - [ ] Resume same-device CPU/RAM/throughput and allocation benchmarks when router execution access is available.
 
