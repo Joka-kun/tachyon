@@ -12,6 +12,32 @@ Last updated: 2026-12-09
 - No Tachyon Core, router configuration, mini-PC service or deployed runtime was changed. No same-device OpenWrt benchmark is available through this session; do not claim measured CPU/RSS/throughput gains.
 - `project/VPN/` remains unregistered in MCP Lab; the exposed MCP Lab actions still do not provide workspace registration or shell execution. GitHub repository work is available directly through the connected repository.
 
+## Current working checkpoint — 2026-12-09
+
+- Latest code source: [`f505478f`](https://github.com/Joka-kun/tachyon/commit/f505478f7eac70e1a505a6402690b02a32d0401d) on the existing `product` branch. It includes the lazy server-filter predicate/country-code work, legacy Linux `MemAvailable` fallback, explicit unknown-RAM propagation through backend/UBUS/Telegram/fleet, and matching frontend store types. No Core changes.
+- Exact-source CI [#3041](https://github.com/Joka-kun/tachyon/actions/runs/48305885113) is running for `f505478f`: ShellCheck/Packager passed; Frontend CI is running; Rust checks have not yet started. CI #3040 exposed a frontend type mismatch between `GetSystemInfo` and `StoreType.diagnosticsSystemInfo`; fixed in `f505478f`. Earlier CI failures were formatting/Clippy-only and were corrected in `64ce7c61`, `d12bddf7`, `2eff13ee`, `69bd9ddf` and `19f658fc`.
+- Repository remains at 3 refs (`main`, `product`, historical qualification ref) and 0 open PRs. No new branches, PRs or dependencies.
+- MCP Lab Core/Broker are Ready, but only `capacity-test` and `mcp-lab` are registered. `project/VPN/` is not registered, and the exposed MCP Lab actions do not provide workspace registration or shell execution. No local Rust toolchain or same-device OpenWrt benchmark is available through this session.
+- Tree audit at `f505478f`: 660 tracked blobs / 29,180,827 bytes; 0 empty blobs, 0 duplicate SHA groups and 0 suspicious temporary/backup/cache paths. No safe deletion candidate established. No files were added or removed.
+- No Tachyon Core, router configuration, mini-PC service or deployed runtime was changed.
+
+## Upstream review — 2026-12-09
+
+- Reviewed upstream `Dushnilin/tachyon/main` through [`9d0f3b89`](https://github.com/Dushnilin/tachyon/commit/9d0f3b893e9cedeea134d6ed4f5539d350c16b75) (`2.0.3-beta.1)), including the intervening beta.7–beta.10 changes.
+- Already present in the fork: DNS block-stat ingestion and flight-recorder aggregation. The fork's existing inbound isolation and JSON inbound handling are custom implementations; do not overwrite them with upstream versions.
+- Selected, narrowly scoped candidates for the next product pass:
+  - Replace the blanket `::ffff:0:0/96` server-isolation CIDR with the specific IPv4-mapped special/private ranges used upstream, so public IPv4-mapped destinations are not overblocked. Add a regression assertion to the existing isolation test.
+  - Extend AdGuard/hosts worker activity detection to include `block_doh`, enabled `block`/`reject` sections, parental rules where compiled, and existing AdGuard block rulesets. Add coverage for DNS flight-recorder `reject` events.
+- Deferred: priority/Desync automatic failover and threshold recalibration (new runtime behavior; no same-router measurements yet); WARP Auto and its transport subsystem (not part of the minimal target); inbound wizard, favicon-provider chain and UI refresh-race work (not current performance priorities). The upstream `clients_managed` login patch is not directly portable because the fork's inbound schema does not expose that field. The upstream Light-only stub has no matching function in this fork.
+- Do not bulk-merge upstream or change Tachyon Core. Review and port only the two selected candidates with focused tests.
+
+## Next actions
+
+- [ ] Qualify the exact `f505478f` source with all CI jobs before treating the memory/diagnostics work as complete.
+- [ ] Port and test the mapped-IPv4 server-isolation correction.
+- [ ] Port and test AdGuard active-config detection and DNS reject telemetry coverage.
+- [ ] Resume same-device CPU/RAM/throughput and allocation benchmarks when router execution access is available.
+
 ## 2026-12-09 — Exact-source Rust formatting recovery
 
 - [x] CI #3015 and #3019 found only Rustfmt mismatches: the six-element `first_fields` test assertion in `src/sys_info.rs` and a line wrap in `src/core_mgr.rs`. Fixed without behavior changes in [058844d3](https://github.com/Joka-kun/tachyon/commit/058844d3c11f1414dc52cc1abe12c1c830475710) and [072b1745](https://github.com/Joka-kun/tachyon/commit/072b17452ffd0baf916c89a7b12a91e785398305).
