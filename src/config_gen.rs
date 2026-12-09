@@ -6651,7 +6651,14 @@ fn compile_core_config_with_rt_dir(
                             "::1/128",
                             "fc00::/7",
                             "fe80::/10",
-                            "::ffff:0:0/96",
+                            "::ffff:0.0.0.0/104",
+                            "::ffff:10.0.0.0/104",
+                            "::ffff:100.64.0.0/106",
+                            "::ffff:127.0.0.0/104",
+                            "::ffff:169.254.0.0/112",
+                            "::ffff:172.16.0.0/108",
+                            "::ffff:192.168.0.0/112",
+                            "::ffff:198.18.0.0/111",
                         ];
                         let mut cidr_rule = json!({
                             "action": "reject",
@@ -21003,6 +21010,32 @@ PersistentKeepalive = 25
                 }),
                 "missing local-address reject for {tag}"
             );
+
+            let cidr_rule = rules
+                .iter()
+                .find(|rule| {
+                    rule["action"] == "reject"
+                        && rule["inbound"] == json!([tag])
+                        && rule["ip_cidr"].is_array()
+                })
+                .expect("private CIDR reject for {tag}");
+            let cidrs = cidr_rule["ip_cidr"].as_array().expect("ip_cidr array");
+            assert!(
+                !cidrs.contains(&json!("::ffff:0:0/96")),
+                "blanket IPv4-mapped /96 would block public IPv4 destinations"
+            );
+            for cidr in [
+                "::ffff:0.0.0.0/104",
+                "::ffff:10.0.0.0/104",
+                "::ffff:100.64.0.0/106",
+                "::ffff:127.0.0.0/104",
+                "::ffff:169.254.0.0/112",
+                "::ffff:172.16.0.0/108",
+                "::ffff:192.168.0.0/112",
+                "::ffff:198.18.0.0/111",
+            ] {
+                assert!(cidrs.contains(&json!(cidr)), "missing mapped private range {cidr}");
+            }
         }
 
         let direct_rule = rules
