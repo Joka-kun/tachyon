@@ -823,3 +823,5 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - For proxy-parameter AND mode, reject a candidate as soon as configured base criteria fail. For OR mode, accept as soon as base criteria match; only inspect protocol/transport/security/port metadata when needed.
 - Preserve include/exclude/mixed semantics, the existing proxy_operator_or behavior, and candidate output order. Regression coverage asserts prefix matches do not trigger country detection; existing mixed-mode and proxy-parameter tests remain required.
 - Structural work reduction only. No router throughput, CPU, RSS or latency percentage is claimed without same-device benchmarks.
+
+- Follow-up correctness guard: lazy country detection must retain the explicit disabled mode. When country detection is disabled, cache an empty country result and do not call either the country-code or flag parser; country filters therefore remain unmatched exactly as before. Regression coverage verifies this behavior.

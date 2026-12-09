@@ -399,8 +399,8 @@ Last updated: 2026-12-09
 ## 2026-12-09 — Lazy server-filter predicate evaluation
 
 - [x] Inspect the latest qualified server-filter path and identify repeated work: country detection occurred before include/exclude evaluation, and prefix/name/country OR predicates were all evaluated eagerly.
-- [x] Change evaluation to prefix → name/regex → country, lazily cache the country result per candidate, and short-circuit proxy-parameter AND/OR evaluation when the result is already determined.
-- [x] Add a regression test confirming a prefix match does not invoke country detection. Preserve existing mixed-mode, name-filter and proxy-parameter regression coverage.
+- [x] Change evaluation to prefix → name/regex → country, lazily cache the country result per candidate, preserve the explicit disabled-country-detection mode, and short-circuit proxy-parameter AND/OR evaluation when the result is already determined.
+- [x] Add regression tests confirming a prefix match does not invoke country detection and disabled country detection still leaves country filters unmatched. Preserve existing mixed-mode, name-filter and proxy-parameter regression coverage.
 - [ ] Exact-source CI required for this source change. No local Rust toolchain or same-device router benchmark is available through the current session.
 - [ ] After CI, benchmark representative server-filter configurations with country, prefix, regex and proxy-parameter combinations on the same OpenWrt hardware. Report allocations, CPU, p50/p95 and peak RSS; do not infer throughput gains from source inspection.
 - No new dependencies, files, branches or PRs. Tachyon Core, router configuration and deployed services remain untouched.

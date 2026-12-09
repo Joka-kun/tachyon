@@ -1303,22 +1303,31 @@ struct LazyCountryCode<'a> {
     tag: &'a str,
     display_name: &'a str,
     use_flag_only: bool,
+    detection_enabled: bool,
     value: Option<String>,
 }
 
 impl<'a> LazyCountryCode<'a> {
-    fn new(tag: &'a str, display_name: &'a str, use_flag_only: bool) -> Self {
+    fn new(
+        tag: &'a str,
+        display_name: &'a str,
+        use_flag_only: bool,
+        detection_enabled: bool,
+    ) -> Self {
         Self {
             tag,
             display_name,
             use_flag_only,
+            detection_enabled,
             value: None,
         }
     }
 
     fn get(&mut self) -> &str {
         if self.value.is_none() {
-            let value = if self.use_flag_only {
+            let value = if !self.detection_enabled {
+                String::new()
+            } else if self.use_flag_only {
                 let mut country = extract_flag_emoji_country_code(self.display_name);
                 if country.is_empty() {
                     country = extract_flag_emoji_country_code(self.tag);
@@ -1620,7 +1629,7 @@ pub(super) fn apply_server_filter_spec<O: std::borrow::Borrow<Value>>(
             };
             let mut name_match =
                 needs_outbound_name_match.then(|| ServerNameCandidate::new(tag, &known_prefixes));
-            let mut country_code = LazyCountryCode::new(tag, display_name, use_flag_only);
+            let mut country_code = LazyCountryCode::new(tag, display_name, use_flag_only, needs_country);
             let ob_meta = outbound_meta
                 .as_ref()
                 .and_then(|meta| meta.get(tag.as_str()));
@@ -1651,16 +1660,6 @@ pub(super) fn apply_server_filter_spec<O: std::borrow::Borrow<Value>>(
         .cloned()
         .collect()
 }
-trait EmptyFallback {
-    fn if_empty_then<F: FnOnce() -> String>(self, f: F) -> String;
-}
-
-impl EmptyFallback for String {
-    fn if_empty_then<F: FnOnce() -> String>(self, f: F) -> String {
-        if self.is_empty() { f() } else { self }
-    }
-}
-
 #[cfg(test)]
 mod outbound_filter_meta_tests {
     use super::*;
@@ -1922,7 +1921,7 @@ mod server_filter_evaluation_tests {
             securities: &[],
             ports: &[],
         };
-        let mut country_code = LazyCountryCode::new("EU Berlin", "EU Berlin", false);
+        let mut country_code = LazyCountryCode::new("EU Berlin", "EU Berlin", false, true);
         let mut name_match = None;
 
         assert!(candidate_matches_criteria(
@@ -1935,6 +1934,39 @@ mod server_filter_evaluation_tests {
             &mut criteria,
         ));
         assert!(country_code.value.is_none());
+    }
+
+    #[test]
+    fn disabled_country_detection_keeps_country_filter_unmatched() {
+        let countries = vec!["DE".to_string()];
+        let mut regexes = Vec::new();
+        let mut criteria = FilterCriteria {
+            prefixes: &[],
+            outbounds_filter: &[],
+            regexes: &mut regexes,
+            regex_configured: false,
+            countries: &countries,
+            countries_configured: true,
+            proxy_params_enabled: false,
+            proxy_operator_or: false,
+            protocols: &[],
+            transports: &[],
+            securities: &[],
+            ports: &[],
+        };
+        let mut country_code = LazyCountryCode::new("DE Berlin", "DE Berlin", false, false);
+        let mut name_match = None;
+
+        assert!(!candidate_matches_criteria(
+            "DE Berlin",
+            "DE Berlin",
+            &mut country_code,
+            &[],
+            &mut name_match,
+            None,
+            &mut criteria,
+        ));
+        assert_eq!(country_code.value.as_deref(), Some(""));
     }
 
     #[test]
