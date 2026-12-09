@@ -1991,7 +1991,9 @@ function renderDiagnosticSystemInfoWidget() {
               label: `${pct}%`,
               kind: pct >= 85 ? 'warning' : 'success',
             },
-      subvalue: `${tr('Доступно', 'Avail')}: ${freeMb == null ? 'n/a' : `${freeMb} MB`}`,
+      subvalue: `${tr('Доступно', 'Avail')}: ${
+        freeMb == null ? 'n/a' : `${freeMb} MB`
+      }`,
     });
   }
 
