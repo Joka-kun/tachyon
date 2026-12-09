@@ -2,11 +2,19 @@
 
 Last updated: 2026-12-09
 
+## Current working checkpoint — 2026-12-09
+
+- Latest code source: `c41a49fb` on the existing `product` branch. Changes: lazy server-filter predicate evaluation, per-candidate country-code caching, preservation of explicit disabled-country-detection behavior, and removal of the now-unused fallback helper.
+- Exact-source CI [#3023](https://github.com/Joka-kun/tachyon/actions/runs/48301673887) targets `c41a49fb` and is pending. The earlier CI #3022 passed completely but does not qualify this newer code.
+- Repository remains at 3 refs (`main`, `product`, historical qualification ref) and 0 open PRs. No new branches, PRs, dependencies or files.
+- No local Rust toolchain or same-device OpenWrt benchmark was available in this session. No Tachyon Core, router configuration, mini-PC service or deployed runtime was changed.
+
+
 ## 2026-12-09 — Exact-source Rust formatting recovery
 
 - [x] CI #3015 and #3019 found only Rustfmt mismatches: the six-element `first_fields` test assertion in `src/sys_info.rs` and a line wrap in `src/core_mgr.rs`. Fixed without behavior changes in [058844d3](https://github.com/Joka-kun/tachyon/commit/058844d3c11f1414dc52cc1abe12c1c830475710) and [072b1745](https://github.com/Joka-kun/tachyon/commit/072b17452ffd0baf916c89a7b12a91e785398305).
 - [x] Current code source HEAD: `072b1745` on the existing `product` branch. Repository still has 3 refs (`main`, `product`, historical qualification ref) and 0 open PRs. No new branches or PRs.
-- [ ] Exact-source CI [#3022](https://github.com/Joka-kun/tachyon/actions/runs/48285345224) is in progress for `072b1745`. Frontend, ShellCheck/Packager, Rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust musl dependency audit and MIPS32 atomic checks passed; musl cross-compilation is running, ARMv6/ARMv7 packaging and Product ARM64 qualification remain pending.
+- [x] Exact-source CI [#3022](https://github.com/Joka-kun/tachyon/actions/runs/48285345224) for `072b1745` completed successfully: Frontend, ShellCheck/Packager, Rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust musl dependency audit, MIPS32 checks, musl cross-compilation, ARM packaging and Product ARM64 qualification all passed.
 - [x] #3015, #3019 and #3021 failed only at Rust formatting. Runs #3016–#3018 and docs run #3020 were superseded/cancelled by newer product pushes; their source changes remain in the current tree.
 - [x] Tree audit at `072b1745`: 660 tracked blobs, 29,154,462 bytes, no empty blobs, duplicate SHA groups or suspicious temporary/backup/cache paths. No files or dependencies added or removed; no safe deletion candidate was proven.
 - [ ] No hardware benchmark or deployment was performed. The MCP Lab interface lists only `capacity-test` and `mcp-lab` workspaces, with no registered VPN/Tachyon workspace or shell execution. No router, mini-PC, Tachyon Core or deployed configuration was changed.
