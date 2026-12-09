@@ -3012,7 +3012,6 @@ fn should_trigger_hosts_update(
 fn has_active_adguard_or_hosts_config(
     store: &RouterStoreData,
     active_urls: &[String],
-    rt_dir: &Path,
 ) -> bool {
     if !active_urls.is_empty()
         || !store.settings.static_hosts.is_empty()
@@ -3047,14 +3046,13 @@ fn has_active_adguard_or_hosts_config(
             return true;
         }
     }
-    [
-        format!("{TAG_BLOCK}.trs"),
-        format!("{TAG_BLOCK}.json"),
-        format!("{TAG_BLOCK_IMPORTANT}.trs"),
-        format!("{TAG_BLOCK_IMPORTANT}.json"),
-    ]
-    .iter()
-    .any(|name| rt_dir.join(name).exists())
+    false
+}
+
+fn has_active_compiled_block_rules(rt_dir: &Path) -> bool {
+    [TAG_BLOCK_IMPORTANT, TAG_BLOCK]
+        .iter()
+        .any(|tag| resolve_tier_ruleset_in(rt_dir, tag).is_some())
 }
 
 /// Spawn background periodic updater for configured hosts/AdGuard lists and continuous
@@ -3066,12 +3064,14 @@ pub fn spawn_adguard_hosts_loop(state: Arc<AppState>, core: Arc<CoreManager>) {
         let mut next_retry_at: i64 = 0;
         loop {
             let rt_dir = runtime_state_dir();
-            let (urls, schedule, hosts_or_adguard_active) = {
+            let (urls, schedule, config_active) = {
                 let store = state.data.read().await;
                 let active_urls = collect_active_hosts_list_urls(&store);
-                let active = has_active_adguard_or_hosts_config(&store, &active_urls, &rt_dir);
+                let active = has_active_adguard_or_hosts_config(&store, &active_urls);
                 (active_urls, auto_update_schedule(&store), active)
             };
+            let hosts_or_adguard_active =
+                config_active || has_active_compiled_block_rules(&rt_dir);
             let last_ts = read_last_update_timestamp_in(&rt_dir);
             let now = unix_now_secs();
 
@@ -4299,21 +4299,18 @@ example.com#%#//scriptlet('noop')
             store.profiles.clear();
             store.schedules.clear();
         }
-        assert!(!has_active_adguard_or_hosts_config(&store, &[], &rt_dir));
+        assert!(!has_active_adguard_or_hosts_config(&store, &[]));
+        assert!(!has_active_compiled_block_rules(&rt_dir));
 
         let active_urls = vec!["https://example.invalid/hosts.txt".to_string()];
-        assert!(has_active_adguard_or_hosts_config(
-            &store,
-            &active_urls,
-            &rt_dir
-        ));
+        assert!(has_active_adguard_or_hosts_config(&store, &active_urls));
 
         store.settings.static_hosts.push("||ads.example^".into());
-        assert!(has_active_adguard_or_hosts_config(&store, &[], &rt_dir));
+        assert!(has_active_adguard_or_hosts_config(&store, &[]));
         store.settings.static_hosts.clear();
 
         store.settings.block_doh = true;
-        assert!(has_active_adguard_or_hosts_config(&store, &[], &rt_dir));
+        assert!(has_active_adguard_or_hosts_config(&store, &[]));
         store.settings.block_doh = false;
 
         for action in ["block", "reject"] {
@@ -4324,14 +4321,29 @@ example.com#%#//scriptlet('noop')
                 ..Default::default()
             }];
             assert!(
-                has_active_adguard_or_hosts_config(&store, &[], &rt_dir),
+                has_active_adguard_or_hosts_config(&store, &[]),
                 "active {action} section must keep DNS telemetry enabled"
             );
         }
         store.sections.clear();
 
-        std::fs::write(rt_dir.join(format!("{TAG_BLOCK}.trs")), b"compiled rules").unwrap();
-        assert!(has_active_adguard_or_hosts_config(&store, &[], &rt_dir));
+        std::fs::write(
+            rt_dir.join(format!("{TAG_BLOCK}.json")),
+            br#"{"version":3,"rules":[]}"#,
+        )
+        .unwrap();
+        assert!(!has_active_compiled_block_rules(&rt_dir));
+
+        write_ruleset_bucket_in(&rt_dir, TAG_BLOCK, &["ads.example".into()], &[]).unwrap();
+        assert!(has_active_compiled_block_rules(&rt_dir));
+        write_ruleset_bucket_in(
+            &rt_dir,
+            TAG_BLOCK_IMPORTANT,
+            &["important.example".into()],
+            &[],
+        )
+        .unwrap();
+        assert!(has_active_compiled_block_rules(&rt_dir));
         let _ = std::fs::remove_dir_all(&rt_dir);
     }
 
@@ -4340,7 +4352,7 @@ example.com#%#//scriptlet('noop')
         let rt_dir = temp_rt_dir("flight-dns-adguard-stats");
         let mut store = RouterStoreData::default();
         store.settings.block_doh = true;
-        assert!(has_active_adguard_or_hosts_config(&store, &[], &rt_dir));
+        assert!(has_active_adguard_or_hosts_config(&store, &[]));
 
         let now = 1_700_000_500_i64;
         let flight_json = json!({
