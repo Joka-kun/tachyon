@@ -1945,27 +1945,53 @@ function renderDiagnosticSystemInfoWidget() {
     },
   );
 
-  if (
+  const totalMb =
     typeof diagnosticsSystemInfo.mem_total_mb === 'number' &&
     diagnosticsSystemInfo.mem_total_mb > 0
-  ) {
-    const usedMb = diagnosticsSystemInfo.mem_used_mb ?? 0;
-    const totalMb = diagnosticsSystemInfo.mem_total_mb;
-    const freeMb = diagnosticsSystemInfo.mem_free_mb ?? totalMb - usedMb;
+      ? diagnosticsSystemInfo.mem_total_mb
+      : diagnosticsSystemInfo.ram_total_mb;
+  if (typeof totalMb === 'number' && totalMb > 0) {
+    const memoryAvailableUnknown =
+      diagnosticsSystemInfo.ram_available_unknown === true ||
+      diagnosticsSystemInfo.mem_avail_unknown === true ||
+      (diagnosticsSystemInfo.ram_free_mb === null &&
+        diagnosticsSystemInfo.ram_free_mb !== undefined);
+    const freeMb = memoryAvailableUnknown
+      ? null
+      : diagnosticsSystemInfo.mem_free_mb ??
+        diagnosticsSystemInfo.ram_free_mb ??
+        (typeof diagnosticsSystemInfo.mem_used_mb === 'number'
+          ? totalMb - diagnosticsSystemInfo.mem_used_mb
+          : null);
+    const usedMb = memoryAvailableUnknown
+      ? null
+      : diagnosticsSystemInfo.mem_used_mb ??
+        (freeMb == null ? null : totalMb - freeMb);
     const pct =
-      diagnosticsSystemInfo.mem_used_pct ??
-      Math.round((usedMb * 100) / totalMb);
+      memoryAvailableUnknown || usedMb == null
+        ? null
+        : diagnosticsSystemInfo.mem_used_pct ??
+          Math.round((usedMb * 100) / totalMb);
 
     items.push({
       key: tr('Память (RAM)', 'Memory (RAM)'),
-      value: `${usedMb} / ${totalMb} MB`,
-      progressPct: pct,
-      progressTone: pct >= 85 ? 'danger' : pct >= 70 ? 'warning' : 'success',
-      tag: {
-        label: `${pct}%`,
-        kind: pct >= 85 ? 'warning' : 'success',
-      },
-      subvalue: `${tr('Доступно', 'Avail')}: ${freeMb} MB`,
+      value:
+        usedMb == null ? `n/a / ${totalMb} MB` : `${usedMb} / ${totalMb} MB`,
+      ...(pct == null
+        ? {}
+        : {
+            progressPct: pct,
+            progressTone:
+              pct >= 85 ? 'danger' : pct >= 70 ? 'warning' : 'success',
+          }),
+      tag:
+        pct == null
+          ? { label: 'n/a', kind: 'neutral' }
+          : {
+              label: `${pct}%`,
+              kind: pct >= 85 ? 'warning' : 'success',
+            },
+      subvalue: `${tr('Доступно', 'Avail')}: ${freeMb == null ? 'n/a' : `${freeMb} MB`}`,
     });
   }
 

@@ -1206,6 +1206,10 @@ export namespace Tachyon {
     mem_used_mb?: number;
     mem_free_mb?: number;
     mem_used_pct?: number;
+    ram_total_mb?: number;
+    ram_free_mb?: number | null;
+    ram_available_unknown?: boolean;
+    mem_avail_unknown?: boolean;
     conntrack_count?: number;
     conntrack_max?: number;
     dns_type?: string;
