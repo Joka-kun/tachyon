@@ -3049,10 +3049,64 @@ fn has_active_adguard_or_hosts_config(
     false
 }
 
-fn has_active_compiled_block_rules(rt_dir: &Path) -> bool {
-    [TAG_BLOCK_IMPORTANT, TAG_BLOCK]
-        .iter()
-        .any(|tag| resolve_tier_ruleset_in(rt_dir, tag).is_some())
+#[derive(Clone, Copy)]
+struct CachedRulesetActivity {
+    len: u64,
+    modified: std::time::SystemTime,
+    has_entries: bool,
+}
+
+#[derive(Default)]
+struct CompiledBlockRulesCache {
+    json_files: HashMap<PathBuf, CachedRulesetActivity>,
+}
+
+impl CompiledBlockRulesCache {
+    fn json_has_entries(&mut self, path: &Path) -> Option<bool> {
+        let metadata = match std::fs::metadata(path) {
+            Ok(metadata) => metadata,
+            Err(_) => {
+                self.json_files.remove(path);
+                return None;
+            }
+        };
+        let modified = match metadata.modified() {
+            Ok(modified) => modified,
+            Err(_) => return Some(ruleset_file_has_entries(path)),
+        };
+        let len = metadata.len();
+        if let Some(cached) = self.json_files.get(path)
+            && cached.len == len
+            && cached.modified == modified
+        {
+            return Some(cached.has_entries);
+        }
+
+        let has_entries = ruleset_file_has_entries(path);
+        self.json_files.insert(
+            path.to_path_buf(),
+            CachedRulesetActivity {
+                len,
+                modified,
+                has_entries,
+            },
+        );
+        Some(has_entries)
+    }
+}
+
+fn has_active_compiled_block_rules(
+    rt_dir: &Path,
+    cache: &mut CompiledBlockRulesCache,
+) -> bool {
+    [TAG_BLOCK_IMPORTANT, TAG_BLOCK].iter().any(|tag| {
+        let json_path = rt_dir.join(format!("{tag}.json"));
+        if let Some(has_entries) = cache.json_has_entries(&json_path) {
+            has_entries
+        } else {
+            is_valid_adguard_trs_file(&rt_dir.join(format!("{tag}.trs")))
+        }
+    })
 }
 
 /// Spawn background periodic updater for configured hosts/AdGuard lists and continuous
@@ -3062,6 +3116,7 @@ pub fn spawn_adguard_hosts_loop(state: Arc<AppState>, core: Arc<CoreManager>) {
         // Short initial grace delay so core startup and interface bring-up finish first.
         tokio::time::sleep(std::time::Duration::from_secs(10)).await;
         let mut next_retry_at: i64 = 0;
+        let mut compiled_rules_cache = CompiledBlockRulesCache::default();
         loop {
             let rt_dir = runtime_state_dir();
             let (urls, schedule, config_active) = {
@@ -3071,7 +3126,7 @@ pub fn spawn_adguard_hosts_loop(state: Arc<AppState>, core: Arc<CoreManager>) {
                 (active_urls, auto_update_schedule(&store), active)
             };
             let hosts_or_adguard_active =
-                config_active || has_active_compiled_block_rules(&rt_dir);
+                config_active || has_active_compiled_block_rules(&rt_dir, &mut compiled_rules_cache);
             let last_ts = read_last_update_timestamp_in(&rt_dir);
             let now = unix_now_secs();
 
@@ -4299,8 +4354,12 @@ example.com#%#//scriptlet('noop')
             store.profiles.clear();
             store.schedules.clear();
         }
+        let mut compiled_rules_cache = CompiledBlockRulesCache::default();
         assert!(!has_active_adguard_or_hosts_config(&store, &[]));
-        assert!(!has_active_compiled_block_rules(&rt_dir));
+        assert!(!has_active_compiled_block_rules(
+            &rt_dir,
+            &mut compiled_rules_cache
+        ));
 
         let active_urls = vec!["https://example.invalid/hosts.txt".to_string()];
         assert!(has_active_adguard_or_hosts_config(&store, &active_urls));
@@ -4332,10 +4391,20 @@ example.com#%#//scriptlet('noop')
             br#"{"version":3,"rules":[]}"#,
         )
         .unwrap();
-        assert!(!has_active_compiled_block_rules(&rt_dir));
+        assert!(!has_active_compiled_block_rules(
+            &rt_dir,
+            &mut compiled_rules_cache
+        ));
+        assert!(!has_active_compiled_block_rules(
+            &rt_dir,
+            &mut compiled_rules_cache
+        ));
 
         write_ruleset_bucket_in(&rt_dir, TAG_BLOCK, &["ads.example".into()], &[]).unwrap();
-        assert!(has_active_compiled_block_rules(&rt_dir));
+        assert!(has_active_compiled_block_rules(
+            &rt_dir,
+            &mut compiled_rules_cache
+        ));
         write_ruleset_bucket_in(
             &rt_dir,
             TAG_BLOCK_IMPORTANT,
@@ -4343,7 +4412,10 @@ example.com#%#//scriptlet('noop')
             &[],
         )
         .unwrap();
-        assert!(has_active_compiled_block_rules(&rt_dir));
+        assert!(has_active_compiled_block_rules(
+            &rt_dir,
+            &mut compiled_rules_cache
+        ));
         let _ = std::fs::remove_dir_all(&rt_dir);
     }
 
