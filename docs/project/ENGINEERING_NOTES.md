@@ -893,4 +893,14 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - `current_boot_id()` caches only a valid, non-empty `/proc/sys/kernel/random/boot_id` value in `OnceLock`. Process identity verification compares against the borrowed cached value and avoids the prior `String` allocation and procfs read. If procfs is unavailable or empty, the established fallback remains and later calls retry.
 - The 10-second AdGuard worker skips `read_last_update_timestamp_in` when no active remote list URLs exist. The timestamp is still read on the update path; no cadence or refresh semantics change.
 - These are structural idle-path reductions; no same-device CPU/allocation benchmark has been run. No dependency, file, Core, router or deployed runtime changes.
-- Exact-source CI #3056 for `5a0ae9e5` passed Frontend, ShellCheck/Packager, Rustfmt, Clippy, Full/Light tests, service-probe prerequisites, Pure-Rust audit, MIPS32 and musl cross-compilation; ARMv6/ARMv7 packaging is still running. CI #3058 for `81d36e01` is pending.
+- Exact-source CI #3056 for `5a0ae9e5` passed Frontend, ShellCheck/Packager, Rustfmt, Clippy, Full/Light tests, service-probe prerequisites, Pure-Rust audit, MIPS32 and musl cross-compilation; ARMv6/ARMv7 packaging is still running. CI #3058 for `81d36e01` was superseded while pending; exact-source CI #3059 for `357a194e` is pending.
+
+
+## Net-stack transient allocation reduction — 2026-12-09
+
+- QUIC mode checks now use `eq_ignore_ascii_case` on trimmed borrowed values instead of allocating lowercase copies.
+- Selective-TProxy route-kind matching is centralized in one allocation-free helper. The six kinds skipped by collection remain distinct from the three kinds exempted from the match-all guard.
+- Condition L4 protocol normalization now compares borrowed `&str` values and allocates only the final owned field for a scoped rule. The integration fixture includes whitespace and mixed-case UDP.
+- Firewall UCI reconciliation moves the normalized protocol key into its deduplication set, formats the listen port once, and uses sorted borrowed keys for desired/stale sections. Command ordering is regression-tested.
+- These are control-plane/config-generation allocation reductions, not packet-path throughput changes. No same-device CPU/allocation benchmark has been run. No dependency, file, Core, router or deployed runtime changes.
+- Exact-source CI #3059 for `357a194e` is pending; #3056 for the prior formatted source has passed all checks through musl cross-compilation and is still packaging ARMv6/ARMv7.
