@@ -7700,7 +7700,7 @@ async fn apply_tcp_tuning_with_paths(
     {
         let _ = apply_sysctl_kv("net.ipv4.tcp_fastopen", "3").await;
     }
-    let buf_max = if system_total_ram_mb().is_some_and(|mb| mb < 256) {
+    let buf_max = if crate::sys_info::is_low_ram_device() {
         "2097152"
     } else {
         "4194304"
@@ -7770,17 +7770,6 @@ pub(crate) fn sanitize_iface_pattern(raw: &str) -> Option<String> {
         return None;
     }
     sanitize_iface_name(trimmed)
-}
-
-fn system_total_ram_mb() -> Option<u64> {
-    let raw = std::fs::read_to_string("/proc/meminfo").ok()?;
-    for line in raw.lines() {
-        if let Some(rest) = line.strip_prefix("MemTotal:") {
-            let kb: u64 = rest.split_whitespace().next()?.parse().ok()?;
-            return Some(kb / 1024);
-        }
-    }
-    None
 }
 
 async fn resolve_sqm_netdev(raw_iface: &str) -> Option<String> {
