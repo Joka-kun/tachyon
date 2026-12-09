@@ -4,8 +4,8 @@ Last updated: 2026-12-09
 
 ## Current working checkpoint — 2026-12-09
 
-- Latest code source: `c41a49fb` on the existing `product` branch. Changes: lazy server-filter predicate evaluation, per-candidate country-code caching, preservation of explicit disabled-country-detection behavior, and removal of the now-unused fallback helper.
-- Exact-source CI [#3023](https://github.com/Joka-kun/tachyon/actions/runs/48301673887) targets `c41a49fb` and is pending. The earlier CI #3022 passed completely but does not qualify this newer code.
+- Latest code source: `a40ea0c8` on the existing `product` branch. It includes lazy server-filter predicate evaluation, cached country detection with the explicit disabled mode preserved, the legacy Linux MemAvailable fallback with an unknown-value flag propagated to consumers, and the exact Rustfmt correction.
+- Exact-source CI [#3025](https://github.com/Joka-kun/tachyon/actions/runs/48302124491) targets `a40ea0c8` and is pending. CI #3023 found only a Rustfmt difference in the country predicate; corrected in `a40ea0c8`. CI #3024 on the earlier `c41a49fb` source was superseded. The earlier CI #3022 passed completely but does not qualify newer code.
 - Repository remains at 3 refs (`main`, `product`, historical qualification ref) and 0 open PRs. No new branches, PRs, dependencies or files.
 - No local Rust toolchain or same-device OpenWrt benchmark was available in this session. No Tachyon Core, router configuration, mini-PC service or deployed runtime was changed.
 
@@ -25,7 +25,7 @@ Last updated: 2026-12-09
 - Added serde-defaulted `mem_avail_unknown`; when no trustworthy value exists, used RAM is not fabricated as 100% and the flag propagates through diagnostics/AI payloads. Watchdog and low-memory checks skip only the unavailable host-memory signal; independent Core pressure checks remain active.
 - Updated Telegram fleet rendering to avoid reporting 0 MB used when remote host memory is unknown. Legacy remote payloads without the new flag retain previous parsing behavior; regression tests cover both formats.
 - Added parser tests for modern kernels, legacy file-LRU fallback, Cached/Shmem fallback, malformed and explicit-zero values, and truly unknown availability.
-- [ ] Exact-source CI for this change pending. No new dependencies, files, branches or PRs. No Core changes, router deployment or hardware benchmark. The 12% diagnostics and 85% Watchdog thresholds are unchanged.
+- [ ] Exact-source CI [#3025](https://github.com/Joka-kun/tachyon/actions/runs/48302124491) for the combined current source is pending. No new dependencies, files, branches or PRs. No Core changes, router deployment or hardware benchmark. The 12% diagnostics and 85% Watchdog thresholds are unchanged.
 
 ## 2026-12-09 — Legacy MemAvailable consumer audit
 
@@ -412,7 +412,7 @@ Last updated: 2026-12-09
 - [ ] CI #3018 was superseded/cancelled by later product pushes; the helper remains in the current branch and is covered by CI #3022. Measure on the same target hardware before reporting CPU/RSS/latency/throughput improvements. The legacy MemAvailable telemetry fix remains separate because unknown availability must be handled across consumers.
 - [ ] MCP Lab lists only its capacity-test and mcp-lab workspaces; VPN is not registered, and the exposed interface does not provide workspace registration or shell execution. No router or mini-PC runtime changes were performed.
 
-## 2026-12-09 — Lazy server-filter predicate evaluation
+## 2026-12-09 — Lazy server-filter predicate evaluation and exact-source follow-up
 
 - [x] Inspect the latest qualified server-filter path and identify repeated work: country detection occurred before include/exclude evaluation, and prefix/name/country OR predicates were all evaluated eagerly.
 - [x] Change evaluation to prefix → name/regex → country, lazily cache the country result per candidate, preserve the explicit disabled-country-detection mode, and short-circuit proxy-parameter AND/OR evaluation when the result is already determined.
