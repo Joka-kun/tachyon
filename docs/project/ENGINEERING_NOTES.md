@@ -1,6 +1,6 @@
 # Tachyon Fork — Engineering Notes
 
-Last updated: 2026-12-08
+Last updated: 2026-12-09
 
 ## Store revision and transaction contract
 
@@ -785,3 +785,25 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - Add a mixed-mode regression covering interleaved accepted and rejected candidates with a reused exclusion regex. Exact-source CI for this change and hardware benchmarks remain pending.
 - Tree audit at 131622a8: 660 blobs, 29,141,041 bytes; no empty blobs, identical blob duplicates or obvious backup/cache paths. No deletion justified by this audit.
 - No new dependencies, files, branches, Core changes or router deployment. Performance gains are not measured; benchmark target resolution and server filtering with identical fixtures and hardware before claiming percentages.
+
+
+## Procfs telemetry parsing and allocation budget — 2026-12-09
+
+- `first_fields<const N: usize>` returns borrowed `&str` slices for the required prefix of a procfs/DHCP row. It ignores extra fields and rejects incomplete rows. Keep this path allocation-free until values are materialized into the final `LanDevice`; do not reintroduce a temporary `Vec<&str>`.
+- Use the helper for the first three `/proc/loadavg` fields, four DHCP lease fields and six ARP fields. Preserve the existing field positions and parsing behavior.
+- `parse_cpu_totals` scans the aggregate `/proc/stat` CPU line once. It skips malformed tokens as the previous `filter_map` path did, sums all successfully parsed counters, requires at least four counters and treats idle plus iowait (counter positions 3 and 4) as idle. Do not shift these positions when malformed tokens are encountered.
+- Keep the `OsString` returned by `DirEntry::file_name` alive while borrowing its `&str`; do not allocate an owned PID-name string solely for parsing.
+- These are structural allocation reductions. They are not a measured CPU/RSS or data-plane throughput result.
+
+## Server-filter short-circuit and reusable name buffer — 2026-12-09
+
+- Evaluate inclusion before exclusion. A candidate rejected by inclusion cannot be restored by exclusion, so skip exclusion name/parameter/regex matching for that candidate. Preserve the effective `include && !exclude` semantics for include-only, exclude-only and mixed modes, and preserve output order.
+- Keep compiled include/exclude criteria and the reusable per-candidate matcher scratch. Do not rebuild regex state inside the candidate loop.
+- `strip_dynamic_server_telemetry` may reuse its owned intermediate string: return it directly when whitespace is already normalized, and use `String::truncate` after calculating valid UTF-8 boundaries instead of allocating suffix copies. Preserve Unicode whitespace, telemetry suffix and all-telemetry fallback behavior.
+- The regression suite must continue covering mixed-mode filtering, reused exclusion regexes, unchanged-buffer reuse, repeated telemetry, Unicode whitespace and static speed labels.
+
+## Shared low-RAM list-selection policy — 2026-12-09
+
+- Manual and scheduled community-list refresh use `CoreManager::use_low_ram_lists` as the single policy boundary: Linux only, positive physical RAM below 256 MiB. Missing or invalid memory information keeps the normal-list path; never treat unknown memory as low RAM.
+- Compute the manual refresh decision before taking the Store read lock. When an explicit nonzero Core memory limit is configured, it wins and the spawn path must not read `/proc/meminfo` solely to derive an automatic limit.
+- Keep the legacy `MemAvailable` telemetry fallback separate until all consumers and their unknown-value behavior are audited.
