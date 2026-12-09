@@ -1387,8 +1387,7 @@ pub async fn run_watchdog_tick(core: &CoreManager, core_alive: bool, _tick_count
             let sys = Box::pin(crate::sys_info::collect_system_info()).await;
             !sys.mem_avail_unknown
                 && sys.mem_total_bytes > 0
-                && sys.mem_used_bytes.saturating_mul(100)
-                    >= sys.mem_total_bytes.saturating_mul(85)
+                && sys.mem_used_bytes.saturating_mul(100) >= sys.mem_total_bytes.saturating_mul(85)
         } else {
             false
         };
