@@ -1691,5 +1691,4 @@ config interface 'lan'
         assert_eq!(total, 1000 * 1024);
         assert_eq!(available, None);
     }
-
 }
