@@ -904,3 +904,10 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - Firewall UCI reconciliation moves the normalized protocol key into its deduplication set, formats the listen port once, and uses sorted borrowed keys for desired/stale sections. Command ordering is regression-tested.
 - These are control-plane/config-generation allocation reductions, not packet-path throughput changes. No same-device CPU/allocation benchmark has been run. No dependency, file, Core, router or deployed runtime changes.
 - Exact-source CI #3059 for `357a194e` is pending; #3056 for the prior formatted source has passed all checks through musl cross-compilation and is still packaging ARMv6/ARMv7.
+
+## Config-generation lowercase-allocation reduction — 2026-12-09
+
+- Added one borrowed `matches_ascii_case_insensitive` predicate for trimmed fixed ASCII mode strings. Fail-closed section classification, built-in outbound selection, bypass/direct checks and selective-TProxy DNS/hosts checks no longer allocate lowercase `String`s.
+- Recursive traffic-condition generation now classifies `all`/`any`/`not` with borrowed case-insensitive comparisons instead of allocating a normalized `String` at each recursion level. Negation, `any`/`or`, and all/not fail-closed behavior are preserved.
+- Country-group label classification performs one Unicode lowercase pass for both ASCII `auto` and Cyrillic `автовыбор` checks.
+- Added a regression test for trimming and ASCII case matching. No dependency, file, Core, router or runtime change. Exact-source CI #3060 for `870df9e3` is pending; prior CI #3056 passed all checks through musl cross-compilation and is still running ARMv6/ARMv7 packaging.
