@@ -779,6 +779,7 @@ pub(crate) struct RouterOverviewSnapshot {
     pub uptime_secs: Option<u64>,
     pub mem_used_mb: Option<u64>,
     pub mem_total_mb: Option<u64>,
+    pub mem_avail_unknown: bool,
     pub hostname: String,
     pub model: String,
     pub doctor_healthy: Option<bool>,
@@ -800,6 +801,7 @@ fn apply_telemetry_json(snap: &mut RouterOverviewSnapshot, val: &Value) {
             .get("mem_avail_unknown")
             .and_then(Value::as_bool)
             .unwrap_or(false);
+        snap.mem_avail_unknown = mem_avail_unknown;
         snap.mem_used_mb = if mem_avail_unknown {
             None
         } else {
@@ -2168,9 +2170,17 @@ pub(crate) async fn render_router_detail(
             .uptime_secs
             .map(fmt_short_uptime)
             .unwrap_or_else(|| "-".to_string());
-        let mem_str = match (snap.mem_used_mb, snap.mem_total_mb) {
-            (Some(u), Some(t)) if t > 0 => format!("{u}/{t} MB"),
-            _ => "-".to_string(),
+        let mem_str = if snap.mem_avail_unknown {
+            let unknown = tr(ru, "н/д", "n/a");
+            snap.mem_total_mb
+                .filter(|&total| total > 0)
+                .map(|total| format!("{unknown}/{total} MB"))
+                .unwrap_or_else(|| unknown.to_string())
+        } else {
+            match (snap.mem_used_mb, snap.mem_total_mb) {
+                (Some(used), Some(total)) if total > 0 => format!("{used}/{total} MB"),
+                _ => "-".to_string(),
+            }
         };
         let conns_str = snap
             .active_connections
@@ -2916,6 +2926,7 @@ mod memory_telemetry_tests {
                 }
             }),
         );
+        assert!(snapshot.mem_avail_unknown);
         assert_eq!(snapshot.mem_used_mb, None);
         assert_eq!(snapshot.mem_total_mb, Some(256));
     }

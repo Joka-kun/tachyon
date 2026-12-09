@@ -337,18 +337,19 @@ pub fn collect_host_info() -> HostSysInfo {
 
     #[cfg(target_os = "linux")]
     {
+        info.mem_avail_unknown = true;
         if let Ok(meminfo) = std::fs::read_to_string("/proc/meminfo") {
             let (total_bytes, available_bytes, swap_total_bytes, swap_used_bytes) =
                 parse_proc_meminfo_bytes(&meminfo);
             info.mem_total_bytes = total_bytes;
             match available_bytes {
-                Some(available_bytes) => {
+                Some(available_bytes) if total_bytes > 0 => {
                     info.mem_used_bytes = total_bytes.saturating_sub(available_bytes);
                     info.mem_avail_unknown = false;
                 }
-                None => {
+                _ => {
                     info.mem_used_bytes = 0;
-                    info.mem_avail_unknown = total_bytes > 0;
+                    info.mem_avail_unknown = true;
                 }
             }
             info.memory_total_mb = info.mem_total_bytes / 1_048_576;
