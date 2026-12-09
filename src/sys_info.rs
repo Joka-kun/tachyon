@@ -1349,7 +1349,14 @@ mod tests {
         );
         assert_eq!(
             first_fields::<6>("192.168.1.2 0x1 0x2 aa:bb:cc:dd:ee:ff * br-lan"),
-            Some(["192.168.1.2", "0x1", "0x2", "aa:bb:cc:dd:ee:ff", "*", "br-lan"])
+            Some([
+                "192.168.1.2",
+                "0x1",
+                "0x2",
+                "aa:bb:cc:dd:ee:ff",
+                "*",
+                "br-lan"
+            ])
         );
         assert_eq!(first_fields::<3>("0.80 0.50"), None);
         assert_eq!(first_fields::<4>("0 aa:bb:cc:dd:ee:ff 192.168.1.2"), None);
