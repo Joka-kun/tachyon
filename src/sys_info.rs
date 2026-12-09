@@ -70,7 +70,6 @@ pub(crate) fn is_low_ram_device() -> bool {
     is_low_ram_total_kb(read_total_ram_kb())
 }
 
-
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct DnsmasqStatus {
     pub running: bool,
@@ -1725,6 +1724,7 @@ config interface 'lan'
         assert_eq!(total, 1000 * 1024);
         assert_eq!(available, None);
     }
+
     #[test]
     fn test_low_ram_total_kb_threshold_is_exclusive_and_unknown_is_not_low_ram() {
         assert!(is_low_ram_total_kb(Some(1)));
@@ -1733,5 +1733,4 @@ config interface 'lan'
         assert!(!is_low_ram_total_kb(Some(0)));
         assert!(!is_low_ram_total_kb(None));
     }
-
 }
