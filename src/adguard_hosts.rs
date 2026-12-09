@@ -3009,6 +3009,54 @@ fn should_trigger_hosts_update(
         .is_some_and(|interval_secs| now_ts.saturating_sub(last_ts) >= interval_secs as i64)
 }
 
+fn has_active_adguard_or_hosts_config(
+    store: &RouterStoreData,
+    active_urls: &[String],
+    rt_dir: &Path,
+) -> bool {
+    if !active_urls.is_empty()
+        || !store.settings.static_hosts.is_empty()
+        || store.settings.block_doh
+        || store.sections.iter().any(|s| {
+            s.enabled
+                && (s.connection_type == "hosts"
+                    || s.action == "hosts"
+                    || s.action == "block"
+                    || s.action == "reject"
+                    || s.connection_type == "block"
+                    || s.connection_type == "reject"
+                    || !s.hosts_list_urls.is_empty()
+                    || !s.dns_hosts.is_empty())
+        })
+    {
+        return true;
+    }
+    #[cfg(feature = "parental")]
+    {
+        if store.profiles.iter().any(|p| {
+            p.enabled
+                && (p.block_doh
+                    || !p.blocked_domains.is_empty()
+                    || !p.blocked_categories.is_empty())
+        }) || store.schedules.iter().any(|s| {
+            s.enabled
+                && (s.action == "block"
+                    || !s.blocked_domains.is_empty()
+                    || !s.blocked_categories.is_empty())
+        }) {
+            return true;
+        }
+    }
+    [
+        format!("{TAG_BLOCK}.trs"),
+        format!("{TAG_BLOCK}.json"),
+        format!("{TAG_BLOCK_IMPORTANT}.trs"),
+        format!("{TAG_BLOCK_IMPORTANT}.json"),
+    ]
+    .iter()
+    .any(|name| rt_dir.join(name).exists())
+}
+
 /// Spawn background periodic updater for configured hosts/AdGuard lists and continuous
 /// DNS block telemetry sync from `tachyon-core`.
 pub fn spawn_adguard_hosts_loop(state: Arc<AppState>, core: Arc<CoreManager>) {
@@ -3017,21 +3065,13 @@ pub fn spawn_adguard_hosts_loop(state: Arc<AppState>, core: Arc<CoreManager>) {
         tokio::time::sleep(std::time::Duration::from_secs(10)).await;
         let mut next_retry_at: i64 = 0;
         loop {
+            let rt_dir = runtime_state_dir();
             let (urls, schedule, hosts_or_adguard_active) = {
                 let store = state.data.read().await;
                 let active_urls = collect_active_hosts_list_urls(&store);
-                let has_hosts = !active_urls.is_empty()
-                    || !store.settings.static_hosts.is_empty()
-                    || store.sections.iter().any(|s| {
-                        s.enabled
-                            && (s.connection_type == "hosts"
-                                || s.action == "hosts"
-                                || !s.hosts_list_urls.is_empty()
-                                || !s.dns_hosts.is_empty())
-                    });
-                (active_urls, auto_update_schedule(&store), has_hosts)
+                let active = has_active_adguard_or_hosts_config(&store, &active_urls, &rt_dir);
+                (active_urls, auto_update_schedule(&store), active)
             };
-            let rt_dir = runtime_state_dir();
             let last_ts = read_last_update_timestamp_in(&rt_dir);
             let now = unix_now_secs();
 
@@ -4247,4 +4287,96 @@ example.com#%#//scriptlet('noop')
         assert!(should_trigger_hosts_update(true, None, 0, 1060, 1060));
         assert!(should_trigger_hosts_update(true, Some(3600), 1000, 4600, 0));
     }
+    #[test]
+    fn detects_active_adguard_hosts_and_block_sections() {
+        let rt_dir = temp_rt_dir("active-config");
+        let mut store = RouterStoreData::default();
+        store.sections.clear();
+        store.settings.static_hosts.clear();
+        store.settings.block_doh = false;
+        #[cfg(feature = "parental")]
+        {
+            store.profiles.clear();
+            store.schedules.clear();
+        }
+        assert!(!has_active_adguard_or_hosts_config(&store, &[], &rt_dir));
+
+        let active_urls = vec!["https://example.invalid/hosts.txt".to_string()];
+        assert!(has_active_adguard_or_hosts_config(&store, &active_urls, &rt_dir));
+
+        store.settings.static_hosts.push("||ads.example^".into());
+        assert!(has_active_adguard_or_hosts_config(&store, &[], &rt_dir));
+        store.settings.static_hosts.clear();
+
+        store.settings.block_doh = true;
+        assert!(has_active_adguard_or_hosts_config(&store, &[], &rt_dir));
+        store.settings.block_doh = false;
+
+        for action in ["block", "reject"] {
+            store.sections = vec![crate::store::RoutingSection {
+                enabled: true,
+                action: action.to_string(),
+                connection_type: action.to_string(),
+                ..Default::default()
+            }];
+            assert!(
+                has_active_adguard_or_hosts_config(&store, &[], &rt_dir),
+                "active {action} section must keep DNS telemetry enabled"
+            );
+        }
+        store.sections.clear();
+
+        std::fs::write(rt_dir.join(format!("{TAG_BLOCK}.trs")), b"compiled rules").unwrap();
+        assert!(has_active_adguard_or_hosts_config(&store, &[], &rt_dir));
+        let _ = std::fs::remove_dir_all(&rt_dir);
+    }
+
+    #[test]
+    fn dns_flight_recorder_reject_entry_increments_adguard_stats() {
+        let rt_dir = temp_rt_dir("flight-dns-adguard-stats");
+        let mut store = RouterStoreData::default();
+        store.settings.block_doh = true;
+        assert!(has_active_adguard_or_hosts_config(&store, &[], &rt_dir));
+
+        let now = 1_700_000_500_i64;
+        let flight_json = json!({
+            "entries": [
+                {
+                    "id": 9101,
+                    "timestamp_ms": now * 1000,
+                    "network": "dns",
+                    "inbound": "dns-in",
+                    "source": "192.168.1.42",
+                    "host": "ads.tracker.example",
+                    "destination": "ads.tracker.example:53",
+                    "outbound": "reject",
+                    "status": "rejected",
+                    "rule": "rule_set=[adguard-block] => dns(reject)",
+                    "error_detail": "predefined NXDOMAIN"
+                }
+            ]
+        });
+
+        let added = ingest_core_telemetry_payloads_in(
+            &rt_dir,
+            &store,
+            &[],
+            None,
+            Some(&flight_json),
+            None,
+            now + 5,
+        )
+        .unwrap();
+        assert_eq!(added, 1);
+
+        let stats = query_dns_block_stats_in(&rt_dir, "24h", now + 5, &HashMap::new()).unwrap();
+        assert_eq!(stats.total_blocked, 1);
+        assert_eq!(stats.top_domains.len(), 1);
+        assert_eq!(stats.top_domains[0].domain, "ads.tracker.example");
+        assert_eq!(stats.clients.len(), 1);
+        assert_eq!(stats.clients[0].client_ip, "192.168.1.42");
+        assert_eq!(stats.clients[0].blocked_count, 1);
+        let _ = std::fs::remove_dir_all(&rt_dir);
+    }
+
 }

@@ -4,29 +4,27 @@ Last updated: 2026-12-09
 
 ## Current working checkpoint — 2026-12-09
 
-- Latest source: [`e8bdccb3`](https://github.com/Joka-kun/tachyon/commit/e8bdccb31ae48e4657f41c8138f4090d84261dca) on the existing `product` branch; implementation began in [`6865ae79`](https://github.com/Joka-kun/tachyon/commit/6865ae793341ede8ceb1189beea76f46287ceddd). No new branch or PR.
-- Low-RAM detection now has one source in `sys_info::read_total_ram_kb()`. It reuses the existing `parse_proc_meminfo_bytes` parser, caches only a positive `MemTotal` value in a Linux `OnceLock`, and retries failed/missing reads. `CoreManager` and `config_gen/network_lists.rs` delegate to this helper. The strict 256 MiB threshold and unknown-as-not-low-RAM behavior are preserved; a boundary/unknown regression test was added. No new dependency.
-- Exact-source CI [#3041](https://github.com/Joka-kun/tachyon/actions/runs/48305885113) for `f505478f`: ShellCheck/Packager, Frontend CI, Rust formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust dependency audit and MIPS32 atomic checks passed; musl cross-compilation/packaging was still running at last poll. CI #3042 for the initial cache commit was cancelled before starting when the formatting follow-up superseded it. Exact-source CI [#3043](https://github.com/Joka-kun/tachyon/actions/runs/48307124580) for `e8bdccb3` is pending.
-- Repository refs: `main`, `product`, and the historical qualification ref (3 total); 0 open PRs. No new branches, PRs or dependencies.
-- Tree audit at `e8bdccb3`: 660 tracked blobs / 29,187,390 bytes; 0 empty blobs, 0 duplicate SHA groups and 0 suspicious temporary/backup/cache paths. No safe deletion candidate established.
-- The upstream review now has one remaining code follow-up: extend AdGuard/hosts worker detection plus DNS reject telemetry. IPv4-mapped classification in `fe-app-tachyon/src/views/server.ts` is already byte-for-byte identical to upstream; no port is needed. Do not bulk-merge upstream.
-- `project/VPN/` remains unregistered in MCP Lab; available MCP Lab actions still do not provide workspace registration or shell execution. GitHub repository work is available directly.
+- Product branch before this pass: [`65e1a946`](https://github.com/Joka-kun/tachyon/commit/65e1a9460be3335c1c54ace654308ff74200964e). Work stays on `product`; no new branch or PR.
+- Low-RAM detection is centralized in `sys_info::read_total_ram_kb()`: successful positive `MemTotal` is cached in a Linux `OnceLock`, failed reads retry, and `CoreManager` plus `config_gen/network_lists.rs` use the same source. The strict 256 MiB threshold and Core memory-limit behavior remain unchanged.
+- `parse_cpu_totals` now preserves procfs field positions when a malformed counter occurs and uses saturating accumulation; regression tests cover malformed tokens and overflow.
+- Server-inbound isolation no longer rejects the entire `::ffff:0:0/96` range. Commit [`65e1a946`](https://github.com/Joka-kun/tachyon/commit/65e1a9460be3335c1c54ace654308ff74200964e) replaces it with eight mapped special/private ranges and tests that the blanket prefix is absent. Existing custom isolation and auth-user scoping are preserved.
+- This pass extends AdGuard/hosts worker activity to active list URLs, static hosts, `block_doh`, enabled `block`/`reject` sections, parental profiles/schedules when compiled, and existing compiled AdGuard block rulesets. It adds focused activation tests and a DNS flight-recorder `reject` regression test.
+- Exact-source CI #3041 for `f505478f`: ShellCheck/Packager, Frontend, Rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust dependency audit and MIPS32 checks passed; musl cross-compilation/packaging was still running at last poll. CI #3046 for `65e1a946` was pending before this pass; this combined source change triggers a fresh full CI run.
+- Repository remains on 3 refs (`main`, `product`, historical qualification ref) with 0 open PRs. Last tree audit found 660 tracked blobs, no empty/duplicate blobs and no suspicious temporary/backup/cache paths. This pass edits existing files only; no new dependencies or files. No safe deletion candidate was established.
+- Upstream reviewed through [`9d0f3b89`](https://github.com/Dushnilin/tachyon/commit/9d0f3b893e9cedeea134d6ed4f5539d350c16b75) (`2.0.3-beta.1`). Only narrow, relevant fixes are ported; WARP Auto and Tachyon Stream remain deferred. No bulk merge.
 - No Tachyon Core, router configuration, mini-PC service or deployed runtime was changed. No same-device OpenWrt benchmark is available; do not claim measured CPU/RSS/throughput gains.
 
 ## Upstream review — 2026-12-09
 
-- Reviewed upstream `Dushnilin/tachyon/main` through [`9d0f3b89`](https://github.com/Dushnilin/tachyon/commit/9d0f3b893e9cedeea134d6ed4f5539d350c16b75) (`2.0.3-beta.1)), including the intervening beta.7–beta.10 changes.
-- Already present in the fork: DNS block-stat ingestion and flight-recorder aggregation. The fork's existing inbound isolation and JSON inbound handling are custom implementations; do not overwrite them with upstream versions.
-- The mapped-IPv4 classification in `fe-app-tachyon/src/views/server.ts` is already byte-for-byte identical to upstream; close this candidate without a code change.
-- Remaining selected candidate: extend AdGuard/hosts worker activity detection to include `block_doh`, enabled `block`/`reject` sections, parental rules where compiled, and existing AdGuard block rulesets. Add coverage for DNS flight-recorder `reject` events.
-- Deferred: priority/Desync automatic failover and threshold recalibration (new runtime behavior; no same-router measurements yet); WARP Auto and its transport subsystem (not part of the minimal target); inbound wizard, favicon-provider chain and UI refresh-race work (not current performance priorities). The upstream `clients_managed` login patch is not directly portable because the fork's inbound schema does not expose that field. The upstream Light-only stub has no matching function in this fork.
-- Do not bulk-merge upstream or change Tachyon Core. Review and port only the two selected candidates with focused tests.
+- Already present in the fork: DNS block-stat ingestion, bounded/deduplicated statistics and flight-recorder aggregation. The fork's inbound isolation and JSON inbound handling remain custom implementations.
+- The IPv4-mapped isolation correction is complete in `src/config_gen.rs`; it blocks only the mapped special/private ranges rather than all IPv4-mapped IPv6 destinations.
+- AdGuard/hosts worker activation is the remaining narrow upstream compatibility change. The worker must stay active for DNS blockers and compiled AdGuard block rules even when there are no remote hosts-list URLs.
+- Deferred: priority/Desync automatic failover and threshold recalibration (no same-router measurements); WARP Auto and its transport subsystem (not part of the minimal target); inbound wizard, favicon-provider chain and UI refresh-race work (not current performance priorities). The upstream `clients_managed` login patch is not portable because the fork's inbound schema does not expose that field. Do not modify Tachyon Core.
+- Do not bulk-merge upstream; preserve the fork's minimal architecture and review only focused, tested changes.
 
 ## Next actions
 
-- [ ] Qualify the exact `e8bdccb3` source with all CI jobs; do not treat the RAM cache as complete until CI #3043 passes.
-- [x] Verify the historical qualification branch's two unique commits are already represented in `product` (`startup_projection` for `/api/diagnostics/config-plan` and projection-parity tests); no cherry-pick is required.
-- [ ] Extend AdGuard/hosts active-config detection and DNS flight-recorder `reject` telemetry coverage.
+- [ ] Qualify the combined source with the complete CI matrix, including musl cross-compilation, ARM packaging and Product ARM64 qualification.
 - [ ] Resume same-device CPU/RAM/throughput and allocation benchmarks when router execution access is available.
 
 ## 2026-12-09 — Exact-source Rust formatting recovery

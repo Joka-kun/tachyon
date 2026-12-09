@@ -854,3 +854,10 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - `sys_info::read_total_ram_kb` reads `/proc/meminfo` once and caches only a valid positive `MemTotal` in a process-wide `OnceLock`; failed reads are not cached so transient procfs failures can retry.
 - `network_lists::is_low_ram_device` and `CoreManager::read_total_ram_kb/use_low_ram_lists` delegate to this helper. The strict `< 256 MiB` threshold and Core memory-limit policy are unchanged. Unit tests cover the threshold boundary and unknown/zero values.
 - Exact-source CI #3042 is pending; the preceding source passed unit tests, Rustfmt and Clippy. No hardware benchmark or router deployment has been performed.
+
+
+## 2026-12-09 — AdGuard worker activation and DNS reject telemetry
+
+- The background worker must remain active when any effective DNS/hosts blocker is configured: remote list URLs, static hosts, DoH blocking, enabled block/reject routing sections, enabled parental profiles/schedules (when the feature is compiled), or persisted AdGuard block ruleset artifacts.
+- Keep the existing worker cadence and telemetry pipeline; this is activation correctness, not a new polling subsystem. Do not poll Core when neither an active blocker nor Core telemetry is active.
+- DNS flight-recorder entries with DNS network, reject outbound/status, and `dns(reject)` rule attribution are included in the existing bounded/deduplicated DNS block statistics. Regression tests cover worker activation sources and the reject event.
