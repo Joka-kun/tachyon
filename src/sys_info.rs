@@ -374,11 +374,10 @@ pub fn collect_host_info() -> HostSysInfo {
         {
             info.host_uptime_secs = secs as u64;
         }
-        if let Ok(loadavg) = std::fs::read_to_string("/proc/loadavg") {
-            let parts: Vec<&str> = loadavg.split_whitespace().take(3).collect();
-            if parts.len() == 3 {
-                info.load_avg = format!("{} / {} / {}", parts[0], parts[1], parts[2]);
-            }
+        if let Ok(loadavg) = std::fs::read_to_string("/proc/loadavg")
+            && let Some([one, five, fifteen]) = first_fields(&loadavg)
+        {
+            info.load_avg = format!("{one} / {five} / {fifteen}");
         }
         if let Some(rss) = read_proc_status_rss_bytes("/proc/self/status") {
             info.panel_rss_bytes = rss;
@@ -624,6 +623,16 @@ pub async fn discover_lan_devices_async() -> Vec<LanDevice> {
     base
 }
 
+// Borrow only the required prefix; procfs and DHCP rows may contain extra fields.
+fn first_fields<const N: usize>(line: &str) -> Option<[&str; N]> {
+    let mut fields = line.split_whitespace();
+    let mut result = [""; N];
+    for field in &mut result {
+        *field = fields.next()?;
+    }
+    Some(result)
+}
+
 fn discover_lan_devices_local() -> Vec<LanDevice> {
     let mut by_ip: HashMap<String, LanDevice> = HashMap::new();
     let default_iface = platform::detect_default_lan_iface();
@@ -632,15 +641,14 @@ fn discover_lan_devices_local() -> Vec<LanDevice> {
         && let Ok(leases) = std::fs::read_to_string("/tmp/dhcp.leases")
     {
         for line in leases.lines() {
-            let parts: Vec<&str> = line.split_whitespace().collect();
-            if parts.len() >= 4 {
-                let expires = parts[0].parse::<i64>().unwrap_or(0);
-                let mac = parts[1].to_ascii_uppercase();
-                let ip = parts[2].to_string();
-                let host = if parts[3] == "*" {
+            if let Some([expires, mac, ip, host]) = first_fields(line) {
+                let expires = expires.parse::<i64>().unwrap_or(0);
+                let mac = mac.to_ascii_uppercase();
+                let ip = ip.to_string();
+                let host = if host == "*" {
                     String::new()
                 } else {
-                    parts[3].to_string()
+                    host.to_string()
                 };
                 let vendor = lookup_mac_vendor(&mac);
                 by_ip.insert(
@@ -664,12 +672,10 @@ fn discover_lan_devices_local() -> Vec<LanDevice> {
         && let Ok(arp) = std::fs::read_to_string("/proc/net/arp")
     {
         for line in arp.lines().skip(1) {
-            let parts: Vec<&str> = line.split_whitespace().collect();
-            if parts.len() >= 6 {
-                let ip = parts[0].to_string();
-                let flags = parts[2];
-                let mac = parts[3].to_ascii_uppercase();
-                let dev = parts[5].to_string();
+            if let Some([ip, _, flags, mac, _, dev]) = first_fields(line) {
+                let ip = ip.to_string();
+                let mac = mac.to_ascii_uppercase();
+                let dev = dev.to_string();
                 if mac == "00:00:00:00:00:00" {
                     continue;
                 }
@@ -1327,6 +1333,26 @@ pub fn read_router_hostname() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_first_fields_borrows_required_prefix() {
+        assert_eq!(
+            first_fields::<3>(" 0.80\t0.50 0.30 1/120 123 "),
+            Some(["0.80", "0.50", "0.30"])
+        );
+        assert_eq!(
+            first_fields::<4>("0 aa:bb:cc:dd:ee:ff 192.168.1.2 * extra"),
+            Some(["0", "aa:bb:cc:dd:ee:ff", "192.168.1.2", "*"])
+        );
+        assert_eq!(
+            first_fields::<6>("192.168.1.2 0x1 0x2 aa:bb:cc:dd:ee:ff * br-lan"),
+            Some(["192.168.1.2", "0x1", "0x2", "aa:bb:cc:dd:ee:ff", "*", "br-lan"])
+        );
+        assert_eq!(first_fields::<3>("0.80 0.50"), None);
+        assert_eq!(first_fields::<4>("0 aa:bb:cc:dd:ee:ff 192.168.1.2"), None);
+        assert_eq!(first_fields::<6>("192.168.1.2 0x1 0x0 * *"), None);
+        assert_eq!(first_fields::<3>(" \t "), None);
+    }
 
     #[test]
     fn test_evaluate_smp_load_busy_single_and_quad_core() {
