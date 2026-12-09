@@ -83,6 +83,13 @@ AI Doctor v4 assembles a comparatively large async analysis future. Heap-pin tha
 - AmneziaWG/Phobos parser helpers belong in `config_gen/amnezia.rs` alongside the existing VPN/Xray parser. During extraction, retain exactly one implementation of each function and preserve the old parser entry points.
 - JSON and Clash YAML subscription payload parsing belongs in `config_gen/subscription.rs`; preserve the existing parent API and recursion-depth guard.
 
+## Host RAM capacity detection — 2026-12-09
+
+- `sys_info::read_total_ram_kb()` is the single source for physical `MemTotal`. It reuses `parse_proc_meminfo_bytes` rather than maintaining a second parser.
+- Cache only a positive result in a Linux `OnceLock`; failed, missing or malformed reads are not cached, so a later call can retry.
+- `CoreManager::read_total_ram_kb`, `CoreManager::use_low_ram_lists` and `config_gen/network_lists::is_low_ram_device` delegate to the shared helper. Preserve the strict `< 256 MiB` threshold; unknown memory must not activate the low-RAM list profile.
+- This removes repeated `/proc/meminfo` reads from repeated rule-reference checks and avoids divergent thresholds. It is a structural I/O reduction, not a measured data-plane speedup.
+
 ## Cleanup policy
 
 Before deleting any file, verify references in Rust/frontend source, build scripts, packaging manifests, CI, docs, tests and downstream compatibility paths. Retain tests, migration fixtures, provenance and compatibility re-exports unless a separate removal proof exists.

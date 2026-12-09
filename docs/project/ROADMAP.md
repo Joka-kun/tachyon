@@ -4,13 +4,14 @@ Last updated: 2026-12-09
 
 ## Current working checkpoint — 2026-12-09
 
-- Code source: [`6865ae79`](https://github.com/Joka-kun/tachyon/commit/6865ae793341ede8ceb1189beea76f46287ceddd) on the existing `product` branch. It includes the legacy Linux MemAvailable fallback and consumer propagation, nullable stability RAM metrics, the frontend RAM compatibility types, and a shared process-lifetime cache for physical `MemTotal` used by low-RAM list selection and Core memory policy.
-- Exact-source CI [#3042](https://github.com/Joka-kun/tachyon/actions/runs/48306970505) for `6865ae79` is pending. CI #3041 for predecessor `f505478f`: ShellCheck/Packager and Frontend passed; Rust formatting and Clippy passed; unit tests, service-probe prerequisites, Pure-Rust audit and MIPS32 checks passed; musl cross-compilation is running and ARM packaging remains pending. Do not mark the latest source qualified until #3042 passes all jobs.
-- Repository remains at 3 refs (`main`, `product`, historical qualification ref) and 0 open PRs. No new branches, PRs or dependencies.
-- MCP Lab Core/Broker are Ready, but only `capacity-test` and `mcp-lab` are registered. `project/VPN/` is not registered, and the exposed MCP Lab actions do not provide workspace registration or shell execution.
-- Tree audit at `6865ae79`: 660 tracked blobs / 29,187,391 bytes; 0 empty blobs, 0 duplicate SHA groups and 0 suspicious temporary/backup/cache paths. No safe deletion candidate established. No files or dependencies were added.
-- Next scoped upstream candidates: replace the overbroad IPv4-mapped server-isolation CIDR with specific special/private ranges, then extend AdGuard active-config detection and DNS reject telemetry, each with focused regression tests. Defer runtime failover/threshold changes until same-router measurements are available.
-- No same-device OpenWrt benchmark or deployment was performed. No Tachyon Core, router configuration, mini-PC service or deployed runtime was changed.
+- Latest source: [`e8bdccb3`](https://github.com/Joka-kun/tachyon/commit/e8bdccb31ae48e4657f41c8138f4090d84261dca) on the existing `product` branch; implementation began in [`6865ae79`](https://github.com/Joka-kun/tachyon/commit/6865ae793341ede8ceb1189beea76f46287ceddd). No new branch or PR.
+- Low-RAM detection now has one source in `sys_info::read_total_ram_kb()`. It reuses the existing `parse_proc_meminfo_bytes` parser, caches only a positive `MemTotal` value in a Linux `OnceLock`, and retries failed/missing reads. `CoreManager` and `config_gen/network_lists.rs` delegate to this helper. The strict 256 MiB threshold and unknown-as-not-low-RAM behavior are preserved; a boundary/unknown regression test was added. No new dependency.
+- Exact-source CI [#3041](https://github.com/Joka-kun/tachyon/actions/runs/48305885113) for `f505478f`: ShellCheck/Packager, Frontend CI, Rust formatting, Clippy, unit tests, service-probe prerequisites, Pure-Rust dependency audit and MIPS32 atomic checks passed; musl cross-compilation/packaging was still running at last poll. CI #3042 for the initial cache commit was cancelled before starting when the formatting follow-up superseded it. Exact-source CI [#3043](https://github.com/Joka-kun/tachyon/actions/runs/48307124580) for `e8bdccb3` is pending.
+- Repository refs: `main`, `product`, and the historical qualification ref (3 total); 0 open PRs. No new branches, PRs or dependencies.
+- Tree audit at `e8bdccb3`: 660 tracked blobs / 29,187,390 bytes; 0 empty blobs, 0 duplicate SHA groups and 0 suspicious temporary/backup/cache paths. No safe deletion candidate established.
+- The upstream review remains scoped to two follow-ups: correct IPv4-mapped server-isolation CIDRs and extend AdGuard/hosts worker detection plus DNS reject telemetry. Do not bulk-merge upstream.
+- `project/VPN/` remains unregistered in MCP Lab; available MCP Lab actions still do not provide workspace registration or shell execution. GitHub repository work is available directly.
+- No Tachyon Core, router configuration, mini-PC service or deployed runtime was changed. No same-device OpenWrt benchmark is available; do not claim measured CPU/RSS/throughput gains.
 
 ## Upstream review — 2026-12-09
 
@@ -24,9 +25,9 @@ Last updated: 2026-12-09
 
 ## Next actions
 
-- [ ] Qualify the exact `f505478f` source with all CI jobs before treating the memory/diagnostics work as complete.
-- [ ] Port and test the mapped-IPv4 server-isolation correction.
-- [ ] Port and test AdGuard active-config detection and DNS reject telemetry coverage.
+- [ ] Qualify the exact `e8bdccb3` source with all CI jobs; do not treat the RAM cache as complete until CI #3043 passes.
+- [ ] Port and test the mapped-IPv4 server-isolation correction without changing existing custom inbound isolation.
+- [ ] Extend AdGuard/hosts active-config detection and DNS flight-recorder `reject` telemetry coverage.
 - [ ] Resume same-device CPU/RAM/throughput and allocation benchmarks when router execution access is available.
 
 ## 2026-12-09 — Exact-source Rust formatting recovery
