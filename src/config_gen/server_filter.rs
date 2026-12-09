@@ -1368,17 +1368,14 @@ fn candidate_matches_criteria(
                 .regexes
                 .iter_mut()
                 .any(|regex| regex.is_match(tag) || regex.is_match(display_name)));
-    let country_matched = !prefix_matched
-        && !name_matched
-        && criteria.countries_configured
-        && {
-            let country_code = country_code.get();
-            !country_code.is_empty()
-                && criteria
-                    .countries
-                    .iter()
-                    .any(|country| country.trim().eq_ignore_ascii_case(country_code))
-        };
+    let country_matched = !prefix_matched && !name_matched && criteria.countries_configured && {
+        let country_code = country_code.get();
+        !country_code.is_empty()
+            && criteria
+                .countries
+                .iter()
+                .any(|country| country.trim().eq_ignore_ascii_case(country_code))
+    };
     let base_configured = !criteria.prefixes.is_empty()
         || !criteria.outbounds_filter.is_empty()
         || criteria.regex_configured
@@ -1629,7 +1626,8 @@ pub(super) fn apply_server_filter_spec<O: std::borrow::Borrow<Value>>(
             };
             let mut name_match =
                 needs_outbound_name_match.then(|| ServerNameCandidate::new(tag, &known_prefixes));
-            let mut country_code = LazyCountryCode::new(tag, display_name, use_flag_only, needs_country);
+            let mut country_code =
+                LazyCountryCode::new(tag, display_name, use_flag_only, needs_country);
             let ob_meta = outbound_meta
                 .as_ref()
                 .and_then(|meta| meta.get(tag.as_str()));
