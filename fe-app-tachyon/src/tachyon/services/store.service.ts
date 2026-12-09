@@ -284,6 +284,11 @@ export interface StoreType {
     mem_used_mb?: number;
     mem_free_mb?: number;
     mem_used_pct?: number;
+    // Legacy/compatibility aliases exposed by GetSystemInfo payloads.
+    ram_total_mb?: number;
+    ram_free_mb?: number | null;
+    ram_available_unknown?: boolean;
+    mem_avail_unknown?: boolean;
     conntrack_count?: number;
     conntrack_max?: number;
     dns_type?: string;
