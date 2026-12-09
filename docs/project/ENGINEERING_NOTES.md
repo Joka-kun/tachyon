@@ -833,3 +833,10 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - Invalid/missing fields are not conflated with a valid `MemAvailable: 0`. If neither modern nor fallback fields are usable, `mem_avail_unknown=true`, `mem_used_bytes=0`; consumers must check the flag before interpreting used/available RAM. Missing `/proc/meminfo` or `MemTotal` is also treated as unknown.
 - Watchdog skips only the host-memory percentage trigger when unknown; Core pressure and configured Core-memory limits remain active. Diagnostics omits the low-memory finding and reports RAM as n/a. AI/diagnostic JSON returns null available bytes plus the flag. UBUS status, stability metrics and diagnostic reports preserve the unknown state; Telegram local status and fleet snapshots display n/a rather than fabricated usage while preserving legacy remote payload compatibility.
 - No threshold change, new dependency, Core modification, or router deployment. Exact-source CI is required before qualification.
+
+
+## Nullable RAM telemetry in UBUS and frontend — 2026-12-09
+
+- Stability memory metrics `free_kb`, `available_kb`, `used_kb`, and `used_pct` are nullable when the host cannot report a trustworthy availability estimate. The TypeScript contract reflects this and accepts optional `ram_available_unknown` for older daemons.
+- Stability Report uses a neutral unavailable state (`—`) instead of a fabricated zero-percent bar. The diagnostic system card uses host RAM fields as fallback, omits the percentage/progress bar when availability is unknown, and does not render a zero-sized total as a real measurement.
+- The RAM card calculation uses explicit branches for unknown, free, and used values to avoid treating absent telemetry as a valid zero. Regression coverage verifies unknown RAM in Stability Report; exact-source CI is required for the current source.
