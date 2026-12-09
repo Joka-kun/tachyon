@@ -868,3 +868,12 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - Commit [`2566b8bd`](https://github.com/Joka-kun/tachyon/commit/2566b8bdca3cbcc9220e1b4bc3b96caed31a7907) applies only those formatting changes; no runtime behavior changed.
 - Exact-source CI [#3049](https://github.com/Joka-kun/tachyon/actions/runs/48344461537) runs against `2566b8bd`. ShellCheck/Packager passed; Frontend is running; Rust and Product ARM64 qualification have not yet completed. Do not mark the source qualified until every required job passes.
 - Continue on `product` only. No new files, dependencies, branches or PRs. No Core edits, router deployment or hardware benchmark.
+
+
+## Port-filter precompilation and AdGuard worker idle-path reduction — 2026-12-09
+
+- Port filter strings are compiled once per `apply_server_filter_spec` call into inclusive numeric `PortFilter` ranges; candidate matching no longer parses strings per outbound. Compilation is skipped unless the relevant mode and proxy-parameter switch are active.
+- Invalid-only configured include filters remain active and reject candidates instead of silently turning into an unconfigured filter. Exact ports, range delimiters, zero and reversed-range semantics are covered by tests. Range coalescing/binary search is deferred until profiling shows the linear interval scan matters.
+- AdGuard/hosts activity detection is split into an in-memory config check and a compiled-rule check after the store read lock is released. The latter uses `resolve_tier_ruleset_in` for `adguard-block` and `adguard-block-important`, so empty generated JSON buckets do not cause unnecessary 10-second telemetry polling.
+- Tests cover empty JSON buckets, populated normal and important block buckets, and configured blocker activation. No runtime cadence change, dependency, Core change, router deployment or hardware benchmark.
+- CI #3049 for predecessor `2566b8bd` passed Rustfmt, Clippy and unit tests; cross-target musl and ARM packaging were still running at last poll. CI #3053 for current `aa7fc52f` is pending; keep qualification open until all required jobs pass.

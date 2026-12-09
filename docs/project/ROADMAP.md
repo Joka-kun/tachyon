@@ -4,28 +4,29 @@ Last updated: 2026-12-09
 
 ## Current working checkpoint — 2026-12-09
 
-- Current source: [`2566b8bd`](https://github.com/Joka-kun/tachyon/commit/2566b8bdca3cbcc9220e1b4bc3b96caed31a7907) on the existing `product` branch. It includes the AdGuard telemetry and mapped-IPv4 fixes plus formatting-only CI recovery; no new branch or PR.
-- Low-RAM detection is centralized in `sys_info::read_total_ram_kb()`: successful positive `MemTotal` is cached in a Linux `OnceLock`, failed reads retry, and `CoreManager` plus `config_gen/network_lists.rs` use the same source. The strict 256 MiB threshold and Core memory-limit behavior remain unchanged.
-- `parse_cpu_totals` now preserves procfs field positions when a malformed counter occurs and uses saturating accumulation; regression tests cover malformed tokens and overflow.
-- Server-inbound isolation no longer rejects the entire `::ffff:0:0/96` range. Commit [`65e1a946`](https://github.com/Joka-kun/tachyon/commit/65e1a9460be3335c1c54ace654308ff74200964e) replaces it with eight mapped special/private ranges and tests that the blanket prefix is absent. Existing custom isolation and auth-user scoping are preserved.
-- This pass extends AdGuard/hosts worker activity to active list URLs, static hosts, `block_doh`, enabled `block`/`reject` sections, parental profiles/schedules when compiled, and existing compiled AdGuard block rulesets. It adds focused activation tests and a DNS flight-recorder `reject` regression test.
-- Exact-source CI [#3041](https://github.com/Joka-kun/tachyon/actions/runs/48305885113) for predecessor `f505478f` completed successfully. CI [#3048](https://github.com/Joka-kun/tachyon/actions/runs/48308646931) for code source `9fee513c` failed only at `cargo fmt --all --check`; Frontend and ShellCheck/Packager passed, while Rustfmt, Clippy, unit tests, cross-target packaging and Product ARM64 qualification were not all completed. Commit [`2566b8bd`](https://github.com/Joka-kun/tachyon/commit/2566b8bdca3cbcc9220e1b4bc3b96caed31a7907) applies only the exact formatter output in the two affected test files. Exact-source CI [#3049](https://github.com/Joka-kun/tachyon/actions/runs/48344461537) is now running on `2566b8bd`; ShellCheck/Packager passed, Frontend is in progress and Rust/ARM qualification remain pending.
-- Repository remains on 3 refs (`main`, `product`, historical qualification ref) with 0 open PRs. Last tree audit found 660 tracked blobs, no empty/duplicate blobs and no suspicious temporary/backup/cache paths. This pass edits existing files only; no new dependencies or files. No safe deletion candidate was established.
-- Upstream reviewed through [`9d0f3b89`](https://github.com/Dushnilin/tachyon/commit/9d0f3b893e9cedeea134d6ed4f5539d350c16b75) (`2.0.3-beta.1`). Only narrow, relevant fixes are ported; WARP Auto and Tachyon Stream remain deferred. No bulk merge.
-- No Tachyon Core, router configuration, mini-PC service or deployed runtime was changed. No same-device OpenWrt benchmark is available; do not claim measured CPU/RSS/throughput gains.
+- Current source: [`aa7fc52f`](https://github.com/Joka-kun/tachyon/commit/aa7fc52f76ba0e9a26f32514f90944b9f82881e8) on the existing `product` branch. No new branches or PRs.
+- Low-RAM detection has one source in `sys_info::read_total_ram_kb()`, caches only positive `MemTotal` on Linux, retries failed reads, and preserves the strict 256 MiB threshold. CPU procfs parsing preserves field positions across malformed counters and uses saturating sums.
+- IPv4-mapped inbound isolation blocks only the mapped special/private ranges rather than the whole `::ffff:0:0/96`; existing custom inbound isolation and auth-user scoping remain intact.
+- AdGuard/hosts worker activation covers remote lists, static hosts, DoH blocking, enabled block/reject sections, compiled parental policies where enabled, and actual compiled block rules. The latest worker change separates pure config checks from filesystem checks, releases the store read lock before resolving rulesets, and uses `resolve_tier_ruleset_in` so empty generated JSON files do not keep DNS telemetry polling active. Regression tests cover empty, normal and important rulesets.
+- Port filters are parsed once into numeric `PortFilter` ranges before outbound candidate traversal. Compilation runs only when the corresponding include/exclude mode and proxy-parameter switch are enabled. Invalid-only configured include filters remain rejecting; exact ports, ranges, zero and reversed-range behavior have regression coverage. No interval merging or more complex index was added without profiling evidence.
+- CI #3048 failed only at Rust formatting; [`2566b8bd`](https://github.com/Joka-kun/tachyon/commit/2566b8bdca3cbcc9220e1b4bc3b96caed31a7907) applied the exact formatter output. CI [#3049](https://github.com/Joka-kun/tachyon/actions/runs/48344461537) for that predecessor passed Frontend, ShellCheck/Packager, Rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust dependency audit and MIPS32 checks; musl cross-compilation was running at last poll, with ARM packaging still pending. Exact-source CI [#3053](https://github.com/Joka-kun/tachyon/actions/runs/48345441644) for current HEAD `aa7fc52f` is pending. Do not mark the current source qualified until the full matrix completes.
+- Repository remains on 3 refs (`main`, `product`, historical qualification ref) and 0 open PRs. Current tree audit: 660 tracked blobs / 29,200,804 bytes; 0 empty blobs, 0 duplicate SHA groups and 0 suspicious temporary/backup/cache paths. No files or dependencies were added or removed; no safe deletion candidate was proven.
+- Upstream reviewed through [`f022f891`](https://github.com/Dushnilin/tachyon/commit/f022f89171afb15379262c8ac4ea7ebb7bc80c9b), `2.0.3-beta.3`. Multi-peer AWG/WireGuard and DLNA/SSDP feature expansion is not bulk-ported; the fork has no `tachyon-stream` module, so the beta.3 `setsockopt` FFI correction has no matching target. Continue selective review only.
+- Tachyon Core remains original. No router configuration, mini-PC service or deployed runtime was changed. No same-device OpenWrt benchmark is available; do not claim measured CPU/RSS/throughput gains.
 
 ## Upstream review — 2026-12-09
 
-- Already present in the fork: DNS block-stat ingestion, bounded/deduplicated statistics and flight-recorder aggregation. The fork's inbound isolation and JSON inbound handling remain custom implementations.
-- The IPv4-mapped isolation correction is complete in `src/config_gen.rs`; it blocks only the mapped special/private ranges rather than all IPv4-mapped IPv6 destinations.
-- AdGuard/hosts worker activation and DNS flight-recorder `reject` telemetry are now ported in [`9fee513c`](https://github.com/Joka-kun/tachyon/commit/9fee513c03119cba924d62668b866eb7e5bcddb9). The worker remains active for configured DNS blockers and compiled AdGuard rules even when no remote hosts-list URLs exist.
-- Deferred: priority/Desync automatic failover and threshold recalibration (no same-router measurements); WARP Auto and its transport subsystem (not part of the minimal target); inbound wizard, favicon-provider chain and UI refresh-race work (not current performance priorities). The upstream `clients_managed` login patch is not portable because the fork's inbound schema does not expose that field. Do not modify Tachyon Core.
-- Do not bulk-merge upstream; preserve the fork's minimal architecture and review only focused, tested changes.
+- Already present in the fork: DNS block-stat ingestion, bounded/deduplicated statistics and flight-recorder aggregation. Inbound isolation and JSON inbound handling remain custom implementations.
+- Completed narrow ports: mapped-IPv4 isolation correction; AdGuard worker activation for configured blockers and compiled rules; DNS flight-recorder `reject` telemetry.
+- Deferred: priority/Desync automatic failover and threshold recalibration (no same-router measurements); WARP Auto and its transport subsystem; multi-peer AWG/WireGuard UI/API expansion; DLNA/SSDP support. These are feature or runtime changes, not safe architecture/performance-only merges. Do not modify Tachyon Core or bulk-merge upstream.
+- The upstream beta.3 `tachyon-stream` FFI fix is not applicable because this fork contains no corresponding stream module.
+- Preserve the minimal architecture and port only focused changes with tests.
 
 ## Next actions
 
-- [ ] Complete exact-source CI #3049 on `2566b8bd`, including Frontend, Rustfmt, Clippy, unit tests, musl cross-compilation, ARM packaging and Product ARM64 qualification.
-- [ ] Resume same-device CPU/RAM/throughput and allocation benchmarks when router execution access is available.
+- [ ] Complete exact-source CI #3053 for `aa7fc52f`, including Rust, musl cross-compilation, ARM packaging and Product ARM64 qualification.
+- [ ] Run same-device CPU/RAM/throughput and allocation benchmarks when router execution access is available.
+- [ ] Continue profiling-driven simplification; do not add range indexes, caches or dependencies without evidence.
 
 ## 2026-12-09 — Exact-source Rust formatting recovery
 
