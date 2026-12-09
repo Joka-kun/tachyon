@@ -1801,7 +1801,6 @@ mod filter_country_criteria_tests {
             transports: &[],
             securities: &[],
             ports: &[],
-
             ports_configured: false,
         };
 
@@ -1977,7 +1976,6 @@ mod server_filter_evaluation_tests {
             transports: &[],
             securities: &[],
             ports: &[],
-
             ports_configured: false,
         };
         let mut country_code = LazyCountryCode::new("EU Berlin", "EU Berlin", false, true);
@@ -2012,7 +2010,6 @@ mod server_filter_evaluation_tests {
             transports: &[],
             securities: &[],
             ports: &[],
-
             ports_configured: false,
         };
         let mut country_code = LazyCountryCode::new("DE Berlin", "DE Berlin", false, false);
