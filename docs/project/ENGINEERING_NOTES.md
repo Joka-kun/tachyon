@@ -877,3 +877,11 @@ OpenWrt/Entware watchdog, quick-fix and reconciliation paths should not clone th
 - AdGuard/hosts activity detection is split into an in-memory config check and a compiled-rule check after the store read lock is released. A worker-local `CompiledBlockRulesCache` caches JSON bucket parse results by file length and modification time; metadata is checked each loop, but JSON is parsed only when a file changes. Missing JSON falls back to the cheap `.trs` magic/metadata check. This avoids re-parsing populated JSON rulesets on every 10-second telemetry loop while preserving empty-bucket semantics.
 - Tests cover empty JSON buckets, populated normal and important block buckets, and configured blocker activation. No runtime cadence change, dependency, Core change, router deployment or hardware benchmark.
 - CI #3049 for predecessor `2566b8bd` passed Frontend, ShellCheck/Packager, Rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust dependency audit, MIPS32 and musl cross-compilation; ARMv6/ARMv7 packaging is still running. CI #3054 for current `c96ead7e` is pending; keep qualification open until all required jobs pass.
+
+
+## AdGuard ruleset activity cache — 2026-12-09
+
+- The idle worker checks only the normal and important block tiers. JSON activity is cached by file path, length and modification time; unchanged large JSON buckets are not read and parsed on every 10-second loop.
+- If a JSON bucket is absent, the check falls back to native TRS magic/size validation. If JSON exists but is empty or invalid, it is treated as inactive, matching `resolve_tier_ruleset_in` precedence.
+- The cache is bounded to two paths and owned by the worker task; no global lock, background cache service, new dependency or extra thread was introduced.
+- Regression tests cover repeated cached-empty checks and invalidation when a populated normal or important block bucket is written. Same-device impact remains unmeasured; keep exact-source CI #3054 as the qualification gate.
