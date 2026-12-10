@@ -433,15 +433,22 @@ pub(super) struct DeviceTargetResolver {
 
 impl DeviceTargetResolver {
     pub(super) fn resolve(&self, items: &[String]) -> Vec<String> {
+        self.resolve_with_loader(items, || {
+            let arp = std::fs::read_to_string("/proc/net/arp").unwrap_or_default();
+            let leases = std::fs::read_to_string("/tmp/dhcp.leases").unwrap_or_default();
+            parse_device_target_snapshot(&arp, &leases)
+        })
+    }
+
+    fn resolve_with_loader<F>(&self, items: &[String], load: F) -> Vec<String>
+    where
+        F: FnOnce() -> DeviceTargetSnapshot,
+    {
         let parsed = parse_device_targets(items);
         if parsed.macs.is_empty() {
             return resolve_parsed_device_targets(parsed, None);
         }
-        let snapshot = self.snapshot.get_or_init(|| {
-            let arp = std::fs::read_to_string("/proc/net/arp").unwrap_or_default();
-            let leases = std::fs::read_to_string("/tmp/dhcp.leases").unwrap_or_default();
-            parse_device_target_snapshot(&arp, &leases)
-        });
+        let snapshot = self.snapshot.get_or_init(load);
         resolve_parsed_device_targets(parsed, Some(snapshot))
     }
 }
@@ -528,6 +535,62 @@ mod tests {
             resolve_device_targets_with_tables(&items, arp, leases),
             vec!["192.0.2.2/32", "192.0.2.5/32", "2001:db8::1/128"]
         );
+    }
+
+    #[test]
+    fn device_target_resolver_loads_snapshot_lazily_once_per_compilation() {
+        let resolver = DeviceTargetResolver::default();
+        let loads = std::cell::Cell::new(0usize);
+        let ip_only = vec!["192.0.2.7".to_string()];
+        assert_eq!(
+            resolver.resolve_with_loader(&ip_only, || {
+                loads.set(loads.get() + 1);
+                DeviceTargetSnapshot::default()
+            }),
+            vec!["192.0.2.7/32"]
+        );
+        assert_eq!(loads.get(), 0, "IP-only targets must not load ARP/DHCP");
+
+        let arp = "IP address HW type Flags HW address Mask Device\n";
+        let initial_leases = concat!(
+            "0 aa:bb:cc:dd:ee:ff 192.0.2.5 host *\n",
+            "0 00:11:22:33:44:55 192.0.2.6 host *\n",
+        );
+        let updated_leases = concat!(
+            "0 aa:bb:cc:dd:ee:ff 192.0.2.8 host *\n",
+            "0 00:11:22:33:44:55 192.0.2.9 host *\n",
+        );
+        let mac_a = vec!["aa:bb:cc:dd:ee:ff".to_string()];
+        assert_eq!(
+            resolver.resolve_with_loader(&mac_a, || {
+                loads.set(loads.get() + 1);
+                parse_device_target_snapshot(arp, initial_leases)
+            }),
+            vec!["192.0.2.5/32"]
+        );
+        assert_eq!(loads.get(), 1);
+
+        let mac_b = vec!["00:11:22:33:44:55".to_string()];
+        assert_eq!(
+            resolver.resolve_with_loader(&mac_b, || {
+                loads.set(loads.get() + 1);
+                parse_device_target_snapshot(arp, updated_leases)
+            }),
+            vec!["192.0.2.6/32"],
+            "one compilation must reuse its original ARP/DHCP snapshot"
+        );
+        assert_eq!(loads.get(), 1);
+
+        let next_compilation = DeviceTargetResolver::default();
+        assert_eq!(
+            next_compilation.resolve_with_loader(&mac_b, || {
+                loads.set(loads.get() + 1);
+                parse_device_target_snapshot(arp, updated_leases)
+            }),
+            vec!["192.0.2.9/32"],
+            "a fresh compilation must observe updated DHCP leases"
+        );
+        assert_eq!(loads.get(), 2);
     }
 
     #[test]
