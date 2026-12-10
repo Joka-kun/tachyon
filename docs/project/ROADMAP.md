@@ -2,9 +2,10 @@
 
 Last updated: 2026-12-10
 
-## Current working checkpoint — 2026-12-09
+## Current working checkpoint — 2026-12-10
 
-- Current source: [`2edc016a`](https://github.com/Joka-kun/tachyon/commit/2edc016ac4f9c06264be553aea4a222910b17eb8) on the existing `product` branch. No new branches or PRs.
+- Current source: [`1af22395`](https://github.com/Joka-kun/tachyon/commit/1af2239594322886dfaecba5de6f8e2afadb69d5) on the existing `product` branch. No new branches or PRs.
+- Exact-source CI #3070 is still running its ARMv6/ARMv7 package qualification after the Discord fixture correction in [`853e5e65`](https://github.com/Joka-kun/tachyon/commit/853e5e651a9d38e9f5c86cddf150070af0101322). The new per-build MAC/DHCP snapshot change is queued in CI #3071; do not claim qualification until both runs finish.
 - Upstream sync audit (2026-12-09): `Dushnilin/tachyon` `main` is at `80087800`; comparison with `product` has merge base `0d310934`, with upstream **132 commits / 261 changed paths ahead** and product **1457 commits ahead**. This is a genuine divergence, not a simple fast-forward. Confirmed upstream-only modules absent from this product tree include `src/warp_auto/`, `crates/tachyon-stream/`, `src/stream_mgr.rs`, `src/yaml_codec.rs`, `src/dns_doctor.rs`, `src/route_guard.rs`, `src/service_health.rs`, `src/tv_skip.rs`, `src/tdlt.rs`, `src/temp_overrides.rs` and `src/uplink_route_cache.rs`. Upstream also has additional optional dependencies for P-256/SEC1 and Tachyon Stream. No merge, cherry-pick, branch or PR was created. Do not claim latest-upstream parity until the 132-commit delta is reviewed and integrated without replacing fork-only work or modifying the external Tachyon Core.
 - Low-RAM detection has one source in `sys_info::read_total_ram_kb()`, caches only positive `MemTotal` on Linux, retries failed reads, and preserves the strict 256 MiB threshold. TCP tuning uses the shared `sys_info::is_low_ram_device()` predicate instead of a duplicate `/proc/meminfo` parser; the 256 MiB threshold and buffer choices are unchanged. CPU procfs parsing preserves field positions across malformed counters and uses saturating sums.
 - `read_boot_id()` caches a valid non-empty boot ID for the process; process-identity verification compares against the borrowed cached value without allocating a new `String`. Empty/unavailable procfs values retain the existing fallback and retry behavior. The AdGuard worker skips the last-update timestamp file read when there are no active remote list URLs.
@@ -34,10 +35,17 @@ Last updated: 2026-12-10
 
 ## Next actions
 
-- [ ] Run exact-source CI after correcting the Discord regression test fixture; require all Full/Light tests and target qualification to pass.
-- [ ] Reduce repeated MAC-to-IP resolution during one config build: share a lazy, per-compilation ARP/DHCP snapshot across global exclusions, profiles, schedules, console targets, routing sections and DNS rules; preserve fresh-per-build semantics and deterministic sorted output.
+- [ ] Complete exact-source CI #3070 (Discord fixture correction) and #3071 (per-compilation MAC/DHCP snapshot); require all Full/Light tests and target qualification to pass.
+- [x] Implement the lazy parsed MAC-to-IPv4 snapshot on the existing branch in [`1af22395`](https://github.com/Joka-kun/tachyon/commit/1af2239594322886dfaecba5de6f8e2afadb69d5); CI qualification remains pending.
 - [ ] Run same-device CPU/RAM/throughput and allocation benchmarks when router execution access is available.
 - [ ] Continue profiling-driven simplification; do not add range indexes, caches or dependencies without evidence.
+
+## 2026-12-10 — Per-compilation MAC/DHCP target snapshot
+
+- Code commit [`1af22395`](https://github.com/Joka-kun/tachyon/commit/1af2239594322886dfaecba5de6f8e2afadb69d5) introduces an explicit `DeviceTargetResolver` owned by one config compilation.
+- On the first MAC target only, it reads `/proc/net/arp` and `/tmp/dhcp.leases` and parses them once into a MAC-to-IPv4 index. Global exclusions, profiles, schedules, console targets, routing sections, fail-closed exclusions and DNS conditions share that index.
+- IP-only target lists do not trigger procfs/lease reads. The resolver is discarded after compilation, so changes to ARP/DHCP are visible on the next build. Final CIDRs remain deduplicated and sorted; no global TTL cache or dependency was added.
+- Exact-source CI #3071 is pending behind CI #3070. This is a structural optimization only; no same-router benchmark or measured percentage gain is claimed. No router configuration, runtime deployment, Tachyon Core or upstream code was changed.
 
 ## 2026-12-10 — Discord/Cloudflare regression test fixture correction
 
