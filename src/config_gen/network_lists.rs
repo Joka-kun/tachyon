@@ -424,7 +424,7 @@ pub(super) fn resolve_device_targets_with_tables(
 /// Lazily parses ARP and DHCP data once per config compilation.
 /// A fresh resolver per build makes lease changes visible on the next reload.
 #[derive(Default)]
-pub(super) struct DeviceTargetResolver {
+pub(crate) struct DeviceTargetResolver {
     snapshot: OnceCell<DeviceTargetSnapshot>,
 }
 

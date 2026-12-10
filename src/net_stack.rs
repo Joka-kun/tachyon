@@ -1388,8 +1388,9 @@ fn append_dns_redirect_chain(
     store: &RouterStoreData,
     bypass_ifaces: &[String],
     ipv6_active: bool,
+    device_targets: &crate::config_gen::DeviceTargetResolver,
 ) {
-    let (src_v4, src_v6) = crate::config_gen::collect_source_aware_dns_cidrs(store, ipv6_active);
+    let (src_v4, src_v6) = crate::config_gen::collect_source_aware_dns_cidrs_with_resolver(store, ipv6_active, device_targets);
     let has_source_dns = !src_v4.is_empty() || !src_v6.is_empty();
     let eff_dns_intercept = crate::store::effective_dns_intercept_all(store);
     if !eff_dns_intercept && !has_source_dns {
@@ -2478,7 +2479,20 @@ pub(crate) fn guest_mode_has_active_rules(gm: &crate::store::GuestModeConfig) ->
 }
 
 pub(crate) fn has_source_aware_dns(store: &RouterStoreData, ipv6_active: bool) -> bool {
-    let (v4, v6) = crate::config_gen::collect_source_aware_dns_cidrs(store, ipv6_active);
+    let device_targets = crate::config_gen::DeviceTargetResolver::default();
+    has_source_aware_dns_with_resolver(store, ipv6_active, &device_targets)
+}
+
+fn has_source_aware_dns_with_resolver(
+    store: &RouterStoreData,
+    ipv6_active: bool,
+    device_targets: &crate::config_gen::DeviceTargetResolver,
+) -> bool {
+    let (v4, v6) = crate::config_gen::collect_source_aware_dns_cidrs_with_resolver(
+        store,
+        ipv6_active,
+        device_targets,
+    );
     !v4.is_empty() || !v6.is_empty()
 }
 
@@ -2516,11 +2530,12 @@ fn append_guest_zero_trust_chain(
     ipv6_active: bool,
     fakeip_v6: &str,
     include_allow_proxy_accept: bool,
+    device_targets: &crate::config_gen::DeviceTargetResolver,
 ) {
     let (trusted_v4, trusted_v6, trusted_mac) =
         parse_guest_device_buckets(&store.guest_mode.trusted_devices);
     let admin_ports = collect_router_admin_ports(store);
-    let source_dns_active = has_source_aware_dns(store, ipv6_active);
+    let source_dns_active = has_source_aware_dns_with_resolver(store, ipv6_active, device_targets);
     let dns_ports_expr = if source_dns_active {
         format!("{{ 53, {} }}", crate::config_gen::SOURCE_DNS_INBOUND_PORT)
     } else {
@@ -2619,11 +2634,12 @@ fn append_selected_guest_rules(
     ipv6_active: bool,
     fakeip_v6: &str,
     include_allow_proxy_return: bool,
+    device_targets: &crate::config_gen::DeviceTargetResolver,
 ) {
     let (guests_v4, guests_v6, guests_mac) =
         parse_guest_device_buckets(&store.guest_mode.guest_devices);
     let admin_ports = collect_router_admin_ports(store);
-    let source_dns_active = has_source_aware_dns(store, ipv6_active);
+    let source_dns_active = has_source_aware_dns_with_resolver(store, ipv6_active, device_targets);
     let dns_ports_expr = if source_dns_active {
         format!("{{ 53, {} }}", crate::config_gen::SOURCE_DNS_INBOUND_PORT)
     } else {
@@ -2974,6 +2990,7 @@ fn compile_nftables_ruleset_full_with_opts(
 ) -> String {
     let ipv6_state = crate::store::resolve_effective_ipv6_state(&store.settings, wan6_available);
     let ipv6_active = ipv6_state.is_active();
+    let device_target_resolver = crate::config_gen::DeviceTargetResolver::default();
     let ipv6_mode_off = crate::store::normalize_ipv6_mode(&store.settings.ipv6_mode) == "off";
     let forward_guard = ipv6_state.is_leak_guard() || ipv6_mode_off;
     let need_localv6 = ipv6_active || forward_guard;
@@ -3074,7 +3091,7 @@ fn compile_nftables_ruleset_full_with_opts(
     if eff_webrtc {
         append_webrtc_filter_chain(&mut out, &tailscale_bypass_ifaces, &proxy_udp_ports_literal);
     }
-    append_dns_redirect_chain(&mut out, store, &tailscale_bypass_ifaces, ipv6_active);
+    append_dns_redirect_chain(&mut out, store, &tailscale_bypass_ifaces, ipv6_active, &device_target_resolver,);
     append_dnat_output_chains(
         &mut out,
         dnat_redirects,
@@ -3085,7 +3102,7 @@ fn compile_nftables_ruleset_full_with_opts(
     #[cfg(feature = "parental")]
     if guest_mode_has_active_rules(&store.guest_mode) && is_guest_mode_zero_trust(&store.guest_mode)
     {
-        append_guest_zero_trust_chain(&mut out, store, need_localv6, ipv6_active, fakeip_v6, true);
+        append_guest_zero_trust_chain(&mut out, store, need_localv6, ipv6_active, fakeip_v6, true, &device_target_resolver,);
     }
 
     let _ = writeln!(
@@ -3195,6 +3212,7 @@ fn compile_nftables_ruleset_full_with_opts(
                 ipv6_active,
                 fakeip_v6,
                 true,
+                &device_target_resolver,
             );
         }
     }
@@ -3792,11 +3810,12 @@ fn compile_tun_guard_ruleset_full(
 ) -> Option<String> {
     let ipv6_state = crate::store::resolve_effective_ipv6_state(&store.settings, wan6_available);
     let ipv6_active = ipv6_state.is_active();
+    let device_target_resolver = crate::config_gen::DeviceTargetResolver::default();
     let ipv6_mode_off = crate::store::normalize_ipv6_mode(&store.settings.ipv6_mode) == "off";
     let forward_guard = ipv6_state.is_leak_guard() || ipv6_mode_off;
     let eff_webrtc = crate::store::effective_webrtc_leak_protect(store);
     let eff_dns_intercept = crate::store::effective_dns_intercept_all(store);
-    let has_source_dns = has_source_aware_dns(store, ipv6_active);
+    let has_source_dns = has_source_aware_dns_with_resolver(store, ipv6_active, &device_target_resolver);
     let fail_closed = direct_fallback_veto(store).is_some();
     #[cfg(feature = "parental")]
     let guest_active = guest_mode_has_active_rules(&store.guest_mode);
@@ -3877,6 +3896,7 @@ fn compile_tun_guard_ruleset_full(
                 ipv6_active,
                 fakeip_v6,
                 false,
+                &device_target_resolver,
             );
         }
         let _ = writeln!(
@@ -3902,6 +3922,7 @@ fn compile_tun_guard_ruleset_full(
                 ipv6_active,
                 fakeip_v6,
                 false,
+                &device_target_resolver,
             );
         }
         let _ = writeln!(out, "    }}");
@@ -3921,7 +3942,7 @@ fn compile_tun_guard_ruleset_full(
     }}"
         );
     }
-    append_dns_redirect_chain(&mut out, store, &bypass_ifaces, ipv6_active);
+    append_dns_redirect_chain(&mut out, store, &bypass_ifaces, ipv6_active, &device_target_resolver,);
     append_dnat_output_chains(
         &mut out,
         dnat_redirects,

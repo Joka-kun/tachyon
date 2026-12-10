@@ -47,9 +47,8 @@ mod xray;
 pub(crate) use self::network_lists::is_low_ram_device;
 #[cfg(test)]
 use self::network_lists::resolve_device_targets_with_tables;
-use self::network_lists::{
-    DeviceTargetResolver, IpOnlyRulesetCache, is_ip_only_ruleset_tag, parse_valid_cidr_token,
-};
+pub(crate) use self::network_lists::DeviceTargetResolver;
+use self::network_lists::{IpOnlyRulesetCache, is_ip_only_ruleset_tag, parse_valid_cidr_token};
 pub use self::network_lists::{
     canonical_community_subnet_service, community_service_has_subnet_list, community_subnet_url,
     is_community_list_token, is_local_ruleset_path, is_remote_ruleset_url, parse_valid_cidr_list,
@@ -9838,7 +9837,7 @@ pub(crate) fn collect_source_aware_dns_cidrs(
     collect_source_aware_dns_cidrs_with_resolver(store, ipv6_active, &resolver)
 }
 
-fn collect_source_aware_dns_cidrs_with_resolver(
+pub(crate) fn collect_source_aware_dns_cidrs_with_resolver(
     store: &RouterStoreData,
     ipv6_active: bool,
     device_target_resolver: &DeviceTargetResolver,
