@@ -378,8 +378,7 @@ fn parse_device_target_snapshot(arp_content: &str, leases_content: &str) -> Devi
     }
     for line in leases_content.lines() {
         let mut fields = line.split_whitespace();
-        let (Some(_expires), Some(mac), Some(ip)) =
-            (fields.next(), fields.next(), fields.next())
+        let (Some(_expires), Some(mac), Some(ip)) = (fields.next(), fields.next(), fields.next())
         else {
             continue;
         };
@@ -400,9 +399,7 @@ fn resolve_parsed_device_targets(
     if let Some(snapshot) = snapshot {
         for mac in &parsed.macs {
             if let Some(ips) = snapshot.ips_by_mac.get(mac) {
-                parsed
-                    .cidrs
-                    .extend(ips.iter().map(|ip| format!("{ip}/32")));
+                parsed.cidrs.extend(ips.iter().map(|ip| format!("{ip}/32")));
             }
         }
     }

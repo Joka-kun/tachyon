@@ -13627,8 +13627,11 @@ fn build_condition_rule(
                     if let Some(m) = child_val.as_object_mut() {
                         m.remove("outbound");
                     }
-                    let (child_exc_dom_subs, child_exc_subs) =
-                        collect_condition_exclusion_subrules(child_cond, enable_ipv6, device_target_resolver);
+                    let (child_exc_dom_subs, child_exc_subs) = collect_condition_exclusion_subrules(
+                        child_cond,
+                        enable_ipv6,
+                        device_target_resolver,
+                    );
                     let wrapped_child = wrap_rule_with_inverted_subrules(
                         child_val,
                         &child_exc_dom_subs,
