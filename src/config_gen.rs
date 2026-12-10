@@ -44,10 +44,10 @@ mod wdtt;
 mod xhttp;
 mod xray;
 
+pub(crate) use self::network_lists::DeviceTargetResolver;
 pub(crate) use self::network_lists::is_low_ram_device;
 #[cfg(test)]
 use self::network_lists::resolve_device_targets_with_tables;
-pub(crate) use self::network_lists::DeviceTargetResolver;
 use self::network_lists::{IpOnlyRulesetCache, is_ip_only_ruleset_tag, parse_valid_cidr_token};
 pub use self::network_lists::{
     canonical_community_subnet_service, community_service_has_subnet_list, community_subnet_url,
