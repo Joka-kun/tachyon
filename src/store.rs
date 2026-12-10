@@ -4078,6 +4078,9 @@ impl Default for TgBotConfig {
     }
 }
 
+const DEFAULT_YANDEX_ADS_LIST_URL: &str =
+    "https://raw.githubusercontent.com/v2ray/domain-list-community/master/data/yandex";
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RouterStoreData {
     pub settings: GlobalSettings,
@@ -4516,6 +4519,7 @@ impl RouterStoreData {
         s.apply_fail_closed_auto_defaults();
         s.apply_selective_tproxy_default_v1();
         s.apply_ai_lists_1_8();
+        s.apply_yandex_ads_default_v1();
         s.apply_strip_redundant_composite_parent_domains_v1();
         s.apply_separate_condition_domains_v1(None);
         s
@@ -4532,6 +4536,7 @@ impl Default for RouterStoreData {
         s.apply_fail_closed_auto_defaults();
         s.apply_selective_tproxy_default_v1();
         s.apply_ai_lists_1_8();
+        s.apply_yandex_ads_default_v1();
         s.apply_strip_redundant_composite_parent_domains_v1();
         s.apply_separate_condition_domains_v1(None);
         s
@@ -5107,6 +5112,30 @@ impl RouterStoreData {
             return false;
         }
         self.settings.selective_tproxy = true;
+        self.applied_migrations.push(MIGRATION_ID.to_string());
+        true
+    }
+
+    /// Preconfigure a small Yandex Ads domain source in the existing hosts/AdGuard worker.
+    /// This does not enable hosts filtering; the existing hosts_enabled toggle remains user-controlled.
+    pub fn apply_yandex_ads_default_v1(&mut self) -> bool {
+        const MIGRATION_ID: &str = "yandex_ads_default_v1";
+        if self.applied_migrations.iter().any(|m| m == MIGRATION_ID) {
+            return false;
+        }
+
+        if !self
+            .settings
+            .hosts_list_urls
+            .iter()
+            .any(|url| url.trim() == DEFAULT_YANDEX_ADS_LIST_URL)
+        {
+            self.settings
+                .hosts_list_urls
+                .push(DEFAULT_YANDEX_ADS_LIST_URL.to_string());
+            self.settings.hosts_list_auto_update = true;
+        }
+
         self.applied_migrations.push(MIGRATION_ID.to_string());
         true
     }
@@ -8808,6 +8837,7 @@ impl RouterStoreData {
         self.apply_fail_closed_auto_defaults();
         self.apply_selective_tproxy_default_v1();
         self.apply_ai_lists_1_8();
+        self.apply_yandex_ads_default_v1();
         self.apply_strip_redundant_composite_parent_domains_v1();
         self.apply_separate_condition_domains_v1(None);
         imported
@@ -12676,6 +12706,9 @@ pub(crate) fn normalize_loaded_store_data(
     if parsed.apply_ai_lists_1_8() {
         migrated = true;
     }
+    if parsed.apply_yandex_ads_default_v1() {
+        migrated = true;
+    }
     if parsed.apply_strip_redundant_composite_parent_domains_v1() {
         migrated = true;
     }
@@ -14389,6 +14422,41 @@ config guest_mode 'guest'
                 .iter()
                 .any(|x| x == "google_services"),
             "an existing explicit Google Services choice must be preserved"
+        );
+    }
+
+    #[test]
+    fn yandex_ads_list_migration_is_opt_in_and_idempotent() {
+        let mut store = RouterStoreData::base_with_settings(GlobalSettings::default());
+        store.settings.hosts_enabled = false;
+        store.settings.hosts_list_urls.clear();
+        store.settings.hosts_list_auto_update = false;
+
+        assert!(store.apply_yandex_ads_default_v1());
+        assert!(
+            store
+                .settings
+                .hosts_list_urls
+                .iter()
+                .any(|url| url == DEFAULT_YANDEX_ADS_LIST_URL)
+        );
+        assert!(store.settings.hosts_list_auto_update);
+        assert!(
+            !store.settings.hosts_enabled,
+            "the migration must not turn on global hosts filtering"
+        );
+        assert!(!store.apply_yandex_ads_default_v1());
+
+        let mut existing = RouterStoreData::base_with_settings(GlobalSettings::default());
+        existing
+            .settings
+            .hosts_list_urls
+            .push(DEFAULT_YANDEX_ADS_LIST_URL.to_string());
+        existing.settings.hosts_list_auto_update = false;
+        assert!(existing.apply_yandex_ads_default_v1());
+        assert!(
+            !existing.settings.hosts_list_auto_update,
+            "an explicit existing update preference must be preserved"
         );
     }
 

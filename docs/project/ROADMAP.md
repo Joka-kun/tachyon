@@ -4,9 +4,9 @@ Last updated: 2026-12-10
 
 ## Current working checkpoint — 2026-12-10
 
-- Base source for this follow-up: [`1e152bd5`](https://github.com/Joka-kun/tachyon/commit/1e152bd55604258438120eedb8404db1976c3131) on the existing `product` branch. Prior commits provide per-build MAC/DHCP snapshot reuse, shared net-stack propagation, and fail-closed kill-switch recovery; this follow-up selectively ports upstream global-exclusion scoping. No new branch or PR.
-- Exact-source CI #3070 (source `853e5e65`) completed successfully across all four jobs, including ARMv6/ARMv7 and Product ARM64 qualification. CI #3075 passed Rustfmt, Clippy, unit tests (after one transient ETXTBSY test failure), service-probe prerequisites, Pure-Rust audit, MIPS32 and musl checks; ARMv6/ARMv7 packaging was still running on older source `98ba91e1`. CI #3074/#3076 exposed only formatting failures, corrected in subsequent commits. CI #3079 was queued for the fail-closed recovery source; this follow-up will be checked by the next exact-source run. Do not claim full qualification until it completes all jobs.
-- Upstream sync audit (2026-12-10): `Dushnilin/tachyon` `main` is at [`883f3c91`](https://github.com/Dushnilin/tachyon/commit/883f3c91406364507f96737466a4c11e815a3d81). Comparing `product` with upstream gives merge base `0d310934`, upstream **181 commits / 285 changed paths ahead**, and product **1481 commits ahead**. This remains a genuine divergence; no merge or bulk cherry-pick. The latest global `excluded_ips` inbound-scoping fix was reviewed and ported narrowly; unrelated YAML diagnostics, bug-report, runtime fail-policy and feature expansions remain deferred.
+- Base source for this follow-up: [`3e7fdbd7`](https://github.com/Joka-kun/tachyon/commit/3e7fdbd72f530f48d3220621278d82aeada06255) on the existing `product` branch. This follow-up adds opt-in Yandex Ads support to the existing AdGuard worker; no new branch or PR.
+- Exact-source CI #3070 completed successfully across all jobs. CI #3075 passed Rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust audit, MIPS32, musl and ARMv6/ARMv7 packaging; Product ARM64 packaging was still running when the Yandex follow-up was prepared. CI #3074/#3076 formatting failures were corrected; CI #3075 had one transient ETXTBSY test failure that passed on rerun. CI #3080 for global-exclusion scoping is superseded by this combined source; the next exact-source run must qualify all changes before claiming full support.
+- Upstream sync audit (2026-12-10): `Dushnilin/tachyon` `main` is at [`883f3c91`](https://github.com/Dushnilin/tachyon/commit/883f3c91406364507f96737466a4c11e815a3d81). Comparing `product` with upstream gives merge base `0d310934`, upstream **181 commits / 285 changed paths ahead**, and product **1482 commits ahead** before this follow-up. This remains a genuine divergence; no merge or bulk cherry-pick.
 - Low-RAM detection has one source in `sys_info::read_total_ram_kb()`, caches only positive `MemTotal` on Linux, retries failed reads, and preserves the strict 256 MiB threshold. TCP tuning uses the shared `sys_info::is_low_ram_device()` predicate instead of a duplicate `/proc/meminfo` parser; the 256 MiB threshold and buffer choices are unchanged. CPU procfs parsing preserves field positions across malformed counters and uses saturating sums.
 - `read_boot_id()` caches a valid non-empty boot ID for the process; process-identity verification compares against the borrowed cached value without allocating a new `String`. Empty/unavailable procfs values retain the existing fallback and retry behavior. The AdGuard worker skips the last-update timestamp file read when there are no active remote list URLs.
 - Net-stack config compilation no longer allocates lowercase `String`s for fixed QUIC modes or selective-TProxy route kinds; the shared case-insensitive predicate preserves the distinct match-all exemption list. Condition TCP/UDP protocol parsing borrows the input and allocates only the final owned rule value.
@@ -33,6 +33,14 @@ Last updated: 2026-12-10
 - The current AdGuard worker accepts DNS-level AdGuard rules (including ||domain^ and @@||domain^) and can remain the single policy execution layer. The V2Ray domain-list-community Yandex source exposes @ads tags and exact full: entries; its active ads-only subset has 23 entries excluding @telemetry, while yabs.yandex.ru is commented out because it disrupts Yandex.Direct. Source: https://github.com/v2ray/domain-list-community/blob/master/data/yandex.
 - NoADS_RU's broad hosts files are much larger (about 205k and 457k lines); they are not appropriate as an unconditional router default. A small opt-in Yandex Ads subset is preferred, with telemetry excluded and no new daemon.
 
+## 2026-12-10 — Opt-in Yandex Ads policy in the existing AdGuard worker
+
+- Added parsing for V2Ray domain-list-community tagged entries: bare domains tagged @ads become suffix rules; full: entries become exact rules. Entries tagged @telemetry are deliberately ignored, and comments remain ignored.
+- Added a one-shot, idempotent store migration that preconfigures the upstream Yandex list URL and enables list auto-update only when the URL is newly added. It does not enable the global hosts filter; hosts_enabled remains user-controlled. No new daemon or dependency.
+- Parser tests cover suffix/exact semantics, telemetry exclusion and the commented Yandex.Direct exception. Store tests cover opt-in behavior, idempotency and preserving an existing manual update preference.
+- Source: https://github.com/v2ray/domain-list-community/blob/master/data/yandex (MIT). Its active ads-only subset has 23 entries without @telemetry; yabs.yandex.ru remains commented because it disrupts Yandex.Direct.
+- Antigravity domain audit: the 56-domain Xray ruleset from https://github.com/vezlin1/antigravity-bypass-russia overlaps 35 entries with google_ai and 7 with google_services; the remaining 14 are largely shared authentication/Google Cloud APIs. Do not bulk-import these into the proxy list. antigravity-cleaner is a desktop IDE patcher/quota utility, not a router runtime component; no code was imported from it.
+
 ## Upstream review — 2026-12-09
 
 - Already present in the fork: DNS block-stat ingestion, bounded/deduplicated statistics and flight-recorder aggregation. Inbound isolation and JSON inbound handling remain custom implementations.
@@ -45,10 +53,10 @@ Last updated: 2026-12-10
 
 - [x] Reuse one lazy ARP/DHCP MAC snapshot per config build across config_gen, TProxy/TUN guard, guest and DNS-redirect generation.
 - [x] Preserve fail-closed Kill Switch state when automatic service recovery fails; explicit autostart disable remains the cleanup path.
-- [x] Port upstream 883f3c91 global excluded_ips inbound scoping with TProxy/TUN/SOCKS and mixed-section regression coverage.
-- [ ] Complete exact-source CI for this follow-up; require Full/Light tests, Clippy, MIPS32, musl, ARMv6/ARMv7 and Product ARM64 qualification.
-- [ ] Integrate a small opt-in Yandex Ads source into the existing AdGuard worker; support only the needed @ads/full domain-list semantics, exclude telemetry and keep yabs.yandex.ru unblocked.
-- [ ] Validate Google AI/Google Services lists against the Antigravity domain set; preserve existing policy separation and avoid duplicating Core routing.
+- [x] Scope global excluded_ips direct routing to client interception inbounds with TProxy/TUN/SOCKS regression coverage.
+- [x] Add an opt-in Yandex Ads source to the existing AdGuard worker; parse only @ads entries, exclude @telemetry, preserve exact full: semantics and keep global hosts filtering user-controlled.
+- [ ] Complete exact-source CI for the combined follow-up; require Full/Light tests, Clippy, MIPS32, musl, ARMv6/ARMv7 and Product ARM64 qualification.
+- [ ] Validate Google AI/Google Services lists against the Antigravity domain set; avoid importing shared auth/general APIs into the proxy list without runtime evidence.
 - [ ] Run same-device CPU/RAM/throughput and allocation benchmarks when router execution access is available.
 - [ ] Continue profiling-driven simplification; do not add range indexes, caches or dependencies without evidence.
 ## 2026-12-10 — Selective upstream beta.16 kill-switch recovery port

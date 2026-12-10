@@ -581,7 +581,46 @@ pub enum ParsedLineOutcome {
     Ignored,
 }
 
-/// Parse a single hosts or AdGuard Home filter rule line.
+fn parse_v2ray_ads_domain_line(line: &str, source: &str) -> Option<ParsedLineOutcome> {
+    let mut fields = line.split_whitespace();
+    let raw_domain = fields.next()?;
+    let tags: Vec<&str> = fields.collect();
+
+    if !tags.iter().any(|tag| tag.eq_ignore_ascii_case("@ads")) {
+        return None;
+    }
+    if tags
+        .iter()
+        .any(|tag| tag.eq_ignore_ascii_case("@telemetry"))
+    {
+        return Some(ParsedLineOutcome::Ignored);
+    }
+
+    let (match_kind, raw_domain) = match raw_domain.strip_prefix("full:") {
+        Some(domain) => (MatchKind::Exact, domain),
+        None => (MatchKind::Suffix, raw_domain),
+    };
+    let Some(domain) = normalize_rule_domain(raw_domain) else {
+        return Some(ParsedLineOutcome::Ignored);
+    };
+    let raw_rule = match match_kind {
+        MatchKind::Exact => format!("|{domain}^"),
+        MatchKind::Suffix => format!("||{domain}^"),
+    };
+
+    Some(ParsedLineOutcome::Rules(vec![CompiledDomainRule {
+        kind: RuleKind::Block,
+        important: false,
+        match_kind,
+        domain,
+        raw_rule,
+        source: source.to_string(),
+        query_types: Vec::new(),
+        client_cidrs: Vec::new(),
+    }]))
+}
+
+/// Parse a single hosts, AdGuard Home, or tagged V2Ray domain-list line.
 pub fn parse_rule_line(raw_line: &str, source: &str) -> ParsedLineOutcome {
     let line = raw_line.trim().trim_start_matches('\u{feff}').trim();
     if line.is_empty()
@@ -591,6 +630,10 @@ pub fn parse_rule_line(raw_line: &str, source: &str) -> ParsedLineOutcome {
         || is_cosmetic_or_scriptlet_line(line)
     {
         return ParsedLineOutcome::Ignored;
+    }
+
+    if let Some(outcome) = parse_v2ray_ads_domain_line(line, source) {
+        return outcome;
     }
 
     // Check hosts syntax (`IP dom1 dom2 ...` or `dom IP`) when whitespace exists and
@@ -3284,6 +3327,38 @@ example.com#%#//scriptlet('noop')
                 .iter()
                 .any(|r| { r.kind == RuleKind::Block && r.domain == "blocked-rewrite.org" })
         );
+    }
+
+    #[test]
+    fn parses_v2ray_ads_tagged_domains_and_ignores_telemetry() {
+        let ParsedLineOutcome::Rules(suffix_rules) =
+            parse_rule_line("adfox.yandex.ru @ads", "v2ray-yandex")
+        else {
+            panic!("expected suffix block rule");
+        };
+        assert_eq!(suffix_rules.len(), 1);
+        assert_eq!(suffix_rules[0].kind, RuleKind::Block);
+        assert_eq!(suffix_rules[0].match_kind, MatchKind::Suffix);
+        assert_eq!(suffix_rules[0].domain, "adfox.yandex.ru");
+        assert_eq!(suffix_rules[0].raw_rule, "||adfox.yandex.ru^");
+
+        let ParsedLineOutcome::Rules(exact_rules) =
+            parse_rule_line("full:adfstat.yandex.ru @ads", "v2ray-yandex")
+        else {
+            panic!("expected exact block rule");
+        };
+        assert_eq!(exact_rules.len(), 1);
+        assert_eq!(exact_rules[0].match_kind, MatchKind::Exact);
+        assert_eq!(exact_rules[0].raw_rule, "|adfstat.yandex.ru^");
+
+        assert!(matches!(
+            parse_rule_line("appmetrica.yandex.ru @ads @telemetry", "v2ray-yandex"),
+            ParsedLineOutcome::Ignored
+        ));
+        assert!(matches!(
+            parse_rule_line("# yabs.yandex.ru @ads", "v2ray-yandex"),
+            ParsedLineOutcome::Ignored
+        ));
     }
 
     #[test]
