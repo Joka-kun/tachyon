@@ -1,5 +1,6 @@
 //! Community-list normalization, ruleset token classification and device CIDR resolution.
 
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
@@ -348,55 +349,63 @@ fn parse_device_targets(items: &[String]) -> ParsedDeviceTargets {
     parsed
 }
 
+#[derive(Default)]
+struct DeviceTargetSnapshot {
+    ips_by_mac: HashMap<[u8; 6], HashSet<std::net::Ipv4Addr>>,
+}
+
+fn parse_device_target_snapshot(arp_content: &str, leases_content: &str) -> DeviceTargetSnapshot {
+    let mut snapshot = DeviceTargetSnapshot::default();
+    for line in arp_content.lines().skip(1) {
+        let mut fields = line.split_whitespace();
+        let (Some(ip), Some(_hw_type), Some(flags), Some(mac)) =
+            (fields.next(), fields.next(), fields.next(), fields.next())
+        else {
+            continue;
+        };
+        if flags == "0x0" {
+            continue;
+        }
+        let Some(mac_key) = parse_mac_address(mac) else {
+            continue;
+        };
+        if mac_key == [0; 6] {
+            continue;
+        }
+        if let Ok(v4) = ip.parse::<std::net::Ipv4Addr>() {
+            snapshot.ips_by_mac.entry(mac_key).or_default().insert(v4);
+        }
+    }
+    for line in leases_content.lines() {
+        let mut fields = line.split_whitespace();
+        let (Some(_expires), Some(mac), Some(ip)) =
+            (fields.next(), fields.next(), fields.next())
+        else {
+            continue;
+        };
+        let Some(mac_key) = parse_mac_address(mac) else {
+            continue;
+        };
+        if let Ok(v4) = ip.parse::<std::net::Ipv4Addr>() {
+            snapshot.ips_by_mac.entry(mac_key).or_default().insert(v4);
+        }
+    }
+    snapshot
+}
+
 fn resolve_parsed_device_targets(
     mut parsed: ParsedDeviceTargets,
-    arp_content: &str,
-    leases_content: &str,
+    snapshot: Option<&DeviceTargetSnapshot>,
 ) -> Vec<String> {
-    if !parsed.macs.is_empty() {
-        let mut ips = HashSet::new();
-        for line in arp_content.lines().skip(1) {
-            let mut fields = line.split_whitespace();
-            let (Some(ip), Some(_hw_type), Some(flags), Some(mac)) =
-                (fields.next(), fields.next(), fields.next(), fields.next())
-            else {
-                continue;
-            };
-            if flags == "0x0" {
-                continue;
-            }
-            let Some(mac_key) = parse_mac_address(mac) else {
-                continue;
-            };
-            if mac_key == [0; 6] || !parsed.macs.contains(&mac_key) {
-                continue;
-            }
-            if let Ok(v4) = ip.parse::<std::net::Ipv4Addr>() {
-                ips.insert(v4);
+    if let Some(snapshot) = snapshot {
+        for mac in &parsed.macs {
+            if let Some(ips) = snapshot.ips_by_mac.get(mac) {
+                parsed
+                    .cidrs
+                    .extend(ips.iter().map(|ip| format!("{ip}/32")));
             }
         }
-        for line in leases_content.lines() {
-            let mut fields = line.split_whitespace();
-            let (Some(_expires), Some(mac), Some(ip)) =
-                (fields.next(), fields.next(), fields.next())
-            else {
-                continue;
-            };
-            let Some(mac_key) = parse_mac_address(mac) else {
-                continue;
-            };
-            if !parsed.macs.contains(&mac_key) {
-                continue;
-            }
-            if let Ok(v4) = ip.parse::<std::net::Ipv4Addr>() {
-                ips.insert(v4);
-            }
-        }
-        parsed
-            .cidrs
-            .extend(ips.into_iter().map(|ip| format!("{ip}/32")));
     }
-
     let mut out: Vec<String> = parsed.cidrs.into_iter().collect();
     out.sort();
     out
@@ -407,17 +416,38 @@ pub(super) fn resolve_device_targets_with_tables(
     arp_content: &str,
     leases_content: &str,
 ) -> Vec<String> {
-    resolve_parsed_device_targets(parse_device_targets(items), arp_content, leases_content)
+    let parsed = parse_device_targets(items);
+    if parsed.macs.is_empty() {
+        return resolve_parsed_device_targets(parsed, None);
+    }
+    let snapshot = parse_device_target_snapshot(arp_content, leases_content);
+    resolve_parsed_device_targets(parsed, Some(&snapshot))
+}
+
+/// Lazily parses ARP and DHCP data once per config compilation.
+/// A fresh resolver per build makes lease changes visible on the next reload.
+#[derive(Default)]
+pub(super) struct DeviceTargetResolver {
+    snapshot: OnceCell<DeviceTargetSnapshot>,
+}
+
+impl DeviceTargetResolver {
+    pub(super) fn resolve(&self, items: &[String]) -> Vec<String> {
+        let parsed = parse_device_targets(items);
+        if parsed.macs.is_empty() {
+            return resolve_parsed_device_targets(parsed, None);
+        }
+        let snapshot = self.snapshot.get_or_init(|| {
+            let arp = std::fs::read_to_string("/proc/net/arp").unwrap_or_default();
+            let leases = std::fs::read_to_string("/tmp/dhcp.leases").unwrap_or_default();
+            parse_device_target_snapshot(&arp, &leases)
+        });
+        resolve_parsed_device_targets(parsed, Some(snapshot))
+    }
 }
 
 pub(super) fn resolve_device_targets_to_cidrs(items: &[String]) -> Vec<String> {
-    let parsed = parse_device_targets(items);
-    if parsed.macs.is_empty() {
-        return resolve_parsed_device_targets(parsed, "", "");
-    }
-    let arp = std::fs::read_to_string("/proc/net/arp").unwrap_or_default();
-    let leases = std::fs::read_to_string("/tmp/dhcp.leases").unwrap_or_default();
-    resolve_parsed_device_targets(parsed, &arp, &leases)
+    DeviceTargetResolver::default().resolve(items)
 }
 
 #[cfg(test)]

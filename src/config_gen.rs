@@ -48,8 +48,7 @@ pub(crate) use self::network_lists::is_low_ram_device;
 #[cfg(test)]
 use self::network_lists::resolve_device_targets_with_tables;
 use self::network_lists::{
-    IpOnlyRulesetCache, is_ip_only_ruleset_tag, parse_valid_cidr_token,
-    resolve_device_targets_to_cidrs,
+    DeviceTargetResolver, IpOnlyRulesetCache, is_ip_only_ruleset_tag, parse_valid_cidr_token,
 };
 pub use self::network_lists::{
     canonical_community_subnet_service, community_service_has_subnet_list, community_subnet_url,
@@ -3172,11 +3171,15 @@ fn build_excluded_domain_subrules(excluded: &[String]) -> Vec<Value> {
     }
 }
 
-fn build_excluded_source_ip_subrules(excluded: &[String], enable_ipv6: bool) -> Vec<Value> {
+fn build_excluded_source_ip_subrules(
+    excluded: &[String],
+    enable_ipv6: bool,
+    device_target_resolver: &DeviceTargetResolver,
+) -> Vec<Value> {
     if excluded.is_empty() {
         return Vec::new();
     }
-    let mut cidrs = resolve_device_targets_to_cidrs(excluded);
+    let mut cidrs = device_target_resolver.resolve(excluded);
     if !enable_ipv6 {
         cidrs.retain(|s| !s.contains(':'));
     }
@@ -3327,6 +3330,7 @@ fn build_fail_closed_dns_exclusion_subrules(
     rule_sets: &mut Vec<Value>,
     seen_rule_sets: &mut HashMap<String, bool>,
     local_ip_only_ruleset_cache: &mut IpOnlyRulesetCache,
+    device_target_resolver: &DeviceTargetResolver,
     ipv6_active: bool,
     resolve_dns_server: &str,
     outbounds: &mut [Value],
@@ -3345,7 +3349,7 @@ fn build_fail_closed_dns_exclusion_subrules(
             continue;
         }
         if !other.fully_routed_ips.is_empty() {
-            let mut cidrs = resolve_device_targets_to_cidrs(&other.fully_routed_ips);
+            let mut cidrs = device_target_resolver.resolve(&other.fully_routed_ips);
             if !ipv6_active {
                 cidrs.retain(|s| !s.contains(':'));
             }
@@ -3366,6 +3370,7 @@ fn build_fail_closed_dns_exclusion_subrules(
                     rule_sets,
                     seen_rule_sets,
                     local_ip_only_ruleset_cache,
+                    device_target_resolver,
                     ipv6_active,
                     false,
                     resolve_dns_server,
@@ -3408,6 +3413,7 @@ fn build_fail_closed_dns_exclusion_subrules(
             rule_sets,
             seen_rule_sets,
             local_ip_only_ruleset_cache,
+            device_target_resolver,
             ipv6_active,
             false,
             resolve_dns_server,
@@ -4686,7 +4692,9 @@ fn compile_core_config_with_rt_dir(
     let mut dhcp_split_dns_ctx = None;
     // Use one WAN DNS snapshot throughout this compilation, without caching across reloads.
     let wan_dns_cache = std::cell::OnceCell::new();
-    let (source_dns_v4, source_dns_v6) = collect_source_aware_dns_cidrs(store, ipv6_active);
+    let device_target_resolver = DeviceTargetResolver::default();
+    let (source_dns_v4, source_dns_v6) =
+        collect_source_aware_dns_cidrs_with_resolver(store, ipv6_active, &device_target_resolver);
     let has_source_dns = !source_dns_v4.is_empty() || !source_dns_v6.is_empty();
     let mut inbounds: Vec<Value> = Vec::new();
     let mut outbounds: Vec<Value> = Vec::new();
@@ -5010,7 +5018,7 @@ fn compile_core_config_with_rt_dir(
     }
 
     if !store.settings.excluded_ips.is_empty() {
-        let global_excl = resolve_device_targets_to_cidrs(&store.settings.excluded_ips);
+        let global_excl = device_target_resolver.resolve(&store.settings.excluded_ips);
         if !global_excl.is_empty() {
             rules.push(json!({
                 "source_ip_cidr": global_excl,
@@ -5121,7 +5129,7 @@ fn compile_core_config_with_rt_dir(
         let now_unix = unix_now_secs();
         let mut safe_search_ips: Vec<String> = Vec::new();
         for prof in store.profiles.iter().filter(|p| p.enabled) {
-            let dev_ips = resolve_device_targets_to_cidrs(&prof.device_ips);
+            let dev_ips = device_target_resolver.resolve(&prof.device_ips);
             if dev_ips.is_empty() {
                 continue;
             }
@@ -5202,7 +5210,7 @@ fn compile_core_config_with_rt_dir(
                 }
             }
             let has_device_targets = raw_device_targets.iter().any(|s| !s.trim().is_empty());
-            let ips = resolve_device_targets_to_cidrs(&raw_device_targets);
+            let ips = device_target_resolver.resolve(&raw_device_targets);
             if has_device_targets && ips.is_empty() {
                 continue;
             }
@@ -5296,7 +5304,7 @@ fn compile_core_config_with_rt_dir(
         }
         if store.settings.game_console_optimizer && !store.settings.game_console_ips.is_empty() {
             let mut console_cidrs =
-                resolve_device_targets_to_cidrs(&store.settings.game_console_ips);
+                device_target_resolver.resolve(&store.settings.game_console_ips);
             if !ipv6_active {
                 console_cidrs.retain(|c| !c.contains(':'));
             }
@@ -5517,6 +5525,7 @@ fn compile_core_config_with_rt_dir(
                             &mut rule_sets,
                             &mut seen_rule_sets,
                             &mut local_ip_only_ruleset_cache,
+                            &device_target_resolver,
                             ipv6_active,
                             "dns-remote",
                             &mut outbounds,
@@ -5566,6 +5575,7 @@ fn compile_core_config_with_rt_dir(
         sec_exc_dom_and_src_subs.extend(build_excluded_source_ip_subrules(
             &sec.excluded_ips,
             ipv6_active,
+            &device_target_resolver,
         ));
         let mut sec_exc_route_only_subs = sec_exc_proto_subs.clone();
         sec_exc_route_only_subs.extend(build_excluded_subnet_subrules(
@@ -5667,7 +5677,7 @@ fn compile_core_config_with_rt_dir(
         }
 
         if !sec.fully_routed_ips.is_empty() {
-            let mut cidrs = resolve_device_targets_to_cidrs(&sec.fully_routed_ips);
+            let mut cidrs = device_target_resolver.resolve(&sec.fully_routed_ips);
             if !ipv6_active {
                 cidrs.retain(|s| !s.contains(':'));
             }
@@ -5869,7 +5879,7 @@ fn compile_core_config_with_rt_dir(
                 let mut direct_rule = Map::new();
                 let mut client_scope_ok = true;
                 if !sec.source_ip_cidr.is_empty() {
-                    let mut cidrs = resolve_device_targets_to_cidrs(&sec.source_ip_cidr);
+                    let mut cidrs = device_target_resolver.resolve(&sec.source_ip_cidr);
                     if !ipv6_active {
                         cidrs.retain(|s| !s.contains(':'));
                     }
@@ -5938,6 +5948,7 @@ fn compile_core_config_with_rt_dir(
                     &mut rule_sets,
                     &mut seen_rule_sets,
                     &mut local_ip_only_ruleset_cache,
+                    &device_target_resolver,
                     ipv6_active,
                     false,
                     resolve_dns_server,
@@ -6005,6 +6016,7 @@ fn compile_core_config_with_rt_dir(
                     &mut rule_sets,
                     &mut seen_rule_sets,
                     &mut local_ip_only_ruleset_cache,
+                    &device_target_resolver,
                     ipv6_active,
                     pre_resolve_ip,
                     resolve_dns_server,
@@ -6220,6 +6232,7 @@ fn compile_core_config_with_rt_dir(
                 &mut rule_sets,
                 &mut seen_rule_sets,
                 &mut local_ip_only_ruleset_cache,
+                &device_target_resolver,
                 ipv6_active,
                 pre_resolve_ip,
                 resolve_dns_server,
@@ -6319,6 +6332,7 @@ fn compile_core_config_with_rt_dir(
                 &mut rule_sets,
                 &mut seen_rule_sets,
                 &mut local_ip_only_ruleset_cache,
+                &device_target_resolver,
                 ipv6_active,
                 section_matched_any,
                 &mut per_sec_aaaa_dns_rules,
@@ -7597,6 +7611,7 @@ fn compile_core_config_with_rt_dir(
                         &mut rule_sets,
                         &mut seen_rule_sets,
                         &mut local_ip_only_ruleset_cache,
+                        &device_target_resolver,
                         ipv6_active,
                         false,
                         expand_v4_mapped,
@@ -7617,6 +7632,7 @@ fn compile_core_config_with_rt_dir(
                         &mut rule_sets,
                         &mut seen_rule_sets,
                         &mut local_ip_only_ruleset_cache,
+                        &device_target_resolver,
                         ipv6_active,
                         *section_matched_any,
                         expand_v4_mapped,
@@ -7680,6 +7696,7 @@ fn compile_core_config_with_rt_dir(
                         &mut rule_sets,
                         &mut seen_rule_sets,
                         &mut local_ip_only_ruleset_cache,
+                        &device_target_resolver,
                         ipv6_active,
                         *section_matched_any,
                         expand_v4_mapped,
@@ -7878,6 +7895,7 @@ fn compile_core_config_with_rt_dir(
                     &mut rule_sets,
                     &mut seen_rule_sets,
                     &mut local_ip_only_ruleset_cache,
+                    &device_target_resolver,
                     ipv6_active,
                     true,
                     expand_v4_mapped,
@@ -8950,6 +8968,7 @@ fn collect_condition_aaaa_dns_rules(
     rule_sets: &mut Vec<Value>,
     seen_rule_sets: &mut HashMap<String, bool>,
     local_ip_only_ruleset_cache: &mut IpOnlyRulesetCache,
+    device_target_resolver: &DeviceTargetResolver,
     enable_ipv6: bool,
     inject_ru_domains: bool,
     depth: usize,
@@ -8974,6 +8993,7 @@ fn collect_condition_aaaa_dns_rules(
                     rule_sets,
                     seen_rule_sets,
                     local_ip_only_ruleset_cache,
+                    device_target_resolver,
                     enable_ipv6,
                     inject_ru_domains,
                     depth + 1,
@@ -8992,6 +9012,7 @@ fn collect_condition_aaaa_dns_rules(
             seen_rule_sets,
             enable_ipv6,
             inject_ru_domains,
+            device_target_resolver,
         );
         if parent_parts.blocked_unresolved_clients || parent_parts.blocked_unresolved_criteria {
             return;
@@ -9054,6 +9075,7 @@ fn collect_condition_aaaa_dns_rules(
         seen_rule_sets,
         enable_ipv6,
         inject_ru_domains,
+        device_target_resolver,
     );
     if parts.blocked_unresolved_clients || parts.blocked_unresolved_criteria {
         return;
@@ -9136,12 +9158,13 @@ fn collect_section_aaaa_noerror_dns_rules(
     rule_sets: &mut Vec<Value>,
     seen_rule_sets: &mut HashMap<String, bool>,
     local_ip_only_ruleset_cache: &mut IpOnlyRulesetCache,
+    device_target_resolver: &DeviceTargetResolver,
     enable_ipv6: bool,
     _section_matched_any: bool,
     out: &mut Vec<Value>,
 ) {
     if !sec.fully_routed_ips.is_empty() {
-        let mut cidrs = resolve_device_targets_to_cidrs(&sec.fully_routed_ips);
+        let mut cidrs = device_target_resolver.resolve(&sec.fully_routed_ips);
         if !enable_ipv6 {
             cidrs.retain(|s| !s.contains(':'));
         }
@@ -9166,6 +9189,7 @@ fn collect_section_aaaa_noerror_dns_rules(
                 rule_sets,
                 seen_rule_sets,
                 local_ip_only_ruleset_cache,
+                device_target_resolver,
                 enable_ipv6,
                 inject_ru_domains,
                 0,
@@ -9222,6 +9246,7 @@ fn collect_section_aaaa_noerror_dns_rules(
             rule_sets,
             seen_rule_sets,
             local_ip_only_ruleset_cache,
+            device_target_resolver,
             enable_ipv6,
             inject_ru_domains,
             0,
@@ -9809,6 +9834,15 @@ pub(crate) fn collect_source_aware_dns_cidrs(
     store: &RouterStoreData,
     ipv6_active: bool,
 ) -> (Vec<String>, Vec<String>) {
+    let resolver = DeviceTargetResolver::default();
+    collect_source_aware_dns_cidrs_with_resolver(store, ipv6_active, &resolver)
+}
+
+fn collect_source_aware_dns_cidrs_with_resolver(
+    store: &RouterStoreData,
+    ipv6_active: bool,
+    device_target_resolver: &DeviceTargetResolver,
+) -> (Vec<String>, Vec<String>) {
     let cond_map: HashMap<&str, &TrafficCondition> = store
         .conditions
         .iter()
@@ -9844,7 +9878,7 @@ pub(crate) fn collect_source_aware_dns_cidrs(
     if raw_targets.is_empty() {
         return (Vec::new(), Vec::new());
     }
-    let cidrs = resolve_device_targets_to_cidrs(&raw_targets);
+    let cidrs = device_target_resolver.resolve(&raw_targets);
     let mut v4 = Vec::new();
     let mut v6 = Vec::new();
     let mut seen = HashSet::new();
@@ -10116,6 +10150,7 @@ fn collect_custom_dns_section_rules(
     rule_sets: &mut Vec<Value>,
     seen_rule_sets: &mut HashMap<String, bool>,
     local_ip_only_ruleset_cache: &mut IpOnlyRulesetCache,
+    device_target_resolver: &DeviceTargetResolver,
     enable_ipv6: bool,
     _section_matched_any: bool,
     expand_v4_mapped: bool,
@@ -10130,6 +10165,7 @@ fn collect_custom_dns_section_rules(
         rule_sets,
         seen_rule_sets,
         local_ip_only_ruleset_cache,
+        device_target_resolver,
         enable_ipv6,
         true,
         &mut tmp,
@@ -10184,6 +10220,7 @@ fn collect_custom_dns_section_rules(
     sec_exc_dom_and_src_subs.extend(build_excluded_source_ip_subrules(
         &sec.excluded_ips,
         enable_ipv6,
+        device_target_resolver,
     ));
 
     for mut rule in tmp {
@@ -12784,8 +12821,10 @@ struct AtomicConditionTablesOpts<'a> {
     enable_ipv6: bool,
     inject_ru_domains: bool,
     tables: Option<(&'a str, &'a str)>,
+    device_target_resolver: Option<&'a DeviceTargetResolver>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn collect_atomic_condition_parts(
     cond: &TrafficCondition,
     rulesets_dir: &str,
@@ -12794,6 +12833,7 @@ fn collect_atomic_condition_parts(
     seen_rule_sets: &mut HashMap<String, bool>,
     enable_ipv6: bool,
     inject_ru_domains: bool,
+    device_target_resolver: &DeviceTargetResolver,
 ) -> AtomicConditionParts {
     collect_atomic_condition_parts_with_tables(
         cond,
@@ -12805,6 +12845,7 @@ fn collect_atomic_condition_parts(
             enable_ipv6,
             inject_ru_domains,
             tables: None,
+            device_target_resolver: Some(device_target_resolver),
         },
     )
 }
@@ -13001,6 +13042,7 @@ fn collect_atomic_condition_parts_with_tables(
         enable_ipv6,
         inject_ru_domains,
         tables,
+        device_target_resolver,
     } = opts;
     let mut scope = Map::new();
     let mut branches = Vec::new();
@@ -13020,7 +13062,11 @@ fn collect_atomic_condition_parts_with_tables(
                 arp,
                 leases,
             ),
-            None => resolve_device_targets_to_cidrs(&raw_client_targets),
+            None => device_target_resolver
+                .map(|resolver| resolver.resolve(&raw_client_targets))
+                .unwrap_or_else(|| {
+                    self::network_lists::resolve_device_targets_to_cidrs(&raw_client_targets)
+                }),
         };
         if !enable_ipv6 {
             cidrs.retain(|s| !s.contains(':'));
@@ -13507,6 +13553,7 @@ fn build_atomic_single_rule(
 fn collect_condition_exclusion_subrules(
     cond: &TrafficCondition,
     enable_ipv6: bool,
+    device_target_resolver: &DeviceTargetResolver,
 ) -> (Vec<Value>, Vec<Value>) {
     let mut cond_exc_subs = build_excluded_protocol_subrules(&cond.excluded_protocol);
     cond_exc_subs.extend(build_excluded_subnet_subrules(
@@ -13518,6 +13565,7 @@ fn collect_condition_exclusion_subrules(
     cond_exc_dom_subs.extend(build_excluded_source_ip_subrules(
         &cond.exclude_client_ips,
         enable_ipv6,
+        device_target_resolver,
     ));
     (cond_exc_dom_subs, cond_exc_subs)
 }
@@ -13531,6 +13579,7 @@ fn build_condition_rule(
     github_mirror: &str,
     rule_sets: &mut Vec<Value>,
     seen_rule_sets: &mut HashMap<String, bool>,
+    device_target_resolver: &DeviceTargetResolver,
     enable_ipv6: bool,
     inject_ru_domains: bool,
     outbounds: &mut [Value],
@@ -13568,6 +13617,7 @@ fn build_condition_rule(
                     github_mirror,
                     rule_sets,
                     seen_rule_sets,
+                    device_target_resolver,
                     enable_ipv6,
                     inject_ru_domains,
                     outbounds,
@@ -13578,7 +13628,7 @@ fn build_condition_rule(
                         m.remove("outbound");
                     }
                     let (child_exc_dom_subs, child_exc_subs) =
-                        collect_condition_exclusion_subrules(child_cond, enable_ipv6);
+                        collect_condition_exclusion_subrules(child_cond, enable_ipv6, device_target_resolver);
                     let wrapped_child = wrap_rule_with_inverted_subrules(
                         child_val,
                         &child_exc_dom_subs,
@@ -13602,6 +13652,7 @@ fn build_condition_rule(
                 seen_rule_sets,
                 enable_ipv6,
                 inject_ru_domains,
+                device_target_resolver,
             );
             if parent_parts.blocked_unresolved_clients
                 || parent_parts.blocked_unresolved_criteria
@@ -13652,6 +13703,7 @@ fn build_condition_rule(
         seen_rule_sets,
         enable_ipv6,
         inject_ru_domains,
+        device_target_resolver,
     );
     if effective_negation && parts.has_unresolved_ruleset {
         return None;
@@ -13672,6 +13724,7 @@ fn build_condition_rules(
     rule_sets: &mut Vec<Value>,
     seen_rule_sets: &mut HashMap<String, bool>,
     local_ip_only_ruleset_cache: &mut IpOnlyRulesetCache,
+    device_target_resolver: &DeviceTargetResolver,
     enable_ipv6: bool,
     pre_resolve_ip: bool,
     resolve_dns_server: &str,
@@ -13679,7 +13732,7 @@ fn build_condition_rules(
     outbounds: &mut [Value],
 ) -> Vec<Value> {
     let (cond_exc_dom_subs, cond_exc_subs) =
-        collect_condition_exclusion_subrules(cond, enable_ipv6);
+        collect_condition_exclusion_subrules(cond, enable_ipv6, device_target_resolver);
     let ctype = cond.condition_type.trim();
     let is_logical = ctype.eq_ignore_ascii_case("all")
         || ctype.eq_ignore_ascii_case("any")
@@ -13693,6 +13746,7 @@ fn build_condition_rules(
             github_mirror,
             rule_sets,
             seen_rule_sets,
+            device_target_resolver,
             enable_ipv6,
             inject_ru_domains,
             outbounds,
@@ -13712,6 +13766,7 @@ fn build_condition_rules(
         seen_rule_sets,
         enable_ipv6,
         inject_ru_domains,
+        device_target_resolver,
     );
     if parts.blocked_unresolved_clients || parts.blocked_unresolved_criteria {
         return Vec::new();
@@ -17913,6 +17968,7 @@ config timeserver 'ntp'
                 enable_ipv6: false,
                 inject_ru_domains: false,
                 tables: Some((arp, leases)),
+                device_target_resolver: None,
             },
         );
         assert!(!parts_ok.blocked_unresolved_clients);
@@ -17938,6 +17994,7 @@ config timeserver 'ntp'
                 enable_ipv6: false,
                 inject_ru_domains: false,
                 tables: Some((arp, leases)),
+                device_target_resolver: None,
             },
         );
         assert!(parts_miss.blocked_unresolved_clients);
@@ -17953,6 +18010,7 @@ config timeserver 'ntp'
             &mut rule_sets,
             &mut seen_rs,
             &mut local_ip_only_ruleset_cache,
+            &DeviceTargetResolver::default(),
             false,
             false,
             "dns-remote",
@@ -24594,6 +24652,7 @@ proxies:
             &mut rule_sets,
             &mut seen,
             &mut local_ip_only_ruleset_cache,
+            &DeviceTargetResolver::default(),
             false,
             false,
             0,
