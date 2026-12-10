@@ -5008,7 +5008,7 @@ fn compile_core_config_with_rt_dir(
             ]);
         }
         rules.push(json!({
-            "inbound": client_intercept_inbounds,
+            "inbound": &client_intercept_inbounds,
             "network": "tcp",
             "port": [443, 853],
             "ip_cidr": doh_cidrs,
@@ -5020,6 +5020,7 @@ fn compile_core_config_with_rt_dir(
         let global_excl = device_target_resolver.resolve(&store.settings.excluded_ips);
         if !global_excl.is_empty() {
             rules.push(json!({
+                "inbound": &client_intercept_inbounds,
                 "source_ip_cidr": global_excl,
                 "outbound": "direct"
             }));
@@ -21074,6 +21075,62 @@ PersistentKeepalive = 25
             .position(|rule| rule["port"] == json!([500, 4500]) && rule["outbound"] == "direct")
             .expect("Wi-Fi calling direct rule");
         assert!(last_isolation < excluded && last_isolation < wifi);
+    }
+
+    #[test]
+    fn test_global_excluded_ips_scoped_to_client_intercept_inbound() {
+        for (proxy_mode, expected_inbound) in [
+            ("tproxy", "tproxy-in"),
+            ("tun", "tun-in"),
+            ("socks", "mixed-in"),
+        ] {
+            let mut store = RouterStoreData::factory_defaults();
+            store.settings.proxy_mode = proxy_mode.to_string();
+            store.settings.block_doh = true;
+            store.settings.excluded_ips = vec!["10.117.10.121".to_string()];
+            store.outbound_sources.push(OutboundSource {
+                id: "src_test".to_string(),
+                enabled: true,
+                source_type: "urls".to_string(),
+                proxy_links: vec![
+                    "vless://11111111-1111-4111-8111-111111111111@203.0.113.10:443?type=tcp#node1"
+                        .to_string(),
+                ],
+                ..Default::default()
+            });
+            store.sections = vec![RoutingSection {
+                id: "main".to_string(),
+                enabled: true,
+                label: "Main".to_string(),
+                connection_type: "vless".to_string(),
+                action: "proxy".to_string(),
+                outbound_source_refs: vec!["src_test".to_string()],
+                mixed_proxy_enabled: true,
+                mixed_proxy_port: 7890,
+                ..Default::default()
+            }];
+
+            let cfg = compile_core_config(&store).expect("compile core config");
+            let rules = cfg["route"]["rules"].as_array().unwrap();
+
+            let excl_rule = rules
+                .iter()
+                .find(|r| {
+                    r["source_ip_cidr"] == json!(["10.117.10.121/32"]) && r["outbound"] == "direct"
+                })
+                .expect("global excluded_ips rule");
+            assert_eq!(
+                excl_rule["inbound"],
+                json!([expected_inbound]),
+                "mode={proxy_mode}: excluded_ips must be scoped to {expected_inbound}"
+            );
+            assert!(
+                rules
+                    .iter()
+                    .any(|r| r["inbound"] == json!(["mixed-sec-main"]) && r["outbound"] != "direct"),
+                "mode={proxy_mode}: mixed-sec-main must still route to the section outbound"
+            );
+        }
     }
 
     #[test]
