@@ -584,15 +584,17 @@ pub enum ParsedLineOutcome {
 fn parse_v2ray_ads_domain_line(line: &str, source: &str) -> Option<ParsedLineOutcome> {
     let mut fields = line.split_whitespace();
     let raw_domain = fields.next()?;
-    let tags: Vec<&str> = fields.collect();
+    let mut has_ads = false;
+    let mut has_telemetry = false;
+    for tag in fields {
+        has_ads |= tag.eq_ignore_ascii_case("@ads");
+        has_telemetry |= tag.eq_ignore_ascii_case("@telemetry");
+    }
 
-    if !tags.iter().any(|tag| tag.eq_ignore_ascii_case("@ads")) {
+    if !has_ads {
         return None;
     }
-    if tags
-        .iter()
-        .any(|tag| tag.eq_ignore_ascii_case("@telemetry"))
-    {
+    if has_telemetry {
         return Some(ParsedLineOutcome::Ignored);
     }
 
