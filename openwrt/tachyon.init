@@ -46,9 +46,9 @@ stop_service() {
 }
 
 disable() {
-    rm -f "\${IPKG_INSTROOT}/etc/rc.d/"S??tachyon "\${IPKG_INSTROOT}/etc/rc.d/"K??tachyon 2>/dev/null || true
-    rm -f "\${IPKG_INSTROOT}/usr/share/nftables.d/ruleset-post/90-tachyon-kill-switch.nft" 2>/dev/null || true
-    if [ -z "\${IPKG_INSTROOT:-}" ]; then
+    rm -f "${IPKG_INSTROOT}/etc/rc.d/"S??tachyon "${IPKG_INSTROOT}/etc/rc.d/"K??tachyon 2>/dev/null || true
+    rm -f "${IPKG_INSTROOT}/usr/share/nftables.d/ruleset-post/90-tachyon-kill-switch.nft" 2>/dev/null || true
+    if [ -z "${IPKG_INSTROOT:-}" ]; then
         nft delete table inet TachyonKillSwitch >/dev/null 2>&1 || true
     fi
 }
