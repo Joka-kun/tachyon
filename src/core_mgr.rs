@@ -3177,7 +3177,7 @@ impl CoreManager {
         }
     }
 
-    fn service_autostart_enabled() -> bool {
+    pub(crate) fn service_autostart_enabled() -> bool {
         if cfg!(not(target_os = "linux")) {
             return false;
         }
