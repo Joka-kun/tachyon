@@ -1390,12 +1390,11 @@ fn append_dns_redirect_chain(
     ipv6_active: bool,
     device_targets: &crate::config_gen::DeviceTargetResolver,
 ) {
-    let (src_v4, src_v6) =
-        crate::config_gen::collect_source_aware_dns_cidrs_with_resolver(
-            store,
-            ipv6_active,
-            device_targets,
-        );
+    let (src_v4, src_v6) = crate::config_gen::collect_source_aware_dns_cidrs_with_resolver(
+        store,
+        ipv6_active,
+        device_targets,
+    );
     let has_source_dns = !src_v4.is_empty() || !src_v6.is_empty();
     let eff_dns_intercept = crate::store::effective_dns_intercept_all(store);
     if !eff_dns_intercept && !has_source_dns {
