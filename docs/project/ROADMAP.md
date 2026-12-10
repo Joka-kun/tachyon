@@ -4,8 +4,8 @@ Last updated: 2026-12-10
 
 ## Current working checkpoint — 2026-12-10
 
-- Current code source: [`84af4785`](https://github.com/Joka-kun/tachyon/commit/84af4785a6a70478d9ac6728c526bcf03fcc9291) on the existing `product` branch. The per-build MAC/DHCP resolver is in `1af22395`; the selective beta.16 kill-switch recovery port is in `84af4785`. No new branches or PRs.
-- Exact-source CI #3070 (source `853e5e65`) has passed Rustfmt, Clippy, unit tests, service-probe prerequisites, Pure-Rust dependency checks, MIPS32 and musl; ARMv6/ARMv7 packaging remains in progress. CI #3071 for `1af22395` was cancelled when a newer product push superseded its pending slot. CI #3072 for the combined current source `84af4785` is pending; do not claim qualification until #3072 completes all jobs.
+- Current code source: [`220fa9f8`](https://github.com/Joka-kun/tachyon/commit/220fa9f88dc60c39c8df067547a98bb10f83c007) on the existing `product` branch. The per-build MAC/DHCP resolver is in `1af22395`; the selective beta.16 kill-switch recovery port is in `84af4785`; the install-root quoting correction is in `220fa9f8`. No new branches or PRs.
+- Exact-source CI #3070 (source `853e5e65`) completed successfully. CI #3071 and #3073 were cancelled by newer product pushes. CI #3072 (source `84af4785`) passed Frontend but failed ShellCheck on the escaped `IPKG_INSTROOT` variable; commit [`220fa9f8`](https://github.com/Joka-kun/tachyon/commit/220fa9f88dc60c39c8df067547a98bb10f83c007) fixes all four literal escapes. CI #3074 for the corrected combined source is queued; do not claim qualification until it completes all jobs.
 - Upstream sync audit (2026-12-10): `Dushnilin/tachyon` `main` is at [`fe4d0e28`](https://github.com/Dushnilin/tachyon/commit/fe4d0e289c6bc912ea8fa3c54de7b0214b854128), release `v2.0.3-beta.16`. Comparison with `product` has merge base `0d310934`, with product **1466 commits ahead** and upstream **180 commits ahead**. This remains a genuine divergence, not a fast-forward. Confirmed upstream-only modules absent from this product tree include `src/warp_auto/`, `crates/tachyon-stream/`, `src/stream_mgr.rs`, `src/yaml_codec.rs`, `src/dns_doctor.rs`, `src/route_guard.rs`, `src/service_health.rs`, `src/tv_skip.rs`, `src/tdlt.rs`, `src/temp_overrides.rs` and `src/uplink_route_cache.rs`. Upstream also has additional optional dependencies for P-256/SEC1 and Tachyon Stream. No merge, cherry-pick, branch or PR was created; only the narrow beta.16 kill-switch safety fix was ported manually. Do not claim latest-upstream parity until the remaining 180-commit delta is reviewed without replacing fork-only work or modifying the external Tachyon Core.
 - Low-RAM detection has one source in `sys_info::read_total_ram_kb()`, caches only positive `MemTotal` on Linux, retries failed reads, and preserves the strict 256 MiB threshold. TCP tuning uses the shared `sys_info::is_low_ram_device()` predicate instead of a duplicate `/proc/meminfo` parser; the 256 MiB threshold and buffer choices are unchanged. CPU procfs parsing preserves field positions across malformed counters and uses saturating sums.
 - `read_boot_id()` caches a valid non-empty boot ID for the process; process-identity verification compares against the borrowed cached value without allocating a new `String`. Empty/unavailable procfs values retain the existing fallback and retry behavior. The AdGuard worker skips the last-update timestamp file read when there are no active remote list URLs.
@@ -35,9 +35,10 @@ Last updated: 2026-12-10
 
 ## Next actions
 
-- [ ] Complete exact-source CI #3070 and #3072; #3071 was cancelled/superseded by the newer product push. Require all Full/Light tests and target qualification to pass.
+- [ ] Complete exact-source CI #3074 on source `220fa9f8`; #3072 is a known ShellCheck failure on the prior source and #3071/#3073 were cancelled. Require all Full/Light tests and target qualification to pass.
 - [x] Implement the lazy parsed MAC-to-IPv4 snapshot on the existing branch in [`1af22395`](https://github.com/Joka-kun/tachyon/commit/1af2239594322886dfaecba5de6f8e2afadb69d5); CI #3072 validates it together with the beta.16 safety port.
 - [x] Port the narrow beta.16 kill-switch recovery fix in [`84af4785`](https://github.com/Joka-kun/tachyon/commit/84af4785a6a70478d9ac6728c526bcf03fcc9291); CI #3072 pending.
+- [ ] Extend the shared resolver through `net_stack` guest and DNS-redirect compilation: `has_source_aware_dns` and `append_dns_redirect_chain` still use the standalone wrapper independently.
 - [ ] Run same-device CPU/RAM/throughput and allocation benchmarks when router execution access is available.
 - [ ] Continue profiling-driven simplification; do not add range indexes, caches or dependencies without evidence.
 
@@ -48,14 +49,15 @@ Last updated: 2026-12-10
 - [x] OpenWrt `stop_service()` and `disable()` clean up the persistent include and live `TachyonKillSwitch` table when autostart is disabled.
 - [x] WAN hotplug recovery detects an active stale kill-switch with an inactive daemon, respects manual-stop markers, attempts service recovery when autostart is enabled, and removes stale state when autostart is disabled or recovery fails.
 - [x] Added a Rust regression test for persistent include removal when autostart is disabled. Code commit: [`84af4785`](https://github.com/Joka-kun/tachyon/commit/84af4785a6a70478d9ac6728c526bcf03fcc9291).
-- [ ] Exact-source CI #3072 is pending. No router, mini-PC service, live runtime or original Tachyon Core was changed; the fix is code-only and has not been deployed.
+- [x] Commit `220fa9f8` removed the literal backslashes before all four `IPKG_INSTROOT` expansions in `disable()`; this fixes the ShellCheck SC2157 failure and restores install-root path expansion.
+- [ ] Exact-source CI #3074 is queued. No router, mini-PC service, live runtime or original Tachyon Core was changed; the fix is code-only and has not been deployed.
 
 ## 2026-12-10 — Per-compilation MAC/DHCP target snapshot
 
 - Code commit [`1af22395`](https://github.com/Joka-kun/tachyon/commit/1af2239594322886dfaecba5de6f8e2afadb69d5) introduces an explicit `DeviceTargetResolver` owned by one config compilation.
 - On the first MAC target only, it reads `/proc/net/arp` and `/tmp/dhcp.leases` and parses them once into a MAC-to-IPv4 index. Global exclusions, profiles, schedules, console targets, routing sections, fail-closed exclusions and DNS conditions share that index.
 - IP-only target lists do not trigger procfs/lease reads. The resolver is discarded after compilation, so changes to ARP/DHCP are visible on the next build. Final CIDRs remain deduplicated and sorted; no global TTL cache or dependency was added.
-- CI #3071 was cancelled when the later product push occupied the single pending workflow slot; CI #3072 now validates this resolver together with the current safety changes. This is a structural optimization only; no same-router benchmark or measured percentage gain is claimed. No router configuration, runtime deployment or Tachyon Core change was made.
+- CI #3071 was cancelled when the later product push occupied the single pending workflow slot; CI #3072 exercised the combined source but failed its separate ShellCheck job on the kill-switch install-root quoting. CI #3074 validates the corrected source. This is a structural optimization only; no same-router benchmark or measured percentage gain is claimed. No router configuration, runtime deployment or Tachyon Core change was made.
 
 ## 2026-12-10 — Discord/Cloudflare regression test fixture correction
 
