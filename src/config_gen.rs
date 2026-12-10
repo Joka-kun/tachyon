@@ -2667,12 +2667,8 @@ fn apply_outbound_common_opts(src: &OutboundSource, v: &mut Value) {
     }
 }
 
-pub(crate) const DISCORD_VOICE_PORT_RANGES: &[&str] = &[
-    "5000:5020",
-    "3478:3478",
-    "19294:19344",
-    "50000:65535",
-];
+pub(crate) const DISCORD_VOICE_PORT_RANGES: &[&str] =
+    &["5000:5020", "3478:3478", "19294:19344", "50000:65535"];
 pub(crate) const DEFAULT_DISCORD_VOICE_SUBNETS_V4: &[&str] =
     &["104.16.0.0/12", "162.158.0.0/15", "172.64.0.0/13"];
 pub(crate) const DISCORD_VOICE_SUBNET_V6: &str = "2606:4700::/32";
@@ -16605,14 +16601,21 @@ config timeserver 'ntp'
         assert!(!rules.iter().any(|r| {
             r["outbound"] == "desync-sec-discord_desync"
                 && r["network"] == "tcp"
-                && r.get("ip_cidr").and_then(Value::as_array).is_some_and(|cidrs| {
-                    cidrs.iter().any(|cidr| {
-                        matches!(
-                            cidr.as_str(),
-                            Some("104.16.0.0/12" | "162.158.0.0/15" | "172.64.0.0/13" | "2606:4700::/32")
-                        )
+                && r.get("ip_cidr")
+                    .and_then(Value::as_array)
+                    .is_some_and(|cidrs| {
+                        cidrs.iter().any(|cidr| {
+                            matches!(
+                                cidr.as_str(),
+                                Some(
+                                    "104.16.0.0/12"
+                                        | "162.158.0.0/15"
+                                        | "172.64.0.0/13"
+                                        | "2606:4700::/32"
+                                )
+                            )
+                        })
                     })
-                })
         }));
 
         let inv_rule = rules
@@ -16700,7 +16703,12 @@ config timeserver 'ntp'
                     cidrs.iter().any(|cidr| {
                         matches!(
                             cidr.as_str(),
-                            Some("104.16.0.0/12" | "162.158.0.0/15" | "172.64.0.0/13" | "2606:4700::/32")
+                            Some(
+                                "104.16.0.0/12"
+                                    | "162.158.0.0/15"
+                                    | "172.64.0.0/13"
+                                    | "2606:4700::/32"
+                            )
                         )
                     })
                 })
