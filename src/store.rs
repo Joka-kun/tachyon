@@ -5124,16 +5124,19 @@ impl RouterStoreData {
             return false;
         }
 
-        if !self
+        let already_configured = self
             .settings
             .hosts_list_urls
             .iter()
-            .any(|url| url.trim() == DEFAULT_YANDEX_ADS_LIST_URL)
-        {
+            .any(|url| url.trim() == DEFAULT_YANDEX_ADS_LIST_URL);
+        if !already_configured {
+            let had_existing_lists = !self.settings.hosts_list_urls.is_empty();
             self.settings
                 .hosts_list_urls
                 .push(DEFAULT_YANDEX_ADS_LIST_URL.to_string());
-            self.settings.hosts_list_auto_update = true;
+            if !had_existing_lists {
+                self.settings.hosts_list_auto_update = true;
+            }
         }
 
         self.applied_migrations.push(MIGRATION_ID.to_string());
@@ -14451,12 +14454,19 @@ config guest_mode 'guest'
         existing
             .settings
             .hosts_list_urls
-            .push(DEFAULT_YANDEX_ADS_LIST_URL.to_string());
+            .push("https://example.com/custom-hosts.txt".to_string());
         existing.settings.hosts_list_auto_update = false;
         assert!(existing.apply_yandex_ads_default_v1());
         assert!(
+            existing
+                .settings
+                .hosts_list_urls
+                .iter()
+                .any(|url| url == DEFAULT_YANDEX_ADS_LIST_URL)
+        );
+        assert!(
             !existing.settings.hosts_list_auto_update,
-            "an explicit existing update preference must be preserved"
+            "an existing custom-list update preference must be preserved"
         );
     }
 
