@@ -1390,7 +1390,12 @@ fn append_dns_redirect_chain(
     ipv6_active: bool,
     device_targets: &crate::config_gen::DeviceTargetResolver,
 ) {
-    let (src_v4, src_v6) = crate::config_gen::collect_source_aware_dns_cidrs_with_resolver(store, ipv6_active, device_targets);
+    let (src_v4, src_v6) =
+        crate::config_gen::collect_source_aware_dns_cidrs_with_resolver(
+            store,
+            ipv6_active,
+            device_targets,
+        );
     let has_source_dns = !src_v4.is_empty() || !src_v6.is_empty();
     let eff_dns_intercept = crate::store::effective_dns_intercept_all(store);
     if !eff_dns_intercept && !has_source_dns {
@@ -3091,7 +3096,13 @@ fn compile_nftables_ruleset_full_with_opts(
     if eff_webrtc {
         append_webrtc_filter_chain(&mut out, &tailscale_bypass_ifaces, &proxy_udp_ports_literal);
     }
-    append_dns_redirect_chain(&mut out, store, &tailscale_bypass_ifaces, ipv6_active, &device_target_resolver,);
+    append_dns_redirect_chain(
+        &mut out,
+        store,
+        &tailscale_bypass_ifaces,
+        ipv6_active,
+        &device_target_resolver,
+    );
     append_dnat_output_chains(
         &mut out,
         dnat_redirects,
@@ -3102,7 +3113,15 @@ fn compile_nftables_ruleset_full_with_opts(
     #[cfg(feature = "parental")]
     if guest_mode_has_active_rules(&store.guest_mode) && is_guest_mode_zero_trust(&store.guest_mode)
     {
-        append_guest_zero_trust_chain(&mut out, store, need_localv6, ipv6_active, fakeip_v6, true, &device_target_resolver,);
+        append_guest_zero_trust_chain(
+            &mut out,
+            store,
+            need_localv6,
+            ipv6_active,
+            fakeip_v6,
+            true,
+            &device_target_resolver,
+        );
     }
 
     let _ = writeln!(
@@ -3815,7 +3834,8 @@ fn compile_tun_guard_ruleset_full(
     let forward_guard = ipv6_state.is_leak_guard() || ipv6_mode_off;
     let eff_webrtc = crate::store::effective_webrtc_leak_protect(store);
     let eff_dns_intercept = crate::store::effective_dns_intercept_all(store);
-    let has_source_dns = has_source_aware_dns_with_resolver(store, ipv6_active, &device_target_resolver);
+    let has_source_dns =
+        has_source_aware_dns_with_resolver(store, ipv6_active, &device_target_resolver);
     let fail_closed = direct_fallback_veto(store).is_some();
     #[cfg(feature = "parental")]
     let guest_active = guest_mode_has_active_rules(&store.guest_mode);
@@ -3942,7 +3962,13 @@ fn compile_tun_guard_ruleset_full(
     }}"
         );
     }
-    append_dns_redirect_chain(&mut out, store, &bypass_ifaces, ipv6_active, &device_target_resolver,);
+    append_dns_redirect_chain(
+        &mut out,
+        store,
+        &bypass_ifaces,
+        ipv6_active,
+        &device_target_resolver,
+    );
     append_dnat_output_chains(
         &mut out,
         dnat_redirects,
