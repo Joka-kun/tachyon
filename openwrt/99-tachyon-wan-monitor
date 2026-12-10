@@ -108,8 +108,8 @@ if ! pidof tachyon >/dev/null 2>&1; then
                         done
                     fi
                     if ! pidof tachyon >/dev/null 2>&1 && [ ! -e /var/run/tachyon/manual_stop ] && [ ! -e /tmp/tachyon-rs/manual_stop ]; then
-                        nft delete table inet TachyonKillSwitch >/dev/null 2>&1 || true
-                        logger -t tachyon "cleared stale TachyonKillSwitch table after daemon failed to start" 2>/dev/null || true
+                        # Preserve fail-closed when recovery fails; only explicit autostart disable removes the table.
+                        logger -t tachyon "Tachyon restart failed; preserving fail-closed TachyonKillSwitch table" 2>/dev/null || true
                     fi
                 fi
                 rm -rf "$_ks_lock" 2>/dev/null || true
