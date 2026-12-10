@@ -16633,14 +16633,6 @@ config timeserver 'ntp'
     fn test_discord_community_subnets_do_not_hijack_cloudflare_443() {
         let mut store = RouterStoreData::default();
         store.settings.enable_ipv6 = true;
-        store.outbound_sources.push(OutboundSource {
-            id: "discord_desync".to_string(),
-            enabled: true,
-            name: "Discord Desync".to_string(),
-            source_type: "desync".to_string(),
-            desync_preset: "auto".to_string(),
-            ..Default::default()
-        });
         store.conditions.push(TrafficCondition {
             id: "cond_discord".to_string(),
             enabled: true,
@@ -16660,13 +16652,13 @@ config timeserver 'ntp'
         });
         store.sections.clear();
         store.sections.push(RoutingSection {
-            id: "Discord".to_string(),
+            id: "discord_desync".to_string(),
             enabled: true,
             label: "Discord".to_string(),
-            action: "connection".to_string(),
+            action: "desync".to_string(),
             connection_type: "desync".to_string(),
+            desync_mode: "fake".to_string(),
             condition_refs: vec!["cond_discord".to_string()],
-            outbound_source_refs: vec!["discord_desync".to_string()],
             ..Default::default()
         });
         store.sections.push(RoutingSection {
